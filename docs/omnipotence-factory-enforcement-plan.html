@@ -1,0 +1,1281 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>omnipotence factory enforcement plan</title>
+  <style>
+    :root {
+      --ink: #18211c;
+      --muted: #526057;
+      --paper: #f4f1e8;
+      --panel: #fffdf7;
+      --line: #c9c4b5;
+      --green: #21634a;
+      --green-soft: #e2eee7;
+      --amber: #8a5b0f;
+      --amber-soft: #f7e8c5;
+      --red: #8a332b;
+      --red-soft: #f3ddda;
+      --blue: #245f79;
+      --blue-soft: #dcebf1;
+      --shadow: 0 14px 34px rgb(31 41 35 / 9%);
+      --radius: 12px;
+      --mono: "sfmono-regular", consolas, "liberation mono", monospace;
+      --sans: "segoe ui", system-ui, sans-serif;
+      --serif: georgia, "times new roman", serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        linear-gradient(90deg, rgb(33 99 74 / 4%) 1px, transparent 1px) 0 0 / 32px 32px,
+        linear-gradient(rgb(33 99 74 / 4%) 1px, transparent 1px) 0 0 / 32px 32px,
+        var(--paper);
+      font: 16px/1.58 var(--sans);
+    }
+
+    a {
+      color: var(--blue);
+      text-underline-offset: 3px;
+    }
+
+    a:focus-visible {
+      outline: 3px solid var(--amber);
+      outline-offset: 3px;
+    }
+
+    code,
+    pre {
+      font-family: var(--mono);
+    }
+
+    code {
+      overflow-wrap: anywhere;
+      font-size: .92em;
+    }
+
+    pre {
+      overflow: auto;
+      margin: 0;
+      padding: 1rem;
+      color: #eaf3ed;
+      background: #18211c;
+      border-radius: 8px;
+      font-size: .86rem;
+      line-height: 1.55;
+    }
+
+    .shell {
+      display: grid;
+      grid-template-columns: minmax(210px, 260px) minmax(0, 980px);
+      gap: 2rem;
+      width: min(1280px, calc(100% - 2rem));
+      margin: 0 auto;
+      padding: 2rem 0 5rem;
+    }
+
+    nav {
+      position: sticky;
+      top: 1rem;
+      align-self: start;
+      padding: 1rem;
+      background: rgb(255 253 247 / 94%);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    nav strong {
+      display: block;
+      margin-bottom: .65rem;
+      font-family: var(--serif);
+    }
+
+    nav a {
+      display: block;
+      padding: .3rem .45rem;
+      border-radius: 6px;
+      text-decoration: none;
+    }
+
+    nav a:hover {
+      background: var(--green-soft);
+    }
+
+    main {
+      min-width: 0;
+    }
+
+    header,
+    section,
+    footer {
+      margin-bottom: 1.4rem;
+      padding: clamp(1.2rem, 3vw, 2.2rem);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    header {
+      border-top: 6px solid var(--green);
+    }
+
+    .eyebrow {
+      margin: 0 0 .5rem;
+      color: var(--green);
+      font: 700 .78rem/1.2 var(--mono);
+      letter-spacing: .1em;
+      text-transform: lowercase;
+    }
+
+    h1,
+    h2,
+    h3 {
+      font-family: var(--serif);
+      line-height: 1.16;
+    }
+
+    h1 {
+      max-width: 18ch;
+      margin: 0;
+      font-size: clamp(2.15rem, 6vw, 4.8rem);
+      letter-spacing: -.04em;
+    }
+
+    h2 {
+      margin: 0 0 1rem;
+      font-size: clamp(1.55rem, 3vw, 2.25rem);
+    }
+
+    h3 {
+      margin: 1.3rem 0 .55rem;
+      font-size: 1.15rem;
+    }
+
+    p {
+      max-width: 78ch;
+    }
+
+    .lede {
+      max-width: 68ch;
+      color: var(--muted);
+      font-size: 1.12rem;
+    }
+
+    .decision {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: .75rem;
+      align-items: start;
+      margin-top: 1.25rem;
+      padding: 1rem;
+      background: var(--green-soft);
+      border-left: 5px solid var(--green);
+      border-radius: 8px;
+    }
+
+    .tag {
+      display: inline-block;
+      padding: .22rem .5rem;
+      border: 1px solid currentcolor;
+      border-radius: 999px;
+      font: 700 .72rem/1 var(--mono);
+      white-space: nowrap;
+    }
+
+    .tag.green {
+      color: var(--green);
+      background: var(--green-soft);
+    }
+
+    .tag.amber {
+      color: var(--amber);
+      background: var(--amber-soft);
+    }
+
+    .tag.red {
+      color: var(--red);
+      background: var(--red-soft);
+    }
+
+    .tag.blue {
+      color: var(--blue);
+      background: var(--blue-soft);
+    }
+
+    .audit {
+      border: 2px solid var(--amber);
+      background: linear-gradient(135deg, var(--amber-soft), var(--panel) 52%);
+    }
+
+    .audit h2 {
+      color: var(--amber);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1rem;
+    }
+
+    .card {
+      padding: 1rem;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #fff;
+    }
+
+    .card.chosen {
+      border: 2px solid var(--green);
+      background: var(--green-soft);
+    }
+
+    .card h3 {
+      margin-top: 0;
+    }
+
+    .card ul {
+      padding-left: 1.1rem;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: .91rem;
+    }
+
+    th,
+    td {
+      padding: .72rem .65rem;
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid var(--line);
+    }
+
+    th {
+      color: var(--muted);
+      font: 700 .76rem/1.25 var(--mono);
+      letter-spacing: .04em;
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .diagram {
+      overflow-x: auto;
+      padding: .75rem;
+      background: #eef0e9;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+
+    svg {
+      display: block;
+      min-width: 900px;
+      width: 100%;
+      height: auto;
+    }
+
+    .node {
+      fill: #fffdf7;
+      stroke: #526057;
+      stroke-width: 2;
+      rx: 10;
+    }
+
+    .gate-node {
+      fill: #f7e8c5;
+      stroke: #8a5b0f;
+      stroke-width: 2;
+      rx: 24;
+    }
+
+    .wave-node {
+      fill: #dcebf1;
+      stroke: #245f79;
+      stroke-width: 2;
+      rx: 10;
+    }
+
+    .done-node {
+      fill: #e2eee7;
+      stroke: #21634a;
+      stroke-width: 2;
+      rx: 10;
+    }
+
+    .edge {
+      fill: none;
+      stroke: #526057;
+      stroke-width: 2;
+      marker-end: url(#arrow);
+    }
+
+    .svg-label {
+      font: 600 14px var(--sans);
+      fill: #18211c;
+      text-anchor: middle;
+    }
+
+    .svg-small {
+      font: 12px var(--mono);
+      fill: #526057;
+      text-anchor: middle;
+    }
+
+    .phase {
+      border-left: 4px solid var(--green);
+    }
+
+    .phase ol {
+      padding-left: 1.2rem;
+    }
+
+    .phase li {
+      margin-bottom: .55rem;
+    }
+
+    .contract {
+      display: grid;
+      grid-template-columns: 12rem 1fr;
+      gap: .4rem 1rem;
+    }
+
+    .contract dt {
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .contract dd {
+      margin: 0;
+    }
+
+    .checklist {
+      list-style: none;
+      padding: 0;
+    }
+
+    .checklist li {
+      position: relative;
+      margin: .55rem 0;
+      padding-left: 1.7rem;
+    }
+
+    .checklist li::before {
+      content: "✓";
+      position: absolute;
+      left: 0;
+      color: var(--green);
+      font-weight: 800;
+    }
+
+    .risk {
+      background: var(--red-soft);
+      border-left: 5px solid var(--red);
+      padding: .9rem 1rem;
+      border-radius: 7px;
+    }
+
+    .note {
+      background: var(--blue-soft);
+      border-left: 5px solid var(--blue);
+      padding: .9rem 1rem;
+      border-radius: 7px;
+    }
+
+    .source-list {
+      columns: 2;
+      column-gap: 2rem;
+      padding-left: 1.2rem;
+      font-size: .88rem;
+    }
+
+    .source-list li {
+      break-inside: avoid;
+      margin-bottom: .65rem;
+    }
+
+    footer {
+      color: var(--muted);
+      font-size: .86rem;
+    }
+
+    @media (max-width: 900px) {
+      .shell {
+        grid-template-columns: 1fr;
+      }
+
+      nav {
+        position: static;
+        columns: 2;
+      }
+
+      nav strong {
+        column-span: all;
+      }
+
+      .grid {
+        grid-template-columns: 1fr;
+      }
+
+      .contract {
+        grid-template-columns: 1fr;
+      }
+
+      .contract dd {
+        margin-bottom: .7rem;
+      }
+
+      .source-list {
+        columns: 1;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .shell {
+        width: min(100% - 1rem, 1280px);
+        padding-top: .5rem;
+      }
+
+      nav {
+        columns: 1;
+      }
+
+      header,
+      section,
+      footer {
+        padding: 1rem;
+      }
+    }
+
+    @media print {
+      body {
+        background: #fff;
+        color: #000;
+      }
+
+      .shell {
+        display: block;
+        width: 100%;
+        padding: 0;
+      }
+
+      nav {
+        display: none;
+      }
+
+      header,
+      section,
+      footer {
+        box-shadow: none;
+        break-inside: avoid;
+        border-color: #999;
+      }
+
+      a {
+        color: #000;
+        text-decoration: none;
+      }
+
+      .diagram {
+        overflow: visible;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="shell">
+    <nav aria-label="document sections">
+      <strong>plan map</strong>
+      <a href="#decision">decision</a>
+      <a href="#reuse">reuse audit</a>
+      <a href="#options">options</a>
+      <a href="#authority">authority boundary</a>
+      <a href="#state-machine">state machine</a>
+      <a href="#contracts">process contracts</a>
+      <a href="#implementation">implementation phases</a>
+      <a href="#recovery">failure and recovery</a>
+      <a href="#verification">acceptance gates</a>
+      <a href="#files">file plan</a>
+      <a href="#scope">scope limits</a>
+      <a href="#sources">sources</a>
+    </nav>
+
+    <main>
+      <header id="decision">
+        <p class="eyebrow">implementation plan</p>
+        <h1>make omnipotence enforce factory</h1>
+        <p class="lede">use omnipotence as the durable execution envelope around the existing factory orchestrator. keep
+          factory product authority in <code>.factory/state.json</code>. make every phase, product gate, wave, and
+          finish check a separate committed omnipotence effect.</p>
+        <div class="decision">
+          <span class="tag green">decision</span>
+          <div><strong>build a hybrid native envelope.</strong> add one versioned blueprint, one root process, one step
+            subprocess, and one fail-closed guard module. do not replace <code>new-project</code>, copy its state
+            machine,
+            or import the babysitter runtime. omnipotence already provides replay, stable effects, subprocesses,
+            required breakpoints, leases, fencing, idempotent posts, hooks, and explicit uncertain-effect recovery. <a
+              href="#src-o1">[o1]</a> <a href="#src-o2">[o2]</a></div>
+        </div>
+      </header>
+
+      <section id="reuse" class="audit">
+        <h2>reuse-audit findings (review before proceeding)</h2>
+        <ul>
+          <li>the repository has no <code>.a5c/reuse-audit.json</code>, native factory process, factory blueprint,
+            factory route, factory environment variable, or factory import. the current package exports omnipotence only
+            through <code>nikos-agent-stack/omnipotence</code>. <a href="#src-p1">[p1]</a></li>
+          <li>reuse <code>defineprocess</code>, <code>ctx.subprocess</code>, <code>ctx.task</code>,
+            <code>ctx.breakpoint</code>, <code>ctx.hook</code>, json schema validation, blueprint pinning, stable effect
+            keys, sqlite replay, and root leases. <a href="#src-o2">[o2]</a> <a href="#src-c1">[c1]</a>
+          </li>
+          <li>reuse the existing factory artifact schema, gate enums, hash rules, failure routes, result records, and
+            wave barrier. do not introduce a second factory state file or a second result format. <a
+              href="#src-f2">[f2]</a> <a href="#src-n2">[n2]</a> <a href="#src-w1">[w1]</a></li>
+          <li>reuse the process-library pattern of a stable gate key, a checked breakpoint answer, and a final verdict,
+            but copy no babysitter sdk code. omnipotence has no babysitter package or runtime dependency. <a
+              href="#src-o1">[o1]</a></li>
+        </ul>
+        <p class="risk"><strong>blocking condition:</strong> if implementation finds an existing factory process or
+          blueprint after this audit, stop phase 1 and extend it. do not create a parallel convention.</p>
+      </section>
+
+      <section id="options">
+        <h2>options and tradeoffs</h2>
+        <div class="grid">
+          <article class="card">
+            <span class="tag amber">reject</span>
+            <h3>one monolithic task</h3>
+            <p>dispatch <code>/new-project</code> once and wait for completion.</p>
+            <ul>
+              <li>smallest initial diff</li>
+              <li>factory gates remain hidden inside one external effect</li>
+              <li>a crash makes the full factory invocation uncertain</li>
+              <li>omnipotence cannot enforce each phase or wave boundary</li>
+            </ul>
+          </article>
+          <article class="card">
+            <span class="tag red">reject</span>
+            <h3>duplicate factory in omnipotence</h3>
+            <p>move gate, hash, wave, and recovery rules into native process code.</p>
+            <ul>
+              <li>strong local control</li>
+              <li>creates two product authorities</li>
+              <li>drifts when factory skills change</li>
+              <li>reimplements accepted result and wave logic</li>
+            </ul>
+          </article>
+          <article class="card chosen">
+            <span class="tag green">chosen</span>
+            <h3>hybrid native envelope</h3>
+            <p>let omnipotence order durable checkpoints. let <code>new-project</code> own factory decisions and writes.
+            </p>
+            <ul>
+              <li>one authority per concern</li>
+              <li>phase and wave replay boundaries</li>
+              <li>required human gates remain visible</li>
+              <li>minimal core change: none expected</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <section id="authority">
+        <h2>authority boundary</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>concern</th>
+                <th>sole authority</th>
+                <th>enforcement rule</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>effect order, replay, leases, fences, session ownership</td>
+                <td>omnipotence sqlite and engine</td>
+                <td>the root process advances only through committed stable-key effects. <a href="#src-o2">[o2]</a> <a
+                    href="#src-o5">[o5]</a></td>
+              </tr>
+              <tr>
+                <td>product phase, artifact approval, product gate decision, waves, blockers</td>
+                <td><code>.factory/state.json</code></td>
+                <td>the hook reads and validates it; omnipotence never writes it. <a href="#src-s1">[s1]</a></td>
+              </tr>
+              <tr>
+                <td>gate presentation and factory state writes</td>
+                <td><code>new-project</code></td>
+                <td>machine-step mode returns the exact presentation and later records the exact response. the root
+                  process passes presentation lines unchanged. <a href="#src-g1">[g1]</a> <a href="#src-n1">[n1]</a>
+                </td>
+              </tr>
+              <tr>
+                <td>phase artifacts</td>
+                <td>factory phase skills</td>
+                <td>each skill requires the active root run and matching effect identity, returns its existing
+                  completion
+                  record, and never writes state directly. <a href="#src-n2">[n2]</a></td>
+              </tr>
+              <tr>
+                <td>task dispatch, gatekeeping, integration, finish smoke</td>
+                <td><code>factory-waves</code></td>
+                <td>one invocation advances one repository, wave, or finish checkpoint. internal wave semantics stay
+                  unchanged. <a href="#src-w1">[w1]</a></td>
+              </tr>
+              <tr>
+                <td>external or destructive approval</td>
+                <td>omp point-of-risk gate in the owning session</td>
+                <td>a checkpoint returns a typed <code>riskRequest</code> before the action. the root creates a distinct
+                  owning-session task effect with the exact target and parameters; the native gate approves or denies
+                  the tool call. no background agent performs the action, and product approval never substitutes. <a
+                    href="#src-g1">[g1]</a> <a href="#src-o4">[o4]</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note"><strong>split-brain rule:</strong> a committed omnipotence breakpoint answer is execution
+          evidence, not factory approval. the process advances only after <code>new-project</code> writes the matching
+          gate record and the guard rechecks its enum, verbatim note, timestamp, and artifact hashes.
+          <code>.factory/decisions.md</code> remains append-only audit context and never authorizes a transition.
+        </p>
+      </section>
+
+      <section id="state-machine">
+        <h2>enforced state machine</h2>
+        <div class="diagram" role="img" aria-label="factory phase and gate state machine">
+          <svg viewBox="0 0 1080 570" xmlns="http://www.w3.org/2000/svg">
+            <title>omnipotence factory state machine</title>
+            <desc>the process advances from preflight through factory phases, four required gates, repository and build
+              waves, finish evidence, and completion.</desc>
+            <defs>
+              <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+                <path d="m0,0 l0,6 l9,-3 z" fill="#526057" />
+              </marker>
+            </defs>
+
+            <path class="edge" d="m150 75 h70" />
+            <path class="edge" d="m380 75 h70" />
+            <path class="edge" d="m610 75 h70" />
+            <path class="edge" d="m840 75 h70" />
+            <path class="edge" d="m990 110 v65 h-840 v35" />
+            <path class="edge" d="m220 245 h70" />
+            <path class="edge" d="m450 245 h70" />
+            <path class="edge" d="m680 245 h70" />
+            <path class="edge" d="m910 245 h80 v115 h-840 v25" />
+            <path class="edge" d="m310 420 h70" />
+            <path class="edge" d="m540 420 h70" />
+            <path class="edge" d="m770 420 h70" />
+            <path class="edge" d="m920 455 v55 h-730" />
+            <path class="edge" d="m150 455 v55 h70" />
+
+            <rect class="node" x="20" y="40" width="130" height="70" /><text class="svg-label" x="85"
+              y="72">preflight</text><text class="svg-small" x="85" y="93">pin + bootstrap</text>
+            <rect class="node" x="220" y="40" width="160" height="70" /><text class="svg-label" x="300"
+              y="72">discovery</text><text class="svg-small" x="300" y="93">brief hash</text>
+            <rect class="node" x="450" y="40" width="160" height="70" /><text class="svg-label" x="530"
+              y="72">recon</text><text class="svg-small" x="530" y="93">evidence hash</text>
+            <rect class="gate-node" x="680" y="40" width="160" height="70" /><text class="svg-label" x="760" y="72">gate
+              1</text><text class="svg-small" x="760" y="93">thesis</text>
+            <rect class="node" x="910" y="40" width="160" height="70" /><text class="svg-label" x="990"
+              y="72">requirements</text><text class="svg-small" x="990" y="93">dual hashes</text>
+
+            <rect class="gate-node" x="70" y="210" width="150" height="70" /><text class="svg-label" x="145"
+              y="242">gate 2</text><text class="svg-small" x="145" y="263">requirements</text>
+            <rect class="node" x="290" y="210" width="160" height="70" /><text class="svg-label" x="370"
+              y="242">architecture</text><text class="svg-small" x="370" y="263">dual hashes</text>
+            <rect class="gate-node" x="520" y="210" width="160" height="70" /><text class="svg-label" x="600"
+              y="242">gate 3</text><text class="svg-small" x="600" y="263">architecture</text>
+            <rect class="node" x="750" y="210" width="160" height="70" /><text class="svg-label" x="830" y="242">task
+              graph</text><text class="svg-small" x="830" y="263">preview + hash</text>
+
+            <rect class="gate-node" x="70" y="385" width="160" height="70" /><text class="svg-label" x="150"
+              y="417">gate 4</text><text class="svg-small" x="150" y="438">wave 0</text>
+            <rect class="wave-node" x="380" y="385" width="160" height="70" /><text class="svg-label" x="460"
+              y="417">repository</text><text class="svg-small" x="460" y="438">local base</text>
+            <rect class="wave-node" x="610" y="385" width="160" height="70" /><text class="svg-label" x="690"
+              y="417">wave n</text><text class="svg-small" x="690" y="438">accept + merge</text>
+            <rect class="wave-node" x="840" y="385" width="160" height="70" /><text class="svg-label" x="920"
+              y="417">finish</text><text class="svg-small" x="920" y="438">suite + smoke</text>
+            <rect class="done-node" x="220" y="500" width="180" height="55" /><text class="svg-label" x="310"
+              y="533">complete</text>
+          </svg>
+        </div>
+        <p>the main sequence matches the documented factory map. closed entry kinds also cover a rough idea, high-level
+          spec, user-supplied final requirements, resume, and approval-gated restart. restart first presents the exact
+          archive source and destination, then preserves the prior run on denial or collision. the supervised
+          <code>babysit</code> mode is the default; <code>yolo</code> remains valid because every product decision is a
+          required breakpoint. a blueprint-scoped run-start hook rejects <code>forever</code> before any factory effect,
+          so the finite turn ceiling remains enforceable. normal point-of-risk approval remains required. <a
+            href="#src-f1">[f1]</a> <a href="#src-f2">[f2]</a> <a href="#src-o4">[o4]</a>
+        </p>
+      </section>
+
+      <section id="contracts">
+        <h2>native process contracts</h2>
+        <h3><code>factory.new-project</code></h3>
+        <dl class="contract">
+          <dt>purpose</dt>
+          <dd>root durable state machine; no direct file mutation and no product code.</dd>
+          <dt>input</dt>
+          <dd><code>{ projectRoot, entry: { kind, value? }, factorySkillsRoot? }</code>; <code>kind</code> is one of
+            <code>rough-idea</code>, <code>spec</code>, <code>final-requirements</code>, <code>resume</code>, or
+            <code>restart</code>. reject non-absolute roots, escaping paths, and unsupported entry kinds.
+          </dd>
+          <dt>output</dt>
+          <dd><code>{ status, projectRoot, factoryStateSha256, completedGate?, completedWave?, summary }</code>.</dd>
+          <dt>effects</dt>
+          <dd>one run-start mode guard, one preflight hook, one subprocess per factory checkpoint, one required
+            breakpoint per product decision or phase input request, one approval-gated restart branch, and one final
+            verification hook.</dd>
+          <dt>turn budget</dt>
+          <dd><code>maxturns: 1024</code>. this finite ceiling covers the complete factory map plus hundreds of
+            wave and input checkpoints while still blocking a defective loop. budget exhaustion requires explicit
+            operator review before extension.</dd>
+          <dt>stable keys</dt>
+          <dd><code>preflight/contracts</code>, <code>bootstrap/state</code>,
+            <code>phase/discovery/attempt/0</code>, <code>input/discovery/product-choice/0</code>,
+            <code>phase/discovery/attempt/1</code>, <code>gate/thesis/decision/0</code>,
+            <code>risk/repo-create/attempt/0</code>, <code>wave/3</code>, and <code>finish/verify</code>. each
+            answer-bearing or risk retry receives the next deterministic attempt key; a repeated replay must generate
+            byte-identical key and input pairs.
+          </dd>
+        </dl>
+        <p>canonical supervised entry:</p>
+        <pre><code>/omnipotence factory.new-project
+            {\"projectRoot\":\"/absolute/project\",\"entry\":{\"kind\":\"rough-idea\",\"value\":\"product
+            idea\"}}</code></pre>
+
+        <h3><code>factory.step</code></h3>
+        <dl class="contract">
+          <dt>purpose</dt>
+          <dd>run exactly one <code>new-project</code> machine checkpoint and validate its typed result.</dd>
+          <dt>input</dt>
+          <dd><code>{ action, projectRoot, rootRunId, effectKey, expectedStateSha256, expectedPhase,
+              contractFingerprint, payload }</code>.</dd>
+          <dt>output</dt>
+          <dd><code>{ action, outcome, phase, status, stateSha256, artifacts, inputRequest?, riskRequest?, gate?, wave?,
+              blocker? }</code>.</dd>
+          <dt>task rule</dt>
+          <dd>the child requests one owning-session agent effect through omnipotence; it never delegates the checkpoint
+            controller through the background <code>task</code> tool. the owning agent invokes
+            <code>new-project</code> in machine-step mode and returns only the declared json shape. process code
+            validates the result with the existing json schema validator. phase skills may dispatch only their
+            documented non-interactive research workers; user questions, approvals, state writes, and risk actions
+            remain in the owning session. <a href="#src-c1">[c1]</a>
+          </dd>
+          <dt>risk rule</dt>
+          <dd><code>riskRequest</code> uses a closed schema with id, action kind, exact target, exact parameters, and
+            reason. its dedicated owning-session effect returns the native approval outcome and observed tool result;
+            a background worker can neither approve nor execute it.</dd>
+          <dt>scope rule</dt>
+          <dd>one invocation may prepare one phase, present or record one gate, execute one repository or wave
+            checkpoint, or run finish verification. it cannot cross two checkpoints.</dd>
+        </dl>
+
+        <h3><code>factory.guard</code></h3>
+        <dl class="contract">
+          <dt>purpose</dt>
+          <dd>fail closed before dispatch and verify actual disk state after a checkpoint.</dd>
+          <dt>run-start mode</dt>
+          <dd>a blueprint-scoped <code>run_start</code> hook allows <code>babysit</code> and <code>yolo</code>, allows
+            <code>plan</code> to remain a non-executing first-effect preview, and rejects <code>forever</code> before
+            any factory mutation or task dispatch.
+          </dd>
+          <dt>automatic mode</dt>
+          <dd>as an <code>effect_requested</code> lifecycle hook, check project root containment, pinned factory
+            contract hashes, current state hash, artifact hashes, gate prerequisites, and expected wave status before
+            an external effect is recorded. allow absent factory state only for <code>bootstrap/state</code> with a new
+            entry kind; require existing schema-valid state for <code>resume</code> and <code>restart</code>.</dd>
+          <dt>explicit mode</dt>
+          <dd>when called through <code>ctx.hook</code>, return a normalized read-only state snapshot and verified
+            sha256 values. the hook must recognize its own hook-effect request and avoid recursive work.</dd>
+          <dt>mutation rule</dt>
+          <dd>never write factory files, git state, credentials, remotes, or omnipotence state.</dd>
+          <dt>failure rule</dt>
+          <dd>throw one typed error with the failed invariant and observed value. lifecycle hook failure blocks the run,
+            and resume retries pending hook delivery without redispatching a completed external effect. <a
+              href="#src-o3">[o3]</a> <a href="#src-h1">[h1]</a></dd>
+        </dl>
+      </section>
+
+      <section id="implementation">
+        <h2>implementation phases</h2>
+
+        <article class="phase">
+          <h3>phase 1 — freeze the seam</h3>
+          <ol>
+            <li>define the root, step, guard, breakpoint-answer, gate-handoff, wave-record, blocker, and final-output
+              schemas.</li>
+            <li>add a preflight hook that hashes the authoritative factory skill and schema files. store this
+              <code>contractFingerprint</code> in the first committed hook result; require it on every later effect.
+            </li>
+            <li>write the authority matrix into code comments beside the process: omnipotence orders and replays;
+              <code>new-project</code> presents and writes; factory skills produce; <code>factory-waves</code> executes.
+            </li>
+            <li>package all process and hook files in a hash-verified local blueprint. add the blueprint directory to
+              the npm package file list. active runs pin the selected blueprint version. <a href="#src-o3">[o3]</a></li>
+          </ol>
+          <p><strong>gate:</strong> <code>omnipotence process validate factory.new-project --json</code> succeeds,
+            blueprint inspection reports every declared file hash, and no factory file changes.</p>
+        </article>
+
+        <article class="phase">
+          <h3>phase 2 — add one-checkpoint factory entry</h3>
+          <ol>
+            <li>convert ordinary <code>new-project</code> entry into a launcher guard. without an active
+              <code>factory.new-project</code> root run and matching effect identity, create no <code>.factory</code>
+              files and return the canonical <code>/omnipotence factory.new-project</code> start command. enroll
+              interrupted legacy runs through <code>entry.kind: \"resume\"</code>; do not continue them directly.
+            </li>
+            <li>add an internal machine-step contract. require one action, root run id, effect key, expected state
+              sha256, contract fingerprint, and json payload. reject missing or mismatched execution identity.</li>
+            <li>add one <code>bootstrap/state</code> action. a new entry requires absent factory state and creates the
+              initial schema-valid directories and state through <code>new-project</code>. an existing state requires
+              <code>resume</code> or <code>restart</code>; a missing state rejects both of those entry kinds.
+            </li>
+            <li>apply the same active-effect entry guard to <code>factory-discovery</code>,
+              <code>factory-recon</code>, <code>factory-requirements</code>, <code>factory-architecture</code>,
+              <code>factory-taskgraph</code>, and <code>factory-waves</code>. remove their standalone
+              <code>.factory/state.json</code> write path. without a matching active effect, create no factory artifact
+              or state and return the canonical root-process handoff.
+            </li>
+            <li>in machine-step mode, phase skills never hold an uncommitted external effect open while asking the user.
+              return a typed <code>inputRequest</code> with the exact question, response schema, required flag, stable
+              id, and attempt number. the root records the answer through the matching deterministic breakpoint key,
+              then passes it into a new step effect keyed with the next attempt number. never reuse a step key with an
+              answer-bearing payload.</li>
+            <li>replace the normal discovery <code>ask</code> path in machine mode with a deterministic handshake:
+              inspect supplied files and score the thirteen gaps, return round-0 <code>inputRequest</code>, consume its
+              answer in the next step attempt, and return at most one round-1 request before writing the brief. do not
+              delegate the interview to a background agent.</li>
+            <li>bind recon mode to the discovery result: online recon requires the separately recorded public-research
+              approval and the normal omp disclosure confirmation; declined approval selects offline recon using only
+              supplied files and repositories. no product gate substitutes for this permission.</li>
+            <li>when any checkpoint reaches public research, repository creation, push, publication, credential use, or
+              cleanup, return a typed <code>riskRequest</code> before the action. the root creates
+              <code>risk/&lt;id&gt;/attempt/&lt;n&gt;</code> as a distinct owning-session task effect with exact
+              parameters. the normal omp gate approves or denies its tool call; denial blocks without mutation.
+            </li>
+            <li>implement <code>restart</code> as its own branch: prepare and display the exact archive source and
+              collision-free destination, collect a required response, retain normal omp point-of-risk confirmation for
+              the move, and let the guard verify that denial or collision left <code>.factory</code> unchanged.</li>
+            <li>for prepare actions, invoke one existing phase skill, verify its completion record, perform the existing
+              full schema-valid state write, and return the exact new state hash.</li>
+            <li>for gate presentation, return the complete ordered artifact paths, hashes, presentation lines, warnings,
+              allowed decisions, and invalidation boundary. do not ask or write a decision.</li>
+            <li>for gate recording, require the exact prior state hash and the exact breakpoint response. append the
+              verbatim audit note, write the authoritative gate record, and return the new state hash.</li>
+            <li>reject stale expected hashes before mutation. return a typed blocker instead of trying to merge
+              concurrent state.</li>
+          </ol>
+          <p><strong>gate:</strong> direct <code>new-project</code> or phase-skill invocation cannot start, resume, or
+            mutate factory work; every machine action advances no more than one documented boundary, and only the
+            orchestrated <code>new-project</code> step writes <code>.factory/state.json</code>. <a
+              href="#src-n1">[n1]</a> <a href="#src-n2">[n2]</a></p>
+        </article>
+
+        <article class="phase">
+          <h3>phase 3 — implement required product gates</h3>
+          <ol>
+            <li>after each prepare step, call <code>factory.guard</code> and compare the observed state and artifact
+              hashes with the step result.</li>
+            <li>pass the complete <code>new-project</code> presentation unchanged into a breakpoint input with
+              <code>required: true</code>.
+            </li>
+            <li>validate each response against that gate's closed decision enum. on invalid json, request the next
+              deterministic attempt key; do not dispatch a record action.</li>
+            <li>dispatch the gate-record machine step with the exact response. then call the guard again and require
+              exact equality between breakpoint response and state gate record.</li>
+            <li>map user language to the exact authoritative state enum before branching:
+              <code>continue</code>/<code>approve</code> → <code>approved</code>, <code>reject</code> →
+              <code>rejected</code>, <code>revise</code> → <code>revised</code>, <code>stop</code> →
+              <code>stopped</code>, and <code>pivot</code> → <code>pivoted</code>. record that enum first; process
+              cancellation or halt is a later runtime outcome, never a gate decision. <a href="#src-g1">[g1]</a>
+            </li>
+          </ol>
+          <p><strong>gate:</strong> <code>babysit</code> and <code>yolo</code> both stop at all four product gates;
+            <code>forever</code> fails at run start, and no product gate satisfies a point-of-risk approval.
+          </p>
+        </article>
+
+        <article class="phase">
+          <h3>phase 4 — checkpoint factory waves</h3>
+          <ol>
+            <li>extend <code>factory-waves</code> with one-checkpoint mode: <code>repository</code>,
+              <code>wave:&lt;index&gt;</code>, or <code>finish</code>. preserve its preflight, worktree, dispatch,
+              barrier, gatekeeper, integration, review, and smoke rules.
+            </li>
+            <li>make <code>new-project</code> machine-step mode call one wave checkpoint and apply its returned wave
+              record through the existing sole-writer path.</li>
+            <li>let one wave effect own its internal parallel dispatch and barrier. do not move task routing, task
+              result schemas, or merge logic into omnipotence.</li>
+            <li>for every settled task, persist one strict gatekeeper verdict before integration. match the current
+              result schema exactly: <code>identity</code>, <code>ownership</code>, <code>probe-log</code>,
+              <code>acceptance</code>, <code>budget</code>, and <code>cadence</code>. the guard checks
+              frozen contracts and repository preconditions separately without inventing persisted verdict fields.
+              missing or contradictory evidence is a failure.
+            </li>
+            <li>after each wave, require passing result files for every task, the expected integration command outcome,
+              and the state wave status before requesting the next wave.</li>
+            <li>after <code>finish</code>, require release evidence, the one merged-product smoke run, the primary
+              journey, one critical failure path, and complete <code>fr-</code>/<code>nfr-</code> traceability before
+              completion.</li>
+          </ol>
+          <p><strong>gate:</strong> a resumed run never dispatches an accepted task or integrated wave again. <a
+              href="#src-w1">[w1]</a></p>
+        </article>
+
+        <article class="phase">
+          <h3>phase 5 — reconcile both durable ledgers</h3>
+          <ol>
+            <li>on normal replay, trust the last committed omnipotence effect for execution position and revalidate
+              factory state for product position.</li>
+            <li>if factory state changed behind the expected hash, block before dispatch and apply the factory
+              invalidation rules from the earliest changed artifact.</li>
+            <li>if factory state advanced but an external effect lacks a committed result, keep the effect uncertain.
+              compare actual state and evidence, then require the operator to choose <code>confirm</code>,
+              <code>fail</code>, or <code>retry</code>.
+            </li>
+            <li>use <code>confirm</code> only when the guard reconstructs the exact declared result from current files.
+              use <code>retry</code> only when the factory checkpoint is proven absent or its documented resume path is
+              idempotent.</li>
+            <li>if factory skill hashes differ from the pinned fingerprint, block as source drift. start a new blueprint
+              version or explicitly resume after compatible review; never silently continue under changed contracts.
+            </li>
+          </ol>
+          <p><strong>gate:</strong> no acknowledged or unknown external dispatch is sent again automatically. <a
+              href="#src-o5">[o5]</a></p>
+        </article>
+
+        <article class="phase">
+          <h3>phase 6 — prove behavior and publish the operator path</h3>
+          <ol>
+            <li>add focused process and hook tests for effect order, replay, required breakpoints, <code>forever</code>
+              rejection, invalid and mapped gate decisions, two-round discovery input, owning-session risk routing,
+              risk denial, exact verdict fields, source drift, state drift, artifact drift, revisions, waves,
+              completion, and uncertain-effect recovery.</li>
+            <li>run the existing omnipotence suite once. extend an existing test file where it already owns the
+              contract; add only the two new blueprint-specific test files where no owner exists.</li>
+            <li>before the positive smoke, invoke <code>new-project</code> and each guarded phase skill directly in a
+              disposable empty root. verify that each returns the omnipotence handoff and creates no
+              <code>.factory</code> file. then install the blueprint, start a disposable factory run, exercise one
+              required gate, stop, resume, and observe the next correct checkpoint.
+            </li>
+            <li>update both user guides, <code>new-project</code> authority text, and every guarded phase skill with the
+              enforced entry, two-ledger recovery, blueprint update, discovery handshake, exact result-schema checks,
+              separate point-of-risk path, and clean removal of the standalone state-write exception.</li>
+          </ol>
+          <p><strong>gate:</strong> the real omp surface shows one active root run, the required breakpoint, the
+            recorded effect sequence, and the correct resumed checkpoint.</p>
+        </article>
+      </section>
+
+      <section id="recovery">
+        <h2>failure and recovery table</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>observed condition</th>
+                <th>decision</th>
+                <th>allowed next action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>invalid state schema or escaping artifact path</td>
+                <td>block before dispatch</td>
+                <td>repair factory state; then resume without a breakpoint answer</td>
+              </tr>
+              <tr>
+                <td>recorded artifact hash differs from disk</td>
+                <td>invalidate the artifact and every documented downstream stage</td>
+                <td>return to the earliest affected product gate</td>
+              </tr>
+              <tr>
+                <td>gate response is not in the closed enum</td>
+                <td>keep product state unchanged</td>
+                <td>ask the next required breakpoint attempt</td>
+              </tr>
+              <tr>
+                <td>breakpoint response and factory gate record differ</td>
+                <td>block as split-brain state</td>
+                <td>repair the authoritative factory record or halt</td>
+              </tr>
+              <tr>
+                <td>one task fails</td>
+                <td>persist failure</td>
+                <td>redispatch that task one tier higher</td>
+              </tr>
+              <tr>
+                <td>same task fails at raised tier</td>
+                <td>stop</td>
+                <td>report to the user; do not vary agents again</td>
+              </tr>
+              <tr>
+                <td>architecture contract is wrong</td>
+                <td>invalidate architecture dependents</td>
+                <td>return to gate 3</td>
+              </tr>
+              <tr>
+                <td>taskgraph copied a correct contract incorrectly</td>
+                <td>invalidate affected tasks and waves</td>
+                <td>rebuild task graph; preserve architecture approval</td>
+              </tr>
+              <tr>
+                <td>external effect result is unknown</td>
+                <td>mark uncertain; never resend</td>
+                <td>operator chooses confirm, fail, or retry after evidence review</td>
+              </tr>
+              <tr>
+                <td>factory skills changed during a run</td>
+                <td>block as source drift</td>
+                <td>review compatibility and use an explicit new version path</td>
+              </tr>
+              <tr>
+                <td>restart approval is absent or archive destination exists</td>
+                <td>block the restart without mutation</td>
+                <td>keep the current run; choose a new destination only through a new exact presentation</td>
+              </tr>
+              <tr>
+                <td>point-of-risk action becomes ready</td>
+                <td>return <code>riskRequest</code> and create a distinct owning-session effect</td>
+                <td>show the exact target and parameters at the native omp tool gate; denial blocks without mutation
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="verification">
+        <h2>acceptance gates</h2>
+        <ul class="checklist">
+          <li><strong>order:</strong> no phase, gate record, wave, or finish effect can appear before its documented
+            predecessor resolves.</li>
+          <li><strong>entry enforcement:</strong> direct <code>new-project</code> and direct phase-skill invocations
+            create no factory files, dispatch no downstream skill, and return the canonical omnipotence handoff.</li>
+          <li><strong>bootstrap admission:</strong> only <code>bootstrap/state</code> may create initial factory state;
+            existing state rejects new entry kinds, and missing state rejects <code>resume</code> and
+            <code>restart</code>.
+          </li>
+          <li><strong>entry routing:</strong> rough ideas and high-level specs enter discovery; final requirements
+            normalize once and stop at gate 2; resume selects the earliest valid approved boundary; restart cannot move
+            state before exact approval.</li>
+          <li><strong>durability:</strong> restarting omp replays committed effects and requests only the next valid
+            checkpoint.</li>
+          <li><strong>human authority:</strong> all four product gates stop in <code>babysit</code> and
+            <code>yolo</code>; <code>forever</code> rejects before creating factory state or dispatching work.
+          </li>
+          <li><strong>closed decisions:</strong> malformed or unsupported gate answers do not write factory state or
+            dispatch downstream work.</li>
+          <li><strong>gate enum mapping:</strong> every user label maps to exactly one schema enum; cancellation and
+            halt
+            remain runtime outcomes and never enter a gate decision field.</li>
+          <li><strong>input durability:</strong> discovery and later phase questions return as typed requests; each
+            required breakpoint answer resumes through a distinct deterministic step-attempt key. the process test
+            proves that no replayed key changes its input hash.</li>
+          <li><strong>discovery mediation:</strong> machine discovery makes no delegated <code>ask</code> call, returns
+            no more than two bounded input rounds, and writes the brief only after the owning process records answers.
+          </li>
+          <li><strong>restart safety:</strong> denied and colliding archive moves leave the existing
+            <code>.factory</code> tree byte-identical.
+          </li>
+          <li><strong>hash safety:</strong> changing any approved artifact blocks the next effect and applies the
+            documented invalidation boundary.</li>
+          <li><strong>source safety:</strong> changing a pinned factory skill or schema blocks the next effect.</li>
+          <li><strong>idempotency:</strong> identical result posts are accepted once; stale or conflicting posts fail
+            closed. <a href="#src-o5">[o5]</a></li>
+          <li><strong>uncertain effects:</strong> an acknowledged or unknown dispatch is never retried without an
+            explicit operator decision.</li>
+          <li><strong>wave resume:</strong> passing result records and integrated waves never run again.</li>
+          <li><strong>verdict schema:</strong> every persisted task result contains exactly <code>identity</code>,
+            <code>ownership</code>, <code>probe-log</code>, <code>acceptance</code>, <code>budget</code>, and
+            <code>cadence</code> checks before integration.
+          </li>
+          <li><strong>finish proof:</strong> completion requires all accepted task results, release evidence, one real
+            entry-point smoke run, one critical failure path, and full requirement traceability.</li>
+          <li><strong>risk separation:</strong> every risky checkpoint returns <code>riskRequest</code>; only a distinct
+            owning-session task may reach the exact native omp tool approval. product gates and background agents never
+            authorize network research, repository creation, push, publication, cleanup, credential use, or deletion.
+          </li>
+          <li><strong>research boundary:</strong> online recon dispatches only after exact public-research approval;
+            decline selects the documented offline evidence path.</li>
+          <li><strong>package integrity:</strong> blueprint inspection verifies every declared file hash and active runs
+            remain pinned to their installed version.</li>
+        </ul>
+      </section>
+
+      <section id="files">
+        <h2>file-by-file plan</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>path</th>
+                <th>change</th>
+                <th>reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>blueprints/factory-workflow/omnipotence.blueprint.json</code></td>
+                <td>new manifest with process, hook, file hashes, engine range, and version</td>
+                <td>versioned, local, hash-verified install</td>
+              </tr>
+              <tr>
+                <td><code>blueprints/factory-workflow/processes/factory-new-project.ts</code></td>
+                <td>new root process and state machine</td>
+                <td>durable phase, gate, wave, and finish ordering</td>
+              </tr>
+              <tr>
+                <td><code>blueprints/factory-workflow/processes/factory-step.ts</code></td>
+                <td>new one-checkpoint subprocess and result schemas</td>
+                <td>bounded agent task with typed handoff</td>
+              </tr>
+              <tr>
+                <td><code>blueprints/factory-workflow/hooks/factory-guard.ts</code></td>
+                <td>new run-start mode guard plus read-only pre-dispatch and post-checkpoint guards</td>
+                <td>finite-mode, schema, path, hash, gate, wave, and source-drift enforcement</td>
+              </tr>
+              <tr>
+                <td><code>omnipotence/factory-process.test.ts</code></td>
+                <td>new replay and transition contract tests</td>
+                <td>new observable process contract has no current test owner</td>
+              </tr>
+              <tr>
+                <td><code>omnipotence/factory-guard.test.ts</code></td>
+                <td>new filesystem invariant tests with temporary roots</td>
+                <td>new trust-boundary behavior has no current test owner</td>
+              </tr>
+              <tr>
+                <td><code>package.json</code></td>
+                <td>include the blueprint directory in published files; keep the existing engine export</td>
+                <td>ship the installable blueprint without a new runtime dependency <a href="#src-p1">[p1]</a></td>
+              </tr>
+              <tr>
+                <td><code>/home/niko/.omp/agent/skills/new-project/SKILL.md</code></td>
+                <td>replace direct execution with an omnipotence launcher guard; add the internal one-checkpoint
+                  contract; remove the standalone phase-write exception</td>
+                <td>prevent bypass while preserving sole gate presenter and state-writer authority</td>
+              </tr>
+              <tr>
+                <td><code>factory-discovery/SKILL.md</code>, <code>factory-recon/SKILL.md</code>,
+                  <code>factory-requirements/SKILL.md</code>, <code>factory-architecture/SKILL.md</code>, and
+                  <code>factory-taskgraph/SKILL.md</code>
+                </td>
+                <td>require active root and effect identity; remove standalone factory-state writes; add deterministic
+                  input and risk handoffs</td>
+                <td>prevent phase-level bypass and background-agent approval paths</td>
+              </tr>
+              <tr>
+                <td><code>/home/niko/.omp/agent/skills/factory-waves/SKILL.md</code></td>
+                <td>add repository, one-wave, and finish checkpoint entry</td>
+                <td>make each wave one recoverable external effect without moving wave logic</td>
+              </tr>
+              <tr>
+                <td><code>/home/niko/.omp/agent/skills/FACTORY_USER_GUIDE.md</code></td>
+                <td>document enforced entry, discovery handshake, exact result checks, gate display, pause, resume, risk
+                  routing, and removal of standalone state writes</td>
+                <td>one operator and authority contract for the enforced path</td>
+              </tr>
+              <tr>
+                <td><code>docs/omnipotence-user-guide.md</code></td>
+                <td>document blueprint install, start input, state authority, and uncertain-effect recovery</td>
+                <td>complete native process operator path</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note"><strong>expected core diff:</strong> no change to <code>omnipotence/engine.ts</code>,
+          <code>store.ts</code>, or <code>contracts.ts</code>. existing primitives cover the design. add a core change
+          only if implementation proves that a required invariant cannot be expressed by process validation or the guard
+          hook.
+        </p>
+      </section>
+
+      <section id="scope">
+        <h2>scope limits</h2>
+        <ul>
+          <li>do not replace <code>.factory/state.json</code> with omnipotence sqlite.</li>
+          <li>do not make omnipotence write product-gate records or task acceptance results.</li>
+          <li>do not reimplement the factory task router, gatekeeper, wave barrier, integration order, or finish gate.
+          </li>
+          <li>do not import babysitter sdk or add a second orchestration runtime.</li>
+          <li>do not allow direct <code>new-project</code>, phase-skill, or <code>factory-waves</code> execution outside
+            the active <code>factory.new-project</code> effect identity.</li>
+          <li>do not treat <code>/omnipotence-plan</code> as a complete cost preview; it reports only the first effect.
+            gate 4 keeps the authoritative full dispatch preview. <a href="#src-o4">[o4]</a> <a href="#src-f1">[f1]</a>
+          </li>
+          <li>do not use this process for a feature inside an existing repository. factory remains a new-product
+            workflow. <a href="#src-f1">[f1]</a></li>
+          <li>do not auto-approve any point-of-risk action in <code>yolo</code>; reject <code>forever</code> for this
+            finite root process.</li>
+        </ul>
+      </section>
+
+      <section id="sources">
+        <h2>sources</h2>
+        <ol class="source-list">
+          <li id="src-o1"><code>docs/omnipotence-user-guide.md:3-14</code> — engine role, implementation sources, and no
+            babysitter runtime dependency.</li>
+          <li id="src-o2"><code>docs/omnipotence-user-guide.md:45-99</code> — durable model, process schemas, task,
+            parallel, subprocess, breakpoint, hook, and halt.</li>
+          <li id="src-o3"><code>docs/omnipotence-user-guide.md:101-139</code> — local blueprint hashes, version pinning,
+            lifecycle hooks, and durable hook delivery.</li>
+          <li id="src-o4"><code>docs/omnipotence-user-guide.md:141-223</code> — modes, required breakpoints,
+            point-of-risk separation, and plan-mode limit.</li>
+          <li id="src-o5"><code>docs/omnipotence-user-guide.md:251-280,333-375</code> — resume, uncertain effects,
+            sqlite state, leases, fences, idempotent posts, doctor, and repair.</li>
+          <li id="src-c1"><code>omnipotence/contracts.ts:35-87,400-429</code> — process context, definitions, json
+            schemas, and public validation.</li>
+          <li id="src-h1"><code>omnipotence/hooks.ts:15-49,81-98,139-215</code> and
+            <code>omnipotence/engine.ts:397-401,552-558,590-601</code> — hook phases, ordering, timeout, effect-request
+            dispatch, required breakpoint handling, and explicit hook effects.
+          </li>
+          <li id="src-p1"><code>package.json:26-75</code> — current export, extension order, package files, scripts, and
+            absence of runtime dependencies.</li>
+          <li id="src-f1"><code>/home/niko/.omp/agent/skills/FACTORY_USER_GUIDE.md:26-67,103-178</code> — workflow
+            order, four gates, state writer, artifact hashes, and wave-0 approval.</li>
+          <li id="src-f2"><code>/home/niko/.omp/agent/skills/FACTORY_USER_GUIDE.md:180-334</code> — repository, wave,
+            acceptance, integration, finish, durable artifacts, resume, restart, and point-of-risk approvals.</li>
+          <li id="src-n1"><code>/home/niko/.omp/agent/skills/new-project/SKILL.md:7-18,101-133</code> — orchestrator
+            authority, gate ownership, phases, and delegation boundary.</li>
+          <li id="src-n2"><code>/home/niko/.omp/agent/skills/new-project/SKILL.md:20-99,156-193</code> — state
+            ownership, completion records, resume, invalidation, failure routing, and transition checks.</li>
+          <li id="src-g1"><code>/home/niko/.omp/agent/skills/new-project/reference/gates.md:1-35</code> — exact gate
+            authority, invalidation boundaries, and separate point-of-risk approvals.</li>
+          <li id="src-s1"><code>/home/niko/.omp/agent/skills/new-project/reference/state.schema.json:1-142</code> —
+            authoritative phase, status, gate, artifact, wave, and blocker records.</li>
+          <li id="src-w1"><code>/home/niko/.omp/agent/skills/factory-waves/SKILL.md:9-260</code> — preflight, worktrees,
+            parallel dispatch, barrier, acceptance, integration, finish, resume, and sole-writer handoff.</li>
+        </ol>
+      </section>
+
+      <footer>
+        <p>last updated: 2026-08-24 · plan status: ready for implementation review · decision owner: niko</p>
+      </footer>
+    </main>
+  </div>
+</body>
+
+</html>
