@@ -1,0 +1,687 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>factory stopped-resume patch plan</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #172026;
+      --muted: #52616b;
+      --paper: #f5f3ed;
+      --panel: #fffefa;
+      --line: #c9c5b8;
+      --accent: #075985;
+      --accent-soft: #e0f2fe;
+      --good: #166534;
+      --good-soft: #dcfce7;
+      --warn: #92400e;
+      --warn-soft: #fef3c7;
+      --bad: #991b1b;
+      --bad-soft: #fee2e2;
+      --code: #18212a;
+      --radius: 10px;
+      --shadow: 0 10px 30px rgb(23 32 38 / 8%);
+      --space: clamp(1rem, 2vw, 1.6rem);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: "ibm plex sans", "segoe ui", sans-serif;
+      line-height: 1.55;
+    }
+
+    main {
+      width: min(1120px, calc(100% - 2rem));
+      margin: 0 auto;
+      padding: 2rem 0 4rem;
+    }
+
+    header {
+      border-top: 6px solid var(--accent);
+      background: var(--panel);
+      box-shadow: var(--shadow);
+      padding: clamp(1.4rem, 4vw, 3rem);
+      margin-bottom: var(--space);
+    }
+
+    h1,
+    h2,
+    h3 {
+      font-family: "ibm plex mono", "cascadia code", monospace;
+      line-height: 1.2;
+    }
+
+    h1 {
+      max-width: 24ch;
+      margin: 0 0 0.75rem;
+      font-size: clamp(2rem, 5vw, 3.8rem);
+    }
+
+    h2 {
+      margin-top: 0;
+      font-size: clamp(1.35rem, 2vw, 1.75rem);
+    }
+
+    h3 {
+      font-size: 1rem;
+    }
+
+    p,
+    li {
+      max-width: 78ch;
+    }
+
+    a {
+      color: var(--accent);
+    }
+
+    code,
+    pre {
+      font-family: "ibm plex mono", "cascadia code", monospace;
+    }
+
+    code {
+      background: #e8e5dc;
+      padding: 0.12rem 0.28rem;
+      border-radius: 4px;
+    }
+
+    pre {
+      color: #f8fafc;
+      background: var(--code);
+      overflow-x: auto;
+      padding: 1rem;
+      border-radius: 8px;
+    }
+
+    section {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: var(--space);
+      margin: 0 0 var(--space);
+    }
+
+    .eyebrow {
+      color: var(--accent);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: lowercase;
+    }
+
+    .lede {
+      font-size: 1.15rem;
+      max-width: 72ch;
+    }
+
+    .verdict {
+      border-left: 5px solid var(--bad);
+      background: var(--bad-soft);
+      padding: 1rem 1.2rem;
+      margin-top: 1.2rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+    }
+
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 1rem;
+    }
+
+    .card h3 {
+      margin-top: 0;
+    }
+
+    .good {
+      background: var(--good-soft);
+      border-color: #86efac;
+    }
+
+    .warn {
+      background: var(--warn-soft);
+      border-color: #fcd34d;
+    }
+
+    .bad {
+      background: var(--bad-soft);
+      border-color: #fca5a5;
+    }
+
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(130px, 1fr));
+      gap: 0.65rem;
+      align-items: stretch;
+    }
+
+    .step {
+      position: relative;
+      min-height: 122px;
+      padding: 0.85rem;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+    }
+
+    .step:not(:last-child)::after {
+      content: "→";
+      position: absolute;
+      right: -0.62rem;
+      top: 42%;
+      z-index: 2;
+      color: var(--accent);
+      font-weight: 800;
+      background: var(--paper);
+    }
+
+    .step strong {
+      display: block;
+      color: var(--accent);
+      margin-bottom: 0.4rem;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.95rem;
+    }
+
+    th,
+    td {
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid var(--line);
+      padding: 0.75rem 0.6rem;
+    }
+
+    th {
+      background: #ece9df;
+      font-family: "ibm plex mono", "cascadia code", monospace;
+    }
+
+    .phase {
+      border-left: 5px solid var(--accent);
+      padding-left: 1rem;
+      margin: 1.4rem 0;
+    }
+
+    .phase h3 {
+      margin-bottom: 0.25rem;
+    }
+
+    .tag {
+      display: inline-block;
+      border-radius: 999px;
+      padding: 0.18rem 0.55rem;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+
+    .tag.keep {
+      color: var(--good);
+      background: var(--good-soft);
+    }
+
+    .tag.change {
+      color: var(--warn);
+      background: var(--warn-soft);
+    }
+
+    .tag.block {
+      color: var(--bad);
+      background: var(--bad-soft);
+    }
+
+    .sources li {
+      margin-bottom: 0.5rem;
+    }
+
+    footer {
+      color: var(--muted);
+      font-size: 0.86rem;
+      padding: 1rem 0;
+    }
+
+    :focus-visible {
+      outline: 3px solid #38bdf8;
+      outline-offset: 3px;
+    }
+
+    @media (max-width: 850px) {
+
+      .grid,
+      .flow {
+        grid-template-columns: 1fr;
+      }
+
+      .step:not(:last-child)::after {
+        content: "↓";
+        right: auto;
+        left: 50%;
+        top: auto;
+        bottom: -0.75rem;
+      }
+    }
+
+    @media (max-width: 700px) {
+      main {
+        width: min(100% - 1rem, 1120px);
+        padding-top: 0.5rem;
+      }
+
+      header,
+      section {
+        border-radius: 0;
+      }
+
+      table,
+      thead,
+      tbody,
+      tr,
+      th,
+      td {
+        display: block;
+      }
+
+      thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+      }
+
+      tr {
+        padding: 0.6rem 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      td {
+        border: 0;
+        padding: 0.3rem 0;
+      }
+
+      td::before {
+        content: attr(data-label) ": ";
+        font-weight: 700;
+      }
+    }
+
+    @media print {
+      body {
+        background: #fff;
+      }
+
+      main {
+        width: 100%;
+        padding: 0;
+      }
+
+      header,
+      section {
+        box-shadow: none;
+        break-inside: avoid;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <main>
+    <header>
+      <div class="eyebrow">factory controller defect report and patch plan</div>
+      <h1>make stop pause the run, not erase its continuation path</h1>
+      <p class="lede">this plan repairs gate decision semantics. it preserves completed factory work, keeps rejection
+        terminal, makes stop resumable, and recovers legacy cancelled-plus-stopped states without rerunning approved
+        phases.</p>
+      <div class="verdict"><strong>root cause:</strong> the controller maps the user action <code>stop</code> to
+        <code>stopped</code>, then treats <code>stopped</code> exactly like <code>rejected</code>. the engine correctly
+        preserves breakpoints; the controller converts a pause request into a terminal halt.</div>
+    </header>
+
+    <section id="evidence">
+      <h2>confirmed evidence</h2>
+      <div class="grid">
+        <article class="card good">
+          <h3>completed work is intact</h3>
+          <ul>
+            <li>the run remains at <code>taskgraph</code>.</li>
+            <li>the latest wave-0 decision is <code>stopped</code>.</li>
+            <li>the recorded task hash matches the current <code>.factory/tasks.json</code> bytes.</li>
+            <li>requirements, architecture, and taskgraph artifacts require no regeneration.</li>
+          </ul>
+        </article>
+        <article class="card bad">
+          <h3>continuation is blocked by policy</h3>
+          <ul>
+            <li><code>presentgate</code> records any non-approved decision and calls <code>context.halt</code>.</li>
+            <li><code>resumeboundary</code> returns no boundary for both rejected and stopped decisions.</li>
+            <li>the resume guard halts before drift handling or gate re-presentation.</li>
+            <li>restart is the only current escape, but it rebuilds earlier phases.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section id="root-cause">
+      <h2>failure chain</h2>
+      <div class="flow" role="list" aria-label="current failure chain">
+        <div class="step" role="listitem"><strong>1. user action</strong>the user selects <code>stop</code> to pause
+          after taskgraph review.</div>
+        <div class="step" role="listitem"><strong>2. mapping</strong><code>mappeddecision</code> converts the label to
+          <code>stopped</code>.</div>
+        <div class="step" role="listitem"><strong>3. record</strong>gate-record persists the decision and leaves the
+          task artifact unapproved.</div>
+        <div class="step" role="listitem"><strong>4. collapse</strong><code>presentgate</code> treats every non-approved
+          result as terminal.</div>
+        <div class="step" role="listitem"><strong>5. dead resume</strong>resume treats stopped like rejected and halts
+          before it can re-present the gate.</div>
+      </div>
+      <p>the defect is not lost work, corrupt state, or an engine resume failure. it is a controller decision table with
+        two labels that produce the same terminal behavior.</p>
+    </section>
+
+    <section id="semantics">
+      <h2>frozen decision semantics after the patch</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>decision</th>
+            <th>meaning</th>
+            <th>state effect</th>
+            <th>next action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="decision"><code>approved</code></td>
+            <td data-label="meaning">accept the presented artifact</td>
+            <td data-label="state effect">append approval and mark the relevant artifact approved</td>
+            <td data-label="next action">advance to the next checkpoint</td>
+          </tr>
+          <tr>
+            <td data-label="decision"><code>stopped</code></td>
+            <td data-label="meaning">pause without rejecting completed work</td>
+            <td data-label="state effect">append stop audit record, retain phase and hashes, set
+              <code>awaiting-approval</code></td>
+            <td data-label="next action">wait; resume re-presents the same gate</td>
+          </tr>
+          <tr>
+            <td data-label="decision"><code>rejected</code></td>
+            <td data-label="meaning">terminate this product direction</td>
+            <td data-label="state effect">append rejection and set <code>cancelled</code></td>
+            <td data-label="next action">terminal; no automatic resume</td>
+          </tr>
+          <tr>
+            <td data-label="decision"><code>revised</code></td>
+            <td data-label="meaning">change the current artifact</td>
+            <td data-label="state effect">invalidate the documented boundary</td>
+            <td data-label="next action">rerun from that boundary</td>
+          </tr>
+          <tr>
+            <td data-label="decision"><code>pivoted</code></td>
+            <td data-label="meaning">change direction at the current gate</td>
+            <td data-label="state effect">invalidate the documented boundary</td>
+            <td data-label="next action">rerun from that boundary</td>
+          </tr>
+        </tbody>
+      </table>
+      <p><span class="tag keep">no schema change</span> keep the current decision enum and state schema. only the
+        meaning and transitions for <code>stopped</code> change.</p>
+    </section>
+
+    <section id="resume-flow">
+      <h2>target resume flow</h2>
+      <div class="flow" role="list" aria-label="target resume flow">
+        <div class="step" role="listitem"><strong>1. load</strong>read the authoritative state and identify the latest
+          stopped product gate.</div>
+        <div class="step" role="listitem"><strong>2. verify</strong>rehash every recorded artifact before any state
+          mutation.</div>
+        <div class="step" role="listitem"><strong>3. re-present</strong>run only gate-present for that gate. do not
+          rerun its producer phase.</div>
+        <div class="step" role="listitem"><strong>4. record</strong>append the new decision. keep the earlier stopped
+          audit record.</div>
+        <div class="step" role="listitem"><strong>5. continue</strong>on approval, advance from the checkpoint after
+          that gate.</div>
+      </div>
+      <div class="card warn" style="margin-top: 1rem;">
+        <h3>wave-0 rule</h3>
+        <p>derive wave indexes from the unchanged stored dispatch preview, then enter the repository checkpoint. do not
+          call discovery, recon, requirements, architecture, or taskgraph.</p>
+      </div>
+    </section>
+
+    <section id="patch-sequence">
+      <h2>clean patch sequence</h2>
+
+      <div class="phase">
+        <h3>1. characterize the defect</h3>
+        <p><span class="tag change">tests first</span></p>
+        <ul>
+          <li>split the current gate-enum test so mapping and terminal behavior are separate contracts.</li>
+          <li>add a red test that selects stop, records <code>stopped</code>, and expects a later decision breakpoint
+            instead of a terminal halt.</li>
+          <li>add a red legacy fixture matching the current omp-orca state: <code>taskgraph</code>,
+            <code>cancelled</code>, latest wave-0 <code>stopped</code>, and unchanged task hash.</li>
+        </ul>
+      </div>
+
+      <div class="phase">
+        <h3>2. repair state-writer and guard postconditions</h3>
+        <p><span class="tag change">controller invariant</span></p>
+        <ul>
+          <li>record <code>stopped</code> with status <code>awaiting-approval</code>, not <code>cancelled</code>.</li>
+          <li>preserve the current phase, artifact entries, hashes, approvals, dispatch preview, and wave records.</li>
+          <li>keep <code>rejected</code> terminal and cancelled.</li>
+          <li>teach <code>factory.guard</code> to verify the distinct stopped and rejected postconditions.</li>
+        </ul>
+      </div>
+
+      <div class="phase">
+        <h3>3. repair live gate control</h3>
+        <p><span class="tag change">process behavior</span></p>
+        <ul>
+          <li>after a stopped gate record, update the local authoritative state hash and fingerprint.</li>
+          <li>advance the deterministic decision attempt key and call the same required breakpoint again.</li>
+          <li>leave the native run waiting at that breakpoint. do not return a fake completion result.</li>
+          <li>halt only for rejected, revised, and pivoted decisions under their existing policies.</li>
+        </ul>
+      </div>
+
+      <div class="phase">
+        <h3>4. repair state-only resume</h3>
+        <p><span class="tag change">legacy recovery</span></p>
+        <ul>
+          <li>detect a latest stopped gate before the terminal decision check.</li>
+          <li>accept both new <code>awaiting-approval</code> states and legacy <code>cancelled</code> states when the
+            latest decision is stopped.</li>
+          <li>require all earlier product gates to remain approved and require every artifact hash to match.</li>
+          <li>run drift invalidation first when drift exists. otherwise run only gate-present for the stopped gate.</li>
+          <li>after approval, continue at requirements, architecture, taskgraph, or execution according to the gate.
+          </li>
+        </ul>
+      </div>
+
+      <div class="phase">
+        <h3>5. align guidance and blueprint identity</h3>
+        <p><span class="tag change">published semantics</span></p>
+        <ul>
+          <li>define stop as resumable pause and reject as terminal in the canonical new-project skill and gate
+            reference.</li>
+          <li>add a clear warning in the factory user guide.</li>
+          <li>increase the blueprint minor version and recompute every changed file hash in
+            <code>omnipotence.blueprint.json</code>.</li>
+          <li>update the canonical source pack, not only the installed skill copy.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="files">
+      <h2>file-level change map</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>file</th>
+            <th>change</th>
+            <th>must not change</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="file"><code>blueprints/factory-workflow/processes/factory-new-project.ts</code></td>
+            <td data-label="change">separate stopped from rejected; add stopped-gate re-presentation and legacy recovery
+            </td>
+            <td data-label="must not change">root input shape, root output shape, gate enum</td>
+          </tr>
+          <tr>
+            <td data-label="file"><code>blueprints/factory-workflow/hooks/factory-guard.ts</code></td>
+            <td data-label="change">verify stopped retains bytes and waits; rejected cancels</td>
+            <td data-label="must not change">drift, traversal, hash, and fingerprint protections</td>
+          </tr>
+          <tr>
+            <td data-label="file"><code>omnipotence/factory-process.test.ts</code></td>
+            <td data-label="change">behavioral regressions for live stop, every stopped gate, and legacy wave-0 resume
+            </td>
+            <td data-label="must not change">approved, rejected, revised, and pivoted contracts</td>
+          </tr>
+          <tr>
+            <td data-label="file"><code>omnipotence/factory-guard.test.ts</code></td>
+            <td data-label="change">stopped and rejected postcondition tests</td>
+            <td data-label="must not change">existing guard rejection coverage</td>
+          </tr>
+          <tr>
+            <td data-label="file"><code>blueprints/factory-workflow/omnipotence.blueprint.json</code></td>
+            <td data-label="change">minor version and exact source hashes</td>
+            <td data-label="must not change">process ids and hook ids</td>
+          </tr>
+          <tr>
+            <td data-label="file"><code>skill://new-project</code> and factory gate references</td>
+            <td data-label="change">document pause, terminal rejection, and resume behavior</td>
+            <td data-label="must not change">frozen product-gate boundaries</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="test-plan">
+      <h2>regression and integration checks</h2>
+      <ol>
+        <li><strong>mapping:</strong> stop still maps to <code>stopped</code>; no enum migration.</li>
+        <li><strong>live pause:</strong> stop writes one audit record and leaves the run at a new required breakpoint.
+        </li>
+        <li><strong>repeat pause:</strong> stop can occur more than once with unique deterministic decision keys.</li>
+        <li><strong>rejection:</strong> reject remains terminal and cannot use the stopped recovery path.</li>
+        <li><strong>all gates:</strong> stopped thesis, requirements, architecture, and wave-0 each re-present only
+          their existing gate.</li>
+        <li><strong>legacy state:</strong> cancelled-plus-stopped states resume without a manual state edit or schema
+          migration.</li>
+        <li><strong>drift:</strong> drift invalidation runs before re-presentation and keeps the existing invalidation
+          boundaries.</li>
+        <li><strong>wave-0:</strong> the current task hash stays unchanged; no earlier phase action appears; repository
+          is the next checkpoint after approval.</li>
+        <li><strong>engine:</strong> retain the passing breakpoint durability and halt terminality tests. the controller
+          must use the correct engine primitive.</li>
+        <li><strong>release:</strong> validate the blueprint, run focused controller and guard tests, then run the
+          existing full bun suite.</li>
+      </ol>
+    </section>
+
+    <section id="acceptance">
+      <h2>acceptance gates</h2>
+      <div class="grid">
+        <article class="card good">
+          <h3>must pass</h3>
+          <ul>
+            <li>ordinary resume handles stopped states without a special input flag.</li>
+            <li>the stopped audit record remains append-only.</li>
+            <li>the taskgraph hash is identical before and after wave-0 reapproval.</li>
+            <li>no completed phase runs again without drift.</li>
+            <li>approval resumes at the next checkpoint.</li>
+            <li>a second stop and later resume work through the same path.</li>
+          </ul>
+        </article>
+        <article class="card bad">
+          <h3>must fail closed</h3>
+          <ul>
+            <li>artifact hash mismatch or source drift.</li>
+            <li>missing or unapproved earlier gates.</li>
+            <li>cancelled state whose latest decision is rejected.</li>
+            <li>ambiguous, duplicate, or malformed gate history.</li>
+            <li>attempt to bypass gate-present or gate-record.</li>
+            <li>attempt to rewrite the prior stopped decision.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section id="rollout">
+      <h2>rollout order for the current run</h2>
+      <ol>
+        <li>land the controller, guard, tests, guidance, and blueprint hash update as one logical change.</li>
+        <li>install the new blueprint version.</li>
+        <li>copy the current <code>.factory</code> tree to a temporary sandbox and prove legacy resume there first.</li>
+        <li>confirm the sandbox invokes no earlier phase and keeps the task hash unchanged.</li>
+        <li>resume the real omp-orca run with ordinary <code>entry.kind: resume</code>.</li>
+        <li>approve the re-presented wave-0 gate, then start repository and implementation waves.</li>
+      </ol>
+      <p><span class="tag block">no manual state edit</span> the patch must recover the existing state through the same
+        authoritative controller path that future pauses use.</p>
+    </section>
+
+    <section id="scope">
+      <h2>out of scope</h2>
+      <ul>
+        <li>no new <code>paused</code> enum or state-schema field.</li>
+        <li>no special omp-orca-only flag or branch.</li>
+        <li>no rewrite of existing requirements, architecture, taskgraph, or gate history.</li>
+        <li>no change to rejected, revised, or pivoted product semantics.</li>
+        <li>no product implementation until the controller regression suite passes.</li>
+      </ul>
+    </section>
+
+    <section class="sources" id="sources">
+      <h2>source trail</h2>
+      <ul>
+        <li><a href="../blueprints/factory-workflow/processes/factory-new-project.ts">factory-new-project.ts</a>:
+          decision mapping at 409-416, gate recording and halt at 765-809, resume boundary at 1065-1077, terminal resume
+          check at 1145-1151.</li>
+        <li><a href="../blueprints/factory-workflow/processes/factory-step.ts">factory-step.ts</a>: existing statuses
+          include <code>awaiting-approval</code> at 36-42; output validation at 409-450.</li>
+        <li><a href="../omnipotence/factory-process.test.ts">factory-process.test.ts</a>: current gate mapping and
+          non-approved terminal assertion at 1254-1290.</li>
+        <li><a href="../blueprints/factory-workflow/omnipotence.blueprint.json">omnipotence.blueprint.json</a>:
+          blueprint version and pinned source hashes at 1-34.</li>
+        <li><a href="../omp-orca%20bridge/.factory/state.json">omp-orca bridge factory state</a>: current stopped wave-0
+          record and preserved artifact hashes.</li>
+        <li><code>skill://new-project</code>: current rejected-and-stopped terminal policy and resume protocol.</li>
+      </ul>
+    </section>
+
+    <footer>last updated: 2026-08-24 · status: plan only; no implementation or factory state mutation</footer>
+  </main>
+</body>
+
+</html>
