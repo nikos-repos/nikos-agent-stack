@@ -15,12 +15,16 @@ const sourceFiles = [
 	"factory-architecture/SKILL.md",
 	"factory-taskgraph/SKILL.md",
 	"factory-taskgraph/reference/tasks.schema.json",
+	"factory-taskgraph/reference/routing.md",
 	"factory-waves/SKILL.md",
 	"factory-waves/reference/result.schema.json",
+	"factory-build/SKILL.md",
+	"factory-build/reference/probe-log.md",
 	"new-project/SKILL.md",
 	"new-project/reference/gates.md",
 	"new-project/reference/state.schema.json",
 ] as const;
+const controlFiles = ["factory-gatekeeper.md"] as const;
 const phases = ["discovery", "recon", "thesis", "requirements", "architecture", "taskgraph", "execution", "finish"] as const;
 const productGates = ["thesis", "requirements", "architecture", "wave-0"] as const;
 const gateDecisions = ["approved", "rejected", "revised", "stopped", "pivoted"] as const;
@@ -198,6 +202,11 @@ function fingerprint(root: string): { hash: string; files: Record<string, string
 	for (const path of sourceFiles) {
 		const absolute = rootContainment(root, join(root, path), `factory source ${path}`, true);
 		files[path] = hashbytes(readFileSync(absolute));
+	}
+	const controlRoot = resolve(root, "..", "agents");
+	for (const path of controlFiles) {
+		const absolute = rootContainment(controlRoot, join(controlRoot, path), `factory control source agents/${path}`, true);
+		files[`agents/${path}`] = hashbytes(readFileSync(absolute));
 	}
 	return { hash: hashbytes(stablejson({ root, files })), files };
 }

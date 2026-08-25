@@ -28,7 +28,7 @@
   "files": {
     "processes/factory-new-project.ts": "563b33f4850ed1fcfa76cc13ce5bac6d62440baae8e3f95f80c202440c297142",
     "processes/factory-step.ts": "25762afac010e9ec3d971bf01cf83c73910ad0521e4d177a7eb668a7a696c9de",
-    "hooks/factory-guard.ts": "a73343f7cff8f030a1a638ec6bb27f36feca8fe28e8397f1ef12c6a9c92b1f93"
+    "hooks/factory-guard.ts": "fe00f7deb382f439989028c0405da48e5e525841f6c22310431f75b75ad4911d"
   },
   "config": {},
   "migrations": []
