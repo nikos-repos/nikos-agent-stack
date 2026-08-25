@@ -359,7 +359,8 @@
         phases.</p>
       <div class="verdict"><strong>root cause:</strong> the controller maps the user action <code>stop</code> to
         <code>stopped</code>, then treats <code>stopped</code> exactly like <code>rejected</code>. the engine correctly
-        preserves breakpoints; the controller converts a pause request into a terminal halt.</div>
+        preserves breakpoints; the controller converts a pause request into a terminal halt.
+      </div>
     </header>
 
     <section id="evidence">
@@ -392,7 +393,8 @@
         <div class="step" role="listitem"><strong>1. user action</strong>the user selects <code>stop</code> to pause
           after taskgraph review.</div>
         <div class="step" role="listitem"><strong>2. mapping</strong><code>mappeddecision</code> converts the label to
-          <code>stopped</code>.</div>
+          <code>stopped</code>.
+        </div>
         <div class="step" role="listitem"><strong>3. record</strong>gate-record persists the decision and leaves the
           task artifact unapproved.</div>
         <div class="step" role="listitem"><strong>4. collapse</strong><code>presentgate</code> treats every non-approved
@@ -426,7 +428,8 @@
             <td data-label="decision"><code>stopped</code></td>
             <td data-label="meaning">pause without rejecting completed work</td>
             <td data-label="state effect">append stop audit record, retain phase and hashes, set
-              <code>awaiting-approval</code></td>
+              <code>awaiting-approval</code>
+            </td>
             <td data-label="next action">wait; resume re-presents the same gate</td>
           </tr>
           <tr>
@@ -485,7 +488,8 @@
           <li>add a red test that selects stop, records <code>stopped</code>, and expects a later decision breakpoint
             instead of a terminal halt.</li>
           <li>add a red legacy fixture matching the current omp-orca state: <code>taskgraph</code>,
-            <code>cancelled</code>, latest wave-0 <code>stopped</code>, and unchanged task hash.</li>
+            <code>cancelled</code>, latest wave-0 <code>stopped</code>, and unchanged task hash.
+          </li>
         </ul>
       </div>
 
@@ -516,11 +520,16 @@
         <p><span class="tag change">legacy recovery</span></p>
         <ul>
           <li>detect a latest stopped gate before the terminal decision check.</li>
+          <li>branch into stopped-gate recovery before the existing <code>shouldrun</code> phase loop. never represent a
+            stopped gate by returning its producer phase from <code>resumeboundary</code>.</li>
           <li>accept both new <code>awaiting-approval</code> states and legacy <code>cancelled</code> states when the
             latest decision is stopped.</li>
           <li>require all earlier product gates to remain approved and require every artifact hash to match.</li>
           <li>run drift invalidation first when drift exists. otherwise run only gate-present for the stopped gate.</li>
-          <li>after approval, continue at requirements, architecture, taskgraph, or execution according to the gate.
+          <li>after approval, set the continuation boundary to the phase after the gate, then enter the existing
+            <code>shouldrun</code> loop. for wave-0, bypass that loop and enter execution directly.
+          </li>
+          <li>assert that stopped wave-0 recovery cannot call <code>runphase(\"taskgraph\")</code> before repository.
           </li>
         </ul>
       </div>
@@ -533,7 +542,8 @@
             reference.</li>
           <li>add a clear warning in the factory user guide.</li>
           <li>increase the blueprint minor version and recompute every changed file hash in
-            <code>omnipotence.blueprint.json</code>.</li>
+            <code>omnipotence.blueprint.json</code>.
+          </li>
           <li>update the canonical source pack, not only the installed skill copy.</li>
         </ul>
       </div>
