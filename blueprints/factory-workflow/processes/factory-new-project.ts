@@ -470,6 +470,46 @@ function assertWaveZeroCoverage(tasks: Record<string, unknown>, presentation?: r
 	}
 }
 
+function assertTaskWriteAllowlist(tasks: Record<string, unknown>): void {
+	const hotspots = new Map<string, Set<string>>();
+	if (!Array.isArray(tasks.hotspots)) throw new TypeError("factory tasks hotspots is missing");
+	for (const [index, entry] of tasks.hotspots.entries()) {
+		const hotspot = objectrecord(entry, `factory tasks hotspots[${index}]`);
+		const path = typeof hotspot.path === "string" ? hotspot.path : null;
+		const writers = Array.isArray(hotspot.writers) ? hotspot.writers : null;
+		const owner = typeof hotspot.resolution_owner === "string" && hotspot.resolution_owner.length > 0 ? hotspot.resolution_owner : null;
+		if (!path || !writers || !owner || !writers.every((writer) => typeof writer === "string" && writer.length > 0)) throw new TypeError(`factory tasks hotspots[${index}] is invalid`);
+		const allowed = new Set<string>(writers as string[]);
+		allowed.add(owner);
+		hotspots.set(path, allowed);
+	}
+	if (!Array.isArray(tasks.protected_files) || !tasks.protected_files.every((path) => typeof path === "string" && path.length > 0)) throw new TypeError("factory tasks protected_files is missing or invalid");
+	const protectedFiles = new Set<string>(tasks.protected_files as string[]);
+	if (!Array.isArray(tasks.global_non_goals)) throw new TypeError("factory tasks global_non_goals is missing");
+	const seenPaths = new Map<string, string>();
+	const taskList = tasks.tasks;
+	if (!Array.isArray(taskList)) throw new TypeError("factory tasks tasks is missing");
+	for (const [index, entry] of taskList.entries()) {
+		const task = objectrecord(entry, `factory tasks tasks[${index}]`);
+		const taskId = typeof task.id === "string" && task.id.length > 0 ? task.id : `tasks[${index}]`;
+		const roles = objectrecord(task.roles, `factory task ${taskId} roles`);
+		const implementer = typeof roles.implementer === "string" ? roles.implementer : "";
+		const reviewer = typeof roles.reviewer === "string" ? roles.reviewer : "";
+		if (!implementer || !reviewer || implementer === reviewer) throw new TypeError(`factory task ${taskId} roles are invalid: implementer and reviewer must be nonempty and differ`);
+		const target = objectrecord(task.target, `factory task ${taskId} target`);
+		if (!Array.isArray(target.files) || target.files.length === 0 || !target.files.every((path) => typeof path === "string" && path.length > 0)) throw new TypeError(`factory task ${taskId} target.files is missing or invalid`);
+		for (const pathValue of target.files as string[]) {
+			if (isAbsolute(pathValue) || pathValue.includes("..") || pathValue.startsWith("-") || /[\u0000-\u001f*?[\]]/u.test(pathValue)) throw new TypeError(`factory task ${taskId} target.files path is not an exact repository-relative path: ${pathValue}`);
+			if (protectedFiles.has(pathValue)) throw new TypeError(`factory task ${taskId} target.files allowlists a protected file: ${pathValue}`);
+			const hotspotWriters = hotspots.get(pathValue);
+			if (hotspotWriters && !hotspotWriters.has(taskId)) throw new TypeError(`factory task ${taskId} target.files lists hotspot ${pathValue} without declaring ${taskId} as a writer or resolution owner`);
+			const firstOwner = seenPaths.get(pathValue);
+			if (firstOwner !== undefined && !hotspotWriters) throw new TypeError(`factory tasks path ${pathValue} is listed by tasks ${firstOwner} and ${taskId}: a shared write must be one declared hotspot`);
+			seenPaths.set(pathValue, taskId);
+		}
+	}
+}
+
 
 
 function assertGateArtifacts(root: string, expected: gate, control: Record<string, jsonvalue>, presentation?: readonly unknown[]): void {
@@ -492,6 +532,7 @@ function assertGateArtifacts(root: string, expected: gate, control: Record<strin
 		try { parsed = JSON.parse(readFileSync(finishFile(root, taskPath), "utf8")); } catch { throw new TypeError("factory.step gate wave-0 tasks artifact is not valid json"); }
 		const tasks = objectrecord(parsed, "factory tasks");
 		if (!Array.isArray(tasks.tasks)) throw new TypeError("factory.step gate wave-0 tasks.tasks is missing");
+		assertTaskWriteAllowlist(tasks);
 		if (!Object.hasOwn(tasks, "dispatch_preview") || stablejson(tasks.dispatch_preview) !== stablejson(control.dispatch_preview)) throw new TypeError("factory.step gate wave-0 dispatch preview differs from tasks.json");
 		assertWaveZeroCoverage(tasks, presentation);
 	}
