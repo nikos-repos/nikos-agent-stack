@@ -26,9 +26,9 @@
     }
   ],
   "files": {
-    "processes/factory-new-project.ts": "521aa65165a80bea3dd1381a8155e1334a5cb7332ff7b42e761c6140b557cd8d",
+    "processes/factory-new-project.ts": "22f31352f07346a8ddaf251567068e32f70c3bd1fea956a15ad16f5671483ff6",
     "processes/factory-step.ts": "25762afac010e9ec3d971bf01cf83c73910ad0521e4d177a7eb668a7a696c9de",
-    "hooks/factory-guard.ts": "fe00f7deb382f439989028c0405da48e5e525841f6c22310431f75b75ad4911d"
+    "hooks/factory-guard.ts": "12be91f91a4d0043e7c0d7ab1513d8d3d5a8e91dccf0813dc56651a37001e36b"
   },
   "config": {},
   "migrations": []

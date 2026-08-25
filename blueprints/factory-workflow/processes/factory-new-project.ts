@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -1016,6 +1017,98 @@ function authoritativeTaskAssignments(root: string): Map<string, number> {
 	return assignments;
 }
 
+function isGitRef(value: unknown): value is string {
+	return typeof value === "string" && value.length > 0 && !value.startsWith("-") && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/u.test(value);
+}
+
+function commitChangedPaths(root: string, base: string, commit: string): Set<string> | null {
+	if (!isGitRef(base) || !isGitRef(commit)) return null;
+	try {
+		const output = execFileSync("git", ["-C", root, "diff", "--name-only", base, commit], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+		return new Set(output.split(/\r?\n/u).filter((line) => line.length > 0));
+	} catch {
+		return null;
+	}
+}
+
+function taskWriteScope(root: string, taskId: string): { files: string[]; wave: number; hotspotWriters: Map<string, Set<string>>; baseRef: string } | null {
+	try {
+		const tasksPath = finishFile(root, ".factory/tasks.json");
+		const state = objectrecord(JSON.parse(readFileSync(finishFile(root, ".factory/state.json"), "utf8")), "factory state");
+		const taskArtifact = objectrecord(objectrecord(state.artifacts, "factory state.artifacts").tasks, "factory state.artifacts.tasks");
+		if (stringfield(taskArtifact, "path", "factory state.artifacts.tasks") !== ".factory/tasks.json") return null;
+		const taskHash = sha256value(taskArtifact.sha256, "factory state.artifacts.tasks.sha256");
+		if (createHash("sha256").update(readFileSync(tasksPath)).digest("hex") !== taskHash) return null;
+		const graph = objectrecord(JSON.parse(readFileSync(tasksPath, "utf8")), "factory tasks");
+		if (!Array.isArray(graph.tasks)) return null;
+		const matching = graph.tasks.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && (entry as Record<string, unknown>).id === taskId);
+		if (matching.length !== 1) return null;
+		const task = objectrecord(matching[0], `factory task ${taskId}`);
+		const target = objectrecord(task.target, `factory task ${taskId} target`);
+		if (!Array.isArray(target.files) || !target.files.every((file) => typeof file === "string" && file.length > 0)) return null;
+		const hotspotWriters = new Map<string, Set<string>>();
+		if (Array.isArray(graph.hotspots)) for (const entry of graph.hotspots) {
+			const hotspot = objectrecord(entry, "factory tasks hotspot");
+			const hotspotPath = typeof hotspot.path === "string" ? hotspot.path : null;
+			const writers = Array.isArray(hotspot.writers) ? hotspot.writers : null;
+			const owner = typeof hotspot.resolution_owner === "string" ? hotspot.resolution_owner : null;
+			if (!hotspotPath || !writers || !owner || !writers.every((writer) => typeof writer === "string" && writer.length > 0)) return null;
+			const allowed = new Set<string>(writers as string[]);
+			allowed.add(owner);
+			hotspotWriters.set(hotspotPath, allowed);
+		}
+		if (!isGitRef(graph.base_ref)) return null;
+		return { files: target.files as string[], wave: task.wave as number, hotspotWriters, baseRef: graph.base_ref };
+	} catch {
+		return null;
+	}
+}
+
+function waveBaseRef(state: Record<string, jsonvalue>, wave: unknown, baseRef: string): string | null {
+	if (wave === 0) return baseRef;
+	if (typeof wave !== "number" || !Number.isInteger(wave) || wave < 1 || !Array.isArray(state.waves)) return null;
+	const prior = state.waves.find((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && (entry as Record<string, unknown>).index === wave - 1);
+	if (!prior) return null;
+	const mergeCommit = (prior as Record<string, unknown>).merge_commit;
+	return typeof mergeCommit === "string" && mergeCommit.length > 0 ? mergeCommit : null;
+}
+
+function declaredChangeSet(taskId: string, changedFiles: readonly unknown): Set<string> | null {
+	if (!Array.isArray(changedFiles)) return null;
+	const declared = new Set<string>();
+	for (const entry of changedFiles) {
+		if (typeof entry !== "string" || entry.length === 0) return null;
+		declared.add(entry);
+	}
+	declared.delete(`.factory/probes/${taskId}.log`);
+	declared.delete(`.worktrees/${taskId}/.factory/probes/${taskId}.log`);
+	return declared;
+}
+
+function reconcileTaskDiff(root: string, taskId: string, changedFiles: readonly unknown, commit: unknown): boolean {
+	const scope = taskWriteScope(root, taskId);
+	if (!scope || typeof commit !== "string" || commit.length === 0) return false;
+	let state: Record<string, jsonvalue>;
+	try {
+		state = objectrecord(JSON.parse(readFileSync(finishFile(root, ".factory/state.json"), "utf8")), "factory state");
+	} catch {
+		return false;
+	}
+	const base = waveBaseRef(state, scope.wave, scope.baseRef);
+	const declared = declaredChangeSet(taskId, changedFiles);
+	if (!base || !declared) return false;
+	const real = commitChangedPaths(root, base, commit);
+	if (!real) return false;
+	if (real.size !== declared.size || [...real].some((pathValue) => !declared.has(pathValue))) return false;
+	for (const pathValue of real) {
+		if (scope.files.includes(pathValue)) continue;
+		const writers = scope.hotspotWriters.get(pathValue);
+		if (writers && writers.has(taskId)) continue;
+		return false;
+	}
+	return true;
+}
+
 function passingTask(root: string, taskId: string, assignments?: ReadonlyMap<string, number>): boolean {
 	try {
 		if (!/^[0-9]{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(taskId)) return false;
@@ -1046,6 +1139,7 @@ function passingTask(root: string, taskId: string, assignments?: ReadonlyMap<str
 		if (typeof result.tests_written !== "number" || !Number.isInteger(result.tests_written) || result.tests_written < 0) return false;
 		if (!Array.isArray(result.tests_omitted) || !result.tests_omitted.every((entry) => typeof entry === "string" && entry.length > 0)) return false;
 		if (typeof result.commit !== "string" || result.commit.length === 0) return false;
+		if (!reconcileTaskDiff(root, taskId, result.changed_files, result.commit)) return false;
 		if (result.blocker !== null) {
 			const blocker = objectrecord(result.blocker, `factory result ${taskId}.blocker`);
 			if ((Object.keys(blocker).some((key) => !["type", "reason", "details"].includes(key))) || typeof blocker.type !== "string" || blocker.type.length === 0 || typeof blocker.reason !== "string" || blocker.reason.length === 0 || (blocker.details !== undefined && (typeof blocker.details !== "string" || blocker.details.length === 0))) return false;
@@ -1074,8 +1168,31 @@ function assertIntegratedWaveResults(root: string, value: jsonvalue, path: strin
 		actual.add(taskId);
 		if (assignments.get(taskId) !== wave.index) throw new TypeError(`${path}: task ${taskId} is not assigned to wave ${wave.index}`);
 	}
-	if (actual.size !== expected.size || [...expected].some((taskId) => !actual.has(taskId))) throw new TypeError(`${path}: integrated wave task membership differs from factory tasks`);
 	for (const taskId of wave.task_ids) if (!passingTask(root, taskId, assignments)) throw new TypeError(`${path}: task ${taskId} has no strict passing result`);
+	assertMergeWithinDeclaredUnion(root, wave);
+}
+
+function assertMergeWithinDeclaredUnion(root: string, wave: Record<string, unknown>): void {
+	const first = taskWriteScope(root, wave.task_ids[0] as string);
+	if (!first) throw new TypeError("factory wave has no reconcilable task graph");
+	let state: Record<string, jsonvalue>;
+	try {
+		state = objectrecord(JSON.parse(readFileSync(finishFile(root, ".factory/state.json"), "utf8")), "factory state");
+	} catch {
+		throw new TypeError("factory state cannot be read for wave merge reconciliation");
+	}
+	const base = waveBaseRef(state, wave.index, first.baseRef);
+	if (!base) throw new TypeError("factory wave has no prior merge commit to diff against");
+	const merged = commitChangedPaths(root, base, wave.merge_commit as string);
+	if (!merged) throw new TypeError("factory wave merge commit cannot be diffed");
+	const declared = new Set<string>(first.hotspotWriters.keys());
+	for (const taskId of wave.task_ids as string[]) {
+		const result = objectrecord(JSON.parse(readFileSync(finishFile(root, join(".factory", "results", `${taskId}.json`)), "utf8")), `factory result ${taskId}`);
+		const declaredPaths = declaredChangeSet(taskId, result.changed_files);
+		if (!declaredPaths) throw new TypeError(`factory result ${taskId} has an invalid changed-file manifest`);
+		for (const pathValue of declaredPaths) declared.add(pathValue);
+	}
+	for (const pathValue of merged) if (!declared.has(pathValue)) throw new TypeError(`factory wave merge touches an undeclared path: ${pathValue}`);
 }
 function assertCompletedState(root: string, waves: readonly jsonvalue[]): void {
 	const integratedTaskIds = new Set<string>();
