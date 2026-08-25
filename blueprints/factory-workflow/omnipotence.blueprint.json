@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "name": "factory-workflow",
+  "version": "1.0.0",
+  "engine": ">=2.0.0",
+  "processes": [
+    {
+      "id": "factory.new-project",
+      "entry": "processes/factory-new-project.ts"
+    },
+    {
+      "id": "factory.step",
+      "entry": "processes/factory-step.ts"
+    }
+  ],
+  "hooks": [
+    {
+      "id": "factory.mode-guard",
+      "entry": "hooks/factory-guard.ts",
+      "export": "factorymodeguard"
+    },
+    {
+      "id": "factory.guard",
+      "entry": "hooks/factory-guard.ts",
+      "export": "factoryguard"
+    }
+  ],
+  "files": {
+    "processes/factory-new-project.ts": "563b33f4850ed1fcfa76cc13ce5bac6d62440baae8e3f95f80c202440c297142",
+    "processes/factory-step.ts": "25762afac010e9ec3d971bf01cf83c73910ad0521e4d177a7eb668a7a696c9de",
+    "hooks/factory-guard.ts": "a73343f7cff8f030a1a638ec6bb27f36feca8fe28e8397f1ef12c6a9c92b1f93"
+  },
+  "config": {},
+  "migrations": []
+}

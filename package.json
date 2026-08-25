@@ -68,7 +68,8 @@
     "ask-questionnaire/index.ts",
     "advisor/install.js",
     "advisor/WATCHDOG.yml",
-    "README.md"
+    "README.md",
+    "blueprints/factory-workflow"
   ],
   "scripts": {
     "test": "bun test gate-checker/*.test.ts ask-questionnaire/*.test.ts omnipotence/*.test.ts plugin.test.ts && bun run gate-checker/wiring-check.ts"

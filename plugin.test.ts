@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
 	existsSync,
@@ -11,6 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import activate from "./omnipotence/index.ts";
+import { orchestrationstore } from "./omnipotence/store.ts";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
@@ -54,6 +56,7 @@ const expectedFiles = [
 	"advisor/install.js",
 	"advisor/WATCHDOG.yml",
 	"README.md",
+	"blueprints/factory-workflow",
 ];
 
 const oldArtifacts = [
@@ -76,6 +79,135 @@ const expectedHelp =
 		"",
 		"global flags: --json --dry-run --help --version",
 	].join("\n") + "\n";
+
+const pluginroots: string[] = [];
+const originaldb = process.env.OMNIPOTENCE_DB;
+const originalblueprints = process.env.OMNIPOTENCE_BLUEPRINTS;
+
+afterEach(() => {
+	if (originaldb === undefined) delete process.env.OMNIPOTENCE_DB;
+	else process.env.OMNIPOTENCE_DB = originaldb;
+	if (originalblueprints === undefined) delete process.env.OMNIPOTENCE_BLUEPRINTS;
+	else process.env.OMNIPOTENCE_BLUEPRINTS = originalblueprints;
+	for (const root of pluginroots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+type pluginhandler = (event: unknown, context: unknown) => unknown;
+type plugincommand = { description: string; handler: (args: unknown, context: unknown) => unknown };
+
+function fakepi() {
+	const handlers = new Map<string, pluginhandler[]>();
+	const commands = new Map<string, plugincommand>();
+	const api = {
+		on(event: string, handler: pluginhandler) {
+			const existing = handlers.get(event) ?? [];
+			existing.push(handler);
+			handlers.set(event, existing);
+		},
+		registerCommand(name: string, command: plugincommand) {
+			commands.set(name, command);
+		},
+		registerTool(_tool: unknown) { },
+		sendMessage(_message: unknown, _options: unknown) { },
+		appendEntry(_type: string, _data: unknown) { },
+		getActiveTools() {
+			return [];
+		},
+		setActiveTools() { },
+	};
+	return { api, handlers, commands };
+}
+
+async function fire(fake: { handlers: Map<string, pluginhandler[]> }, event: string, payload: unknown, context: unknown): Promise<void> {
+	for (const handler of fake.handlers.get(event) ?? []) await handler(payload, context);
+}
+
+function extensioncontext(sessionid: string, cwd: string) {
+	return {
+		cwd,
+		hasUI: false,
+		sessionManager: {
+			getSessionId() {
+				return sessionid;
+			},
+		},
+		ui: {
+			notify(_message: string, _type?: string) { },
+			setStatus(_key: string, _text: string) { },
+		},
+	};
+}
+
+test("fresh plugin use installs bundled factory workflow idempotently", async () => {
+	const sandboxroot = mkdtempSync(resolve(tmpdir(), "nikos-agent-stack-plugin-"));
+	pluginroots.push(sandboxroot);
+	const dbpath = resolve(sandboxroot, "state.sqlite");
+	const blueprintroot = resolve(sandboxroot, "blueprints");
+	const projectroot = resolve(sandboxroot, "project");
+	mkdirSync(blueprintroot);
+	mkdirSync(projectroot);
+
+	const empty = new orchestrationstore(dbpath);
+	expect(empty.listblueprints()).toEqual([]);
+	empty.close();
+
+	process.env.OMNIPOTENCE_DB = dbpath;
+	process.env.OMNIPOTENCE_BLUEPRINTS = blueprintroot;
+	const input = JSON.stringify({
+		projectRoot: projectroot,
+		entry: { kind: "rough-idea", value: "fresh plugin install" },
+	});
+
+	const first = fakepi();
+	Reflect.apply(activate, undefined, [first.api]);
+	const firstcommand = first.commands.get("omnipotence");
+	if (!firstcommand) throw new Error("omnipotence command was not registered");
+	try {
+		await firstcommand.handler(`factory.new-project ${input}`, extensioncontext("plugin-fresh-install-1", projectroot));
+	} finally {
+		await fire(first, "session_shutdown", { type: "session_shutdown" }, extensioncontext("plugin-fresh-install-1", projectroot));
+	}
+
+	const firststore = new orchestrationstore(dbpath);
+	try {
+		const records = firststore.listblueprints();
+		expect(records).toHaveLength(1);
+		expect(records.map((record) => ({ name: record.name, version: record.version, active: record.active }))).toEqual([
+			{ name: "factory-workflow", version: "1.0.0", active: true },
+		]);
+		const run = firststore.getsessionrun("plugin-fresh-install-1");
+		expect(run).not.toBeNull();
+		expect(run).toMatchObject({
+			processid: "factory.new-project",
+			processversion: "1.0.0",
+			blueprintname: "factory-workflow",
+			blueprintversion: "1.0.0",
+		});
+	} finally {
+		firststore.close();
+	}
+
+	const second = fakepi();
+	Reflect.apply(activate, undefined, [second.api]);
+	const secondcommand = second.commands.get("omnipotence");
+	if (!secondcommand) throw new Error("omnipotence command was not registered");
+	try {
+		await secondcommand.handler(`factory.new-project ${input}`, extensioncontext("plugin-fresh-install-2", projectroot));
+	} finally {
+		await fire(second, "session_shutdown", { type: "session_shutdown" }, extensioncontext("plugin-fresh-install-2", projectroot));
+	}
+
+	const repeatedstore = new orchestrationstore(dbpath);
+	try {
+		expect(
+			repeatedstore
+				.listblueprints()
+				.map((record) => ({ name: record.name, version: record.version, active: record.active })),
+		).toEqual([{ name: "factory-workflow", version: "1.0.0", active: true }]);
+	} finally {
+		repeatedstore.close();
+	}
+});
 
 test("a local bun link exposes the omnipotence cli", () => {
 	const bunExecutable = Bun.which("bun");

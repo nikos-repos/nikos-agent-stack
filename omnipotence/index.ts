@@ -2,10 +2,12 @@ import type { TSchema } from "@sinclair/typebox";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { jsonvalueof, parsejson, stablejson } from "./contracts.ts";
 import type { jsonvalue, orchestrationmode } from "./contracts.ts";
 import { orchestrationengine } from "./engine.ts";
 import type { advanceresult } from "./engine.ts";
+import { blueprintservice } from "./blueprints.ts";
 import { loadactiveblueprints } from "./loader.ts";
 import type { loadsummary } from "./loader.ts";
 import { profileservice } from "./profiles.ts";
@@ -149,11 +151,21 @@ export default function omnipotence(pi: ExtensionAPI): void {
 	const dbpath = resolve(
 		process.env.OMNIPOTENCE_DB ?? join(homedir(), ".omp", "nikos-agent-stack", "omnipotence.sqlite"),
 	);
+	const blueprintroot = resolve(
+		process.env.OMNIPOTENCE_BLUEPRINTS ??
+		join(homedir(), ".omp", "nikos-agent-stack", "blueprints"),
+	);
+	const bundledblueprint = fileURLToPath(new URL("../blueprints/factory-workflow", import.meta.url));
 	const store = new orchestrationstore(dbpath);
 	const engine = new orchestrationengine(store);
 	const profiles = new profileservice(store);
+	const blueprints = new blueprintservice(store, blueprintroot);
 	let loaded: Promise<loadsummary> | undefined;
-	const ensureloaded = (): Promise<loadsummary> => (loaded ??= loadactiveblueprints(store, engine));
+	const ensureloaded = (): Promise<loadsummary> =>
+	(loaded ??= (async () => {
+		if (!blueprints.active("factory-workflow")) blueprints.install(bundledblueprint);
+		return loadactiveblueprints(store, engine);
+	})());
 	let closed = false;
 	const sleeptimers = new Map<string, { timer: Timer; fence: number }>();
 
@@ -496,7 +508,7 @@ export default function omnipotence(pi: ExtensionAPI): void {
 	const recover = async (_event: unknown, context: extensioncontext): Promise<void> => {
 		try {
 			context.ui?.setStatus?.("omnipotence", "𓂀");
-		} catch {}
+		} catch { }
 		const run = store.getsessionrun(sessionid(context));
 		if (!run) return;
 		await ensureloaded();
