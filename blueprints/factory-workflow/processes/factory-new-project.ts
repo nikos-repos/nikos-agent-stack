@@ -495,8 +495,8 @@ function assertTaskWriteAllowlist(tasks: Record<string, unknown>): void {
 		const taskId = typeof task.id === "string" && task.id.length > 0 ? task.id : `tasks[${index}]`;
 		const roles = objectrecord(task.roles, `factory task ${taskId} roles`);
 		const implementer = typeof roles.implementer === "string" ? roles.implementer : "";
-		const reviewer = typeof roles.reviewer === "string" ? roles.reviewer : "";
-		if (!implementer || !reviewer || implementer === reviewer) throw new TypeError(`factory task ${taskId} roles are invalid: implementer and reviewer must be nonempty and differ`);
+		const reviewer = roles.reviewer;
+		if (!implementer || reviewer !== "factory-gatekeeper" || implementer === reviewer) throw new TypeError(`factory task ${taskId} roles are invalid: implementer must be nonempty, reviewer must equal factory-gatekeeper, and they must differ`);
 		const target = objectrecord(task.target, `factory task ${taskId} target`);
 		if (!Array.isArray(target.files) || target.files.length === 0 || !target.files.every((path) => typeof path === "string" && path.length > 0)) throw new TypeError(`factory task ${taskId} target.files is missing or invalid`);
 		for (const pathValue of target.files as string[]) {
