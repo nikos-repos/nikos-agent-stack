@@ -192,6 +192,7 @@
   <nav aria-label="report contents">
     <strong>report contents</strong>
     <a href="#decision">decision</a>
+    <a href="#holy-grail">holy-grail delta</a>
     <a href="#requirements">concern coverage</a>
     <a href="#evidence">current evidence</a>
     <a href="#factory">factory v2</a>
@@ -210,11 +211,11 @@
     <header>
       <p class="meta">research and redesign report</p>
       <h1>make the harness enforce; let skills judge</h1>
-      <p class="lede">the best redesign does not add a larger anti-slop prompt. it moves observable rules into one commit-boundary quality gate and one factory core, then cuts skills down to domain judgment. this gives deterministic failure, lower prompt load, and fewer places where policy can drift.</p>
+      <p class="lede">the final design is a proof funnel: deterministic facts on every commit, one semantic review per merge-candidate head, and one blind shadow implementation only when evidence says simplification is plausible. factory stays the deterministic shell; skills keep judgment.</p>
       <p>
         <span class="pill p0">fix evidence defects first</span>
         <span class="pill p1">ship factory v2 as a clean cut</span>
-        <span class="pill p2">hide internal skills</span>
+        <span class="pill p2">challenge only on evidence</span>
       </p>
     </header>
 
@@ -235,9 +236,58 @@
         </div>
       </div>
       <div class="callout">
-        <strong>do not install anti-slop, better-result, or the cyclomatic skill as blanket dependencies.</strong>
-        their useful parts are small: ast tripwires, typed result boundaries, staged metrics, and focused migration checks. importing their complete prompts or libraries would recreate the overengineering problem this work must remove. <a class="cite" href="#s19">[s19]</a> <a class="cite" href="#s20">[s20]</a> <a class="cite" href="#s21">[s21]</a>
+        <strong>do not install anti-slop, better-result, the cyclomatic skill, pi-workflows, or pi-subagents as blanket dependencies.</strong>
+        their useful parts are small: ast tripwires, typed result boundaries, staged metrics, one sanity verdict, compact task prose, and exact worktree receipts. importing complete prompts or parallel runtimes would recreate the overengineering problem this work must remove. <a class="cite" href="#s19">[s19]</a> <a class="cite" href="#s20">[s20]</a> <a class="cite" href="#s21">[s21]</a> <a class="cite" href="#s24">[s24]</a> <a class="cite" href="#s25">[s25]</a>
       </div>
+    </section>
+
+    <section id="holy-grail">
+      <h2>holy-grail delta</h2>
+      <div class="callout">
+        <strong>direct answer: the first report was directionally right, but not yet the final experience.</strong>
+        it had deterministic gates and a clean factory core, but it lacked a selective adversarial proof loop. the clean fix is not another workflow engine and not another agent after every commit. it is the four-stage proof funnel below.
+      </div>
+
+      <h3>the proof funnel</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>stage</th><th>when</th><th>owner</th><th>contract</th><th>result</th></tr></thead>
+          <tbody>
+            <tr><td>facts</td><td>every commit candidate</td><td>deterministic quality gate</td><td>staged hash, tests, scope, dependencies, complexity, nesting, files, exports, production loc</td><td>pass, review-required, blocked, or unmeasured; no model call</td></tr>
+            <tr><td>sanity</td><td>once per merge-candidate head or integrated factory wave</td><td>existing semantic reviewer</td><td>necessity, duplication, contracts, scope_tests, strongest acceptance case, evidence</td><td><code>keep | simplify | refactor | drop | needs_evidence</code></td></tr>
+            <tr><td>blind shadow</td><td>only after <code>simplify</code> or <code>refactor</code> with a concrete smaller design</td><td>one isolated implementation agent</td><td>pre-change base plus frozen requirements, interfaces, probes, tests, and gate; never the original production patch</td><td>one attempt, one commit, same behavioral gate</td></tr>
+            <tr><td>selection</td><td>after both heads are frozen</td><td>machine comparison, then one resumed reviewer comparison</td><td>acceptance parity and pareto dominance</td><td>select the shadow only when dominance is proved; otherwise discard it silently</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>why the literal per-commit loc agent is wrong</h3>
+      <div class="grid">
+        <div class="card warn"><strong>loc is a signal, not proof</strong><p>fewer lines can hide denser branches, delete behavior, move complexity, or increase coupling. loc may make a shadow eligible and break a tie; it never overrides acceptance, public contracts, complexity, performance, or dependency facts.</p></div>
+        <div class="card warn"><strong>independence is not automatic</strong><p>a second agent shown the original patch anchors on the same design and can reproduce the same bug. the useful challenge is blind: same frozen behavior contract, different implementation search.</p></div>
+        <div class="card warn"><strong>every commit is the wrong seam</strong><p>running a writer after each commit multiplies context and model cost across a pr and happens too late to fail the commit cleanly. deterministic facts belong at commit; semantic and writeful challenge belongs once at the merge-candidate head.</p></div>
+      </div>
+
+      <h3>shadow dominance contract</h3>
+      <ul class="compact">
+        <li>identity key: base sha + original head sha + requirements hash + quality-policy hash + tool hash.</li>
+        <li>one attempt only. no same-input retry, nested agents, user question, push, or automatic scope expansion.</li>
+        <li>both candidates pass the same acceptance, smoke, failure, and performance checks.</li>
+        <li>the shadow adds no public api, dependency, migration, compatibility path, or file ownership.</li>
+        <li>the shadow is no worse on cyclomatic complexity, nesting, production files, exports, allocations, or latency.</li>
+        <li>a material production-loc reduction—initial eligibility signal: at least 20% or 50 lines—supports the decision but never proves it.</li>
+        <li>strict dominance permits automatic selection inside the local integration flow; an ambiguous or non-dominating shadow is deleted and never interrupts the user.</li>
+      </ul>
+
+      <h3>only three new slices earn their cost</h3>
+      <div class="grid">
+        <div class="card decision"><strong>1. merge-candidate simplification funnel</strong><p>extend <code>quality_review</code> with the sanity areas, strongest acceptance case, five-way verdict, blind shadow trigger, one-attempt identity, and pareto comparison. add no skill and no runtime.</p></div>
+        <div class="card decision"><strong>2. compact native task descriptor</strong><p>add a compact task-tool presentation that preserves every live schema contract. target below 1,600 characters versus the current 6,025-byte base, then enable by default only after a/b evidence shows no task-quality loss.</p></div>
+        <div class="card decision"><strong>3. receipt-driven roi and exact pre-cleanup gate</strong><p>persist existing task token, duration, model, request, tool, patch, and branch receipts. for the shadow path only, run the frozen argv gate in the live isolated tree before cleanup, once, with timeout and no retry.</p></div>
+      </div>
+
+      <h3>explicit non-adoptions</h3>
+      <p>do not install either repository, port another sqlite/event/workflow runtime, add nested-agent scheduling, copy worktree management, run four sanity reviewers plus a verifier, duplicate factory gate ownership, or expose model-authored shell gates. reuse omnipotence, native task/hub, the existing reviewer, gate-checker, factory worktrees, and native task receipts. <a class="cite" href="#s24">[s24]</a> <a class="cite" href="#s25">[s25]</a></p>
     </section>
 
     <section id="requirements">
@@ -391,7 +441,7 @@ type factory_phase_result = {
       <h2>proper non-skill implementations</h2>
       <div class="grid">
         <div class="card decision"><strong><code>nikos-gates quality</code></strong><p>add a subcommand to the existing gate cli. it scans the staged diff, computes content hash, complexity, nesting, new files/exports/dependencies, real test units, and scope facts. no new binary or package.</p></div>
-        <div class="card decision"><strong><code>quality_review</code> omp tool</strong><p>records the three first-principles answers against the exact staged hash. retained abstractions need consumers or a requirement id. the commit gate rejects a stale or absent review only when measured triggers exist.</p></div>
+        <div class="card decision"><strong><code>quality_review</code> omp tool</strong><p>records the three first-principles answers plus necessity, duplication, contracts, scope_tests, strongest acceptance case, and <code>keep | simplify | refactor | drop | needs_evidence</code> against the exact staged hash. only simplify/refactor can arm one blind shadow.</p></div>
         <div class="card decision"><strong>quality extension</strong><p>use extension <code>tool_call</code>, not ordinary hooks, to intercept commits. extension handlers have a timeout and fail closed before execution. mirror the same command in a git pre-commit hook for user and external commits.</p></div>
         <div class="card decision"><strong><code>nikos-gates skills</code></strong><p>parse skill front matter, names, hidden/internal status, trigger collisions, local references, stale tool names, and generated index drift. this replaces the missing linter path without a new wrapper skill.</p></div>
         <div class="card decision"><strong><code>factory-core</code></strong><p>one deep hook module owns containment, canonical schemas, rendering, hashes, atomic state reduction, task-result facts, integration evidence, and finish. it returns typed pass/block results.</p></div>
@@ -402,14 +452,17 @@ type factory_phase_result = {
         <table>
           <thead><tr><th>planned target</th><th>owns</th><th>integration point</th><th>failure policy</th></tr></thead>
           <tbody>
-            <tr><td><code>gate-checker/quality.ts</code> — new file</td><td>staged content hash, complexity adapters, dependency/file/export/test facts, review-record validation</td><td><code>gate-checker/index.ts:935-2015</code> and <code>gate-cli.js</code></td><td>typed pass, review-required, blocked, or unmeasured</td></tr>
+            <tr><td><code>gate-checker/quality.ts</code> — new file</td><td>staged content hash, complexity adapters, dependency/file/export/test facts, sanity record, shadow eligibility, dominance comparison</td><td><code>gate-checker/index.ts:935-2015</code>, native task, and <code>gate-cli.js</code></td><td>typed pass, review-required, blocked, unmeasured, or discarded-shadow</td></tr>
             <tr><td><code>gate-checker/skill-audit.ts</code> — new file</td><td>front matter, trigger collisions, visibility, local references, generated catalog and byte budget</td><td><code>nikos-gates skills</code> and ci</td><td>nonzero on invalid metadata, collision, missing reference, or catalog drift</td></tr>
-            <tr><td><code>gate-checker/index.ts:935-2015</code> — existing extension</td><td>register <code>quality_review</code>; intercept commit; compose stop decisions; retain the existing ledger</td><td>omp extension <code>tool_call</code>, <code>tool_result</code>, and stop coordinator</td><td>pre-execution errors and timeouts fail closed</td></tr>
+            <tr><td><code>gate-checker/index.ts:935-2015</code> — existing extension</td><td>register <code>quality_review</code>; intercept commit; compose stop decisions; retain the existing ledger; claim one generation-bound terminal intent</td><td>omp extension <code>tool_call</code>, <code>tool_result</code>, stop coordinator, and omnipotence lease/effect identity</td><td>pre-execution errors and timeouts fail closed; duplicate or stale terminal intent is ignored</td></tr>
             <tr><td><code>blueprints/factory-workflow/2.0.0/factory-contracts.ts</code> — new file</td><td>schemas, enums, transition table, gate/risk table, result unions, control manifest</td><td>root and core import the same bytes</td><td>unknown field, action, or transition blocks before an effect</td></tr>
             <tr><td><code>blueprints/factory-workflow/2.0.0/processes/factory-new-project.ts</code> — new version</td><td>pure effect ordering, deterministic keys, breakpoints, routing between agent tasks and core hooks</td><td>omnipotence root process</td><td><code>ctx.halt</code> with typed evidence; no direct filesystem/network calls</td></tr>
             <tr><td><code>blueprints/factory-workflow/2.0.0/hooks/factory-core.ts</code> — new file</td><td>containment, canonical artifact write/render, atomic state reducer, graph compilation, worktrees, result facts, integration, finish</td><td>explicit <code>ctx.hook</code> effects</td><td>fail closed; expected-state mismatch leaves bytes unchanged</td></tr>
             <tr><td><code>package.json:29-42,44-71</code> — existing manifest</td><td>remove the questionnaire extension, publish quality modules and the versioned factory blueprint, keep the existing two binaries</td><td>package install and omp extension discovery</td><td>manifest check fails on missing shipped files; no new runtime dependency</td></tr>
             <tr><td>upstream omp <code>code_metrics</code> primitive — proposed</td><td>tree-sitter-backed function boundaries, cyclomatic complexity, nesting, and changed-symbol metrics</td><td>quality adapters use it when available; project analyzers remain authoritative</td><td>versioned language result or explicit unsupported status</td></tr>
+            <tr><td>upstream omp <code>task-compact.md</code> plus task-description invariant — proposed</td><td>compact task-tool prose generated from the same active schema and discovered agent list</td><td><code>src/task/index.ts:135-181</code> and task schema tests</td><td>below 1,600 characters and behaviorally equivalent before default enablement</td></tr>
+            <tr><td>native task receipt to gate/factory ledger — existing data, new wiring</td><td>duration, tokens, requests, context, resolved model/fallback, usage, tools, output, patch, branch, and retry state</td><td><code>src/task/types.ts:473-549</code></td><td>append-only roi evidence; no second receipt type</td></tr>
+            <tr><td>isolated shadow pre-cleanup gate — proposed seam</td><td>run frozen argv once in the live worktree after child success and before cleanup; carry the receipt forward</td><td>native isolated-task completion path, shadow flow only</td><td>timeout, signal, or killed process fails even when exit code is zero; no retry</td></tr>
           </tbody>
         </table>
       </div>
@@ -518,10 +571,12 @@ type factory_phase_result = {
             <tr><td>better-result</td><td>one named vertical slice, typed tagged failures, defect versus recoverable split, boundary codec decisions, list/write/check codemod shape</td><td>use plain discriminated unions for omp cli/tool/hook results</td><td>adding the library to every helper or result-ifying the full stack</td><td>the local package has no runtime dependencies; a new library is unnecessary for contracts typescript already expresses</td></tr>
             <tr><td>thermo-nuclear review</td><td>structural deletion questions, canonical-layer checks, high-conviction finding order</td><td>1000-line crossing as a review trigger, not an automatic split; run only on meaningful diffs</td><td>harsh review on every edit and speculative abstraction as the default remedy</td><td>the rubric is prompt-only and can itself create over-granularity or triviality churn</td></tr>
             <tr><td>dsebban skills</td><td>sole router, closed role map, one writer, immutable generations, strict result/hash verification, ceremony scaled to unit size</td><td>use omnipotence and existing ledgers instead of copying its store and adapter</td><td>full principle recitation, 21 leaf skills, 4 kb briefs around tiny edits, and duplicate orchestration runtime</td><td>its own playbook reports severe throughput loss when ceremony exceeds the work</td></tr>
+            <tr><td>pi-workflows</td><td>few primitives, explicit graphs, model-only judgment, compute/action/checkpoint separation, durable revision/lease, no hidden retries</td><td>fold sanity areas, strongest acceptance case, evidence filtering, and five-way verdict into triggered <code>quality_review</code></td><td>its sqlite/resource runtime, same-conversation executor, command batches, catalog, renderers, parallel sanity panel, and second verifier</td><td>omnipotence and factory already own the runtime; only the review contract adds value</td></tr>
+            <tr><td>pi-subagents</td><td>compact tool-description invariant and exact gate placement before isolated cleanup</td><td>add compact mode to native task; wire native receipts into roi; use pre-cleanup gate only for the shadow path</td><td>its manager, rpc, scheduling, nested agents, worktree implementation, model resolver, viewers, workflow runtime, and prompt clone</td><td>native omp task/hub has stronger lifecycle, isolation, output schema, and receipt ownership</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="meta">all external recommendations use pinned source revisions. licenses: cyclomatic skill apache-2.0; anti-slop, better-result, cursor plugins thermo, and dsebban skills mit. preserve notices when code or text is adapted. <a class="cite" href="#s19">[s19]</a> <a class="cite" href="#s20">[s20]</a> <a class="cite" href="#s21">[s21]</a> <a class="cite" href="#s22">[s22]</a> <a class="cite" href="#s23">[s23]</a></p>
+      <p class="meta">all external recommendations use pinned source revisions. licenses: cyclomatic skill apache-2.0; anti-slop, better-result, cursor plugins thermo, dsebban skills, pi-workflows, and pi-subagents mit. preserve notices when code or text is adapted. <a class="cite" href="#s19">[s19]</a> <a class="cite" href="#s20">[s20]</a> <a class="cite" href="#s21">[s21]</a> <a class="cite" href="#s22">[s22]</a> <a class="cite" href="#s23">[s23]</a> <a class="cite" href="#s24">[s24]</a> <a class="cite" href="#s25">[s25]</a></p>
     </section>
 
     <section id="efficiency">
@@ -529,13 +584,17 @@ type factory_phase_result = {
       <div class="grid">
         <div class="card ok"><strong>measured prompt sources</strong><p>19 local skill bodies: 263,254 bytes. factory skill bodies: 171,352 bytes. factory references: 96,172 bytes. always-loaded append policy: 7,234 bytes. these are file bytes, not automatic prompt-token claims.</p></div>
         <div class="card ok"><strong>controller calls removed</strong><p>the current ordinary root has 17 non-wave actions and one controller action per wave. v2 keeps five planning agent tasks and removes model control from state, gate, repository, wave, finish, and verify actions.</p></div>
+        <div class="card ok"><strong>proof-funnel call budget</strong><p>every commit gets zero reviewer calls. each merge-candidate head gets one. only simplify/refactor gets one blind writer and one resumed comparison. one identity key prevents repeats.</p></div>
+        <div class="card ok"><strong>compact task descriptor</strong><p>measure the current 6,025-byte base against a below-1,600-character compact target. schema/prose invariants and a/b task outcomes decide whether it becomes default.</p></div>
+        <div class="card ok"><strong>receipt-driven roi</strong><p>reuse native task receipts to measure tokens, duration, retries, model, tools, and accepted shadows. remove the challenger if its observed benefit does not pay for its model calls.</p></div>
         <div class="card ok"><strong>html generation removed from models</strong><p>requirements and architecture become canonical json with deterministic html rendering. this removes duplicate semantic output and makes hash equality real.</p></div>
       </div>
       <h3>efficiency rules</h3>
       <ul class="compact">
+        <li>never spawn a simplification agent per commit. commit is the deterministic fact seam; merge-candidate head is the semantic challenge seam.</li>
         <li>hide every process-internal and explicit-command skill; visible descriptions are the system-prompt tax.</li>
         <li>pass each task a generated, hashed context projection rather than full requirements and architecture documents.</li>
-        <li>disable the per-turn advisor. spend a reviewer call only on t3/t4, trust-boundary, or measured structural changes.</li>
+        <li>disable the per-turn advisor. spend a reviewer call only on a merge candidate, t3/t4, trust-boundary, or measured structural change.</li>
         <li>use ttsr only on a match and at most once per session. do not turn full behavior policy into always-apply text.</li>
         <li>generate user guides and registries from contracts; humans read rendered docs, agents read structured selectors.</li>
         <li>keep deterministic scans staged and changed-file scoped locally; reserve full-tree checks for ci or explicit audits.</li>
@@ -547,7 +606,8 @@ type factory_phase_result = {
       <h2>clean migration sequence</h2>
       <ol>
         <li><strong>repair the evidence layer.</strong> fix the verify cache, no-text bypass, commit path/push contract, cli result/exit behavior, and source-hash requirement. remove the questionnaire and stale new-project extensions.</li>
-        <li><strong>add the quality boundary.</strong> extend the existing gate cli and extension; add staged-hash review evidence and factory worktree pre-commit installation. keep semantic anti-slop advisory until measured false positives are known.</li>
+        <li><strong>add the quality boundary and sanity verdict.</strong> extend the existing gate cli and extension; add staged-hash facts, the four sanity areas, strongest acceptance case, and five-way verdict. every commit remains model-free.</li>
+        <li><strong>pilot the blind shadow and compact task descriptor.</strong> run one shadow only on simplify/refactor, persist native receipts, gate before worktree cleanup, and a/b compact versus full task prose before changing defaults.</li>
         <li><strong>cut the global prompt.</strong> shrink <code>APPEND_SYSTEM.md</code>, hide internal factory skills, disable the default advisor, and regenerate the custom skill index.</li>
         <li><strong>build factory-workflow 2.0.0.</strong> add root, contracts, and core; remove <code>factory.step</code>; restrict planning workers to strict json outputs; render and write deterministically.</li>
         <li><strong>pilot one disposable project.</strong> prove every product gate, restart denial, drift invalidation, task scope, complexity review, test budget, wave merge, smoke path, and resume from process state.</li>
@@ -566,6 +626,14 @@ type factory_phase_result = {
             <tr><td>quality evidence</td><td>editing a staged file after a passing verify changes the content fingerprint and reruns verification</td><td>block commit; no cached pass</td></tr>
             <tr><td>commit safety</td><td>plain helper invocation never pushes; <code>--push</code> requires the exact approval path</td><td>commit may exist locally; remote remains unchanged</td></tr>
             <tr><td>complexity</td><td>a fixture with known branches produces stable per-function cc; a threshold breach returns symbol, before, after, and staged hash</td><td>review-required or blocked; no auto-fix</td></tr>
+            <tr><td>commit call budget</td><td>every commit candidate receives deterministic metrics and zero agent calls</td><td>block any per-commit writer dispatch</td></tr>
+            <tr><td>merge-candidate sanity</td><td>one exact head hash receives one evidence-backed sanity verdict with the strongest acceptance case</td><td>stale head or missing evidence returns <code>needs_evidence</code></td></tr>
+            <tr><td>blind shadow identity</td><td>one isolated attempt is keyed by base, original head, requirements, policy, and tool hashes and never sees the production patch</td><td>duplicate identity is reused or discarded; never re-dispatched</td></tr>
+            <tr><td>shadow dominance</td><td>both heads pass the same gate; shadow has no public/dependency expansion and is no worse on complexity, files, exports, performance, or behavior</td><td>non-dominating or ambiguous shadow is deleted</td></tr>
+            <tr><td>loc role</td><td>loc is recorded as an eligibility and tie-break signal only</td><td>loc alone can never select or reject an implementation</td></tr>
+            <tr><td>compact task prose</td><td>compact description is below 1,600 characters, matches active schema fields, and does not reduce a/b task success</td><td>retain full mode when the invariant or a/b gate fails</td></tr>
+            <tr><td>pre-cleanup gate</td><td>frozen argv runs exactly once in the live isolated shadow worktree and emits cwd, timeout, signal, exit, and output receipt</td><td>timeout, killed process, or missing receipt fails; no retry</td></tr>
+            <tr><td>terminal intent</td><td>one source generation claims one terminal prompt/presentation/fallback and records one response</td><td>duplicate or stale intent cannot trigger another turn</td></tr>
             <tr><td>test budget</td><td>actual added test declarations equal the machine count and map to criteria/failure ids</td><td>block unexplained over-budget result</td></tr>
             <tr><td>factory determinism</td><td>replaying the same root input and effect results yields the same keys, transitions, artifacts, and state hash</td><td>typed blocker; no write</td></tr>
             <tr><td>factory authority</td><td>direct phase calls and stale launcher paths cannot create or modify <code>.factory</code></td><td>canonical handoff only</td></tr>
@@ -605,11 +673,13 @@ type factory_phase_result = {
         <li id="s21"><strong>better-result, pinned.</strong> <a href="https://github.com/dmmulroy/better-result/blob/4a654fa6dacb8bf75a6283772bba0c81afcfa64a/skills/adopt-better-result/SKILL.md">adoption method</a>; <a href="https://github.com/dmmulroy/better-result/blob/4a654fa6dacb8bf75a6283772bba0c81afcfa64a/skills/migrate-better-result-3/scripts/migrate-tagged-error-v3.mjs">list/write/check codemod</a>; <a href="https://github.com/dmmulroy/better-result/blob/4a654fa6dacb8bf75a6283772bba0c81afcfa64a/src/result.ts">result implementation</a>; <a href="https://github.com/dmmulroy/better-result/blob/4a654fa6dacb8bf75a6283772bba0c81afcfa64a/LICENSE">mit license</a>.</li>
         <li id="s22"><strong>thermo-nuclear review, pinned.</strong> <a href="https://github.com/cursor/plugins/blob/5080d38e4c522a96349824ba8adab4cac5a0ec22/thermos/skills/thermo-nuclear-code-quality-review/SKILL.md#L31-L200">quality rubric and approval bar</a>.</li>
         <li id="s23"><strong>dsebban skills, pinned.</strong> <a href="https://github.com/dsebban/skills/blob/aef9b880ff430ef00081b45e8f57bb02ec8008e5/skills/pstack-omp/SKILL.md#L14-L251">sole router and role map</a>; <a href="https://github.com/dsebban/skills/blob/aef9b880ff430ef00081b45e8f57bb02ec8008e5/skills/poteto-mode/playbooks/orchestrate.md#L1-L121">ceremony scaling, briefs, and verification</a>.</li>
+        <li id="s24"><strong>pi-workflows, pinned.</strong> <a href="https://github.com/osolmaz/pi-workflows/blob/758837b13863291984bf0a68c6bdd7c224929cd3/docs/DESIGN_PHILOSOPHY.md">design philosophy</a>; <a href="https://github.com/osolmaz/pi-workflows/blob/758837b13863291984bf0a68c6bdd7c224929cd3/src/builtins/sanity-check.workflow.ts">sanity workflow</a>; <a href="https://github.com/osolmaz/pi-workflows/blob/758837b13863291984bf0a68c6bdd7c224929cd3/skills/sanity-check/SKILL.md">sanity skill</a>; mit license at the same revision.</li>
+        <li id="s25"><strong>pi-subagents and native omp overlap, pinned.</strong> <a href="https://github.com/tintinweb/pi-subagents/blob/4f572eaa04c09d3dbc16e4a5f13a16b295e84e14/test/tool-description-mode.test.ts">compact description invariant</a>; <a href="https://github.com/tintinweb/pi-subagents/blob/4f572eaa04c09d3dbc16e4a5f13a16b295e84e14/src/workflow/host.ts">pre-cleanup gate placement</a>; <code>/home/niko/node_modules/@oh-my-pi/pi-coding-agent/src/prompts/tools/task.md</code>; <code>src/task/index.ts:135-181</code>; <code>src/task/types.ts:473-549</code>; mit license at the pinned revision.</li>
       </ol>
     </section>
 
     <footer>
-      <p>last updated: 2026-08-27. method: targeted local source inspection, parallel read-only audits, pinned public-source review, and rendered artifact verification. estimates are labeled; measured byte counts are not presented as tokenizer counts.</p>
+      <p>last updated: 2026-08-28. method: targeted local source inspection, parallel read-only audits, pinned public-source review, adversarial assumption challenge, and rendered artifact verification. estimates are labeled; measured byte counts are not presented as tokenizer counts.</p>
     </footer>
   </main>
 </div>
