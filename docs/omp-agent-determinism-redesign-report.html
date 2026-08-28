@@ -256,7 +256,7 @@
             <tr><td>facts</td><td>every commit candidate</td><td>deterministic quality gate</td><td>staged hash, tests, scope, dependencies, complexity, nesting, files, exports, production loc</td><td>pass, review-required, blocked, or unmeasured; no model call</td></tr>
             <tr><td>sanity</td><td>once per merge-candidate head or integrated factory wave</td><td>existing semantic reviewer</td><td>necessity, duplication, contracts, scope_tests, strongest acceptance case, evidence</td><td><code>keep | simplify | refactor | drop | needs_evidence</code></td></tr>
             <tr><td>blind shadow</td><td>only after <code>simplify</code> or <code>refactor</code> with a concrete smaller design</td><td>one isolated implementation agent</td><td>pre-change base plus frozen requirements, interfaces, probes, tests, and gate; never the original production patch</td><td>one attempt, one commit, same behavioral gate</td></tr>
-            <tr><td>selection</td><td>after both heads are frozen</td><td>machine comparison, then one resumed reviewer comparison</td><td>acceptance parity and pareto dominance</td><td>select the shadow only when dominance is proved; otherwise discard it silently</td></tr>
+            <tr><td>selection</td><td>after both heads are frozen</td><td>machine comparison, then one resumed reviewer comparison</td><td>acceptance parity and pareto dominance</td><td>strict dominance yields an approval-ready selection; otherwise retain the rejected shadow and defer cleanup</td></tr>
           </tbody>
         </table>
       </div>
@@ -276,14 +276,14 @@
         <li>the shadow adds no public api, dependency, migration, compatibility path, or file ownership.</li>
         <li>the shadow is no worse on cyclomatic complexity, nesting, production files, exports, allocations, or latency.</li>
         <li>a material production-loc reduction—initial eligibility signal: at least 20% or 50 lines—supports the decision but never proves it.</li>
-        <li>strict dominance permits automatic selection inside the local integration flow; an ambiguous or non-dominating shadow is deleted and never interrupts the user.</li>
+        <li>strict dominance permits a recommendation, not mutation. the root requests exact owning-session approval before integrating the replacement, pushing, or removing either worktree. a non-dominating shadow remains marked rejected until separately approved cleanup.</li>
       </ul>
 
       <h3>only three new slices earn their cost</h3>
       <div class="grid">
         <div class="card decision"><strong>1. merge-candidate simplification funnel</strong><p>extend <code>quality_review</code> with the sanity areas, strongest acceptance case, five-way verdict, blind shadow trigger, one-attempt identity, and pareto comparison. add no skill and no runtime.</p></div>
         <div class="card decision"><strong>2. compact native task descriptor</strong><p>add a compact task-tool presentation that preserves every live schema contract. target below 1,600 characters versus the current 6,025-byte base, then enable by default only after a/b evidence shows no task-quality loss.</p></div>
-        <div class="card decision"><strong>3. receipt-driven roi and exact pre-cleanup gate</strong><p>persist existing task token, duration, model, request, tool, patch, and branch receipts. for the shadow path only, run the frozen argv gate in the live isolated tree before cleanup, once, with timeout and no retry.</p></div>
+        <div class="card decision"><strong>3. receipt-driven roi and exact pre-cleanup gate</strong><p>persist existing task token, duration, model, request, tool, patch, and branch receipts. for the shadow path only, run the frozen argv gate in the live isolated tree before cleanup, once, with timeout and no retry. a passing gate still requires exact owning-session approval before cleanup or push.</p></div>
       </div>
 
       <h3>explicit non-adoptions</h3>
@@ -452,7 +452,7 @@ type factory_phase_result = {
         <table>
           <thead><tr><th>planned target</th><th>owns</th><th>integration point</th><th>failure policy</th></tr></thead>
           <tbody>
-            <tr><td><code>gate-checker/quality.ts</code> — new file</td><td>staged content hash, complexity adapters, dependency/file/export/test facts, sanity record, shadow eligibility, dominance comparison</td><td><code>gate-checker/index.ts:935-2015</code>, native task, and <code>gate-cli.js</code></td><td>typed pass, review-required, blocked, unmeasured, or discarded-shadow</td></tr>
+            <tr><td><code>gate-checker/quality.ts</code> — new file</td><td>staged content hash, complexity adapters, dependency/file/export/test facts, sanity record, shadow eligibility, dominance comparison</td><td><code>gate-checker/index.ts:935-2015</code>, native task, and <code>gate-cli.js</code></td><td>typed pass, review-required, blocked, unmeasured, shadow-dominant, or shadow-rejected</td></tr>
             <tr><td><code>gate-checker/skill-audit.ts</code> — new file</td><td>front matter, trigger collisions, visibility, local references, generated catalog and byte budget</td><td><code>nikos-gates skills</code> and ci</td><td>nonzero on invalid metadata, collision, missing reference, or catalog drift</td></tr>
             <tr><td><code>gate-checker/index.ts:935-2015</code> — existing extension</td><td>register <code>quality_review</code>; intercept commit; compose stop decisions; retain the existing ledger; claim one generation-bound terminal intent</td><td>omp extension <code>tool_call</code>, <code>tool_result</code>, stop coordinator, and omnipotence lease/effect identity</td><td>pre-execution errors and timeouts fail closed; duplicate or stale terminal intent is ignored</td></tr>
             <tr><td><code>blueprints/factory-workflow/2.0.0/factory-contracts.ts</code> — new file</td><td>schemas, enums, transition table, gate/risk table, result unions, control manifest</td><td>root and core import the same bytes</td><td>unknown field, action, or transition blocks before an effect</td></tr>
@@ -462,7 +462,7 @@ type factory_phase_result = {
             <tr><td>upstream omp <code>code_metrics</code> primitive — proposed</td><td>tree-sitter-backed function boundaries, cyclomatic complexity, nesting, and changed-symbol metrics</td><td>quality adapters use it when available; project analyzers remain authoritative</td><td>versioned language result or explicit unsupported status</td></tr>
             <tr><td>upstream omp <code>task-compact.md</code> plus task-description invariant — proposed</td><td>compact task-tool prose generated from the same active schema and discovered agent list</td><td><code>src/task/index.ts:135-181</code> and task schema tests</td><td>below 1,600 characters and behaviorally equivalent before default enablement</td></tr>
             <tr><td>native task receipt to gate/factory ledger — existing data, new wiring</td><td>duration, tokens, requests, context, resolved model/fallback, usage, tools, output, patch, branch, and retry state</td><td><code>src/task/types.ts:473-549</code></td><td>append-only roi evidence; no second receipt type</td></tr>
-            <tr><td>isolated shadow pre-cleanup gate — proposed seam</td><td>run frozen argv once in the live worktree after child success and before cleanup; carry the receipt forward</td><td>native isolated-task completion path, shadow flow only</td><td>timeout, signal, or killed process fails even when exit code is zero; no retry</td></tr>
+            <tr><td>isolated shadow pre-cleanup gate — proposed seam</td><td>run frozen argv once in the live worktree after child success and before cleanup; carry the receipt forward</td><td>native isolated-task completion path, shadow flow only</td><td>timeout, signal, or killed process fails even when exit code is zero; no retry; pass grants no cleanup or push authority</td></tr>
           </tbody>
         </table>
       </div>
@@ -607,7 +607,7 @@ type factory_phase_result = {
       <ol>
         <li><strong>repair the evidence layer.</strong> fix the verify cache, no-text bypass, commit path/push contract, cli result/exit behavior, and source-hash requirement. remove the questionnaire and stale new-project extensions.</li>
         <li><strong>add the quality boundary and sanity verdict.</strong> extend the existing gate cli and extension; add staged-hash facts, the four sanity areas, strongest acceptance case, and five-way verdict. every commit remains model-free.</li>
-        <li><strong>pilot the blind shadow and compact task descriptor.</strong> run one shadow only on simplify/refactor, persist native receipts, gate before worktree cleanup, and a/b compact versus full task prose before changing defaults.</li>
+        <li><strong>pilot the blind shadow and compact task descriptor.</strong> run one shadow only on simplify/refactor, persist native receipts, gate before worktree cleanup, require exact approval for integration/cleanup/push, and a/b compact versus full task prose before changing defaults.</li>
         <li><strong>cut the global prompt.</strong> shrink <code>APPEND_SYSTEM.md</code>, hide internal factory skills, disable the default advisor, and regenerate the custom skill index.</li>
         <li><strong>build factory-workflow 2.0.0.</strong> add root, contracts, and core; remove <code>factory.step</code>; restrict planning workers to strict json outputs; render and write deterministically.</li>
         <li><strong>pilot one disposable project.</strong> prove every product gate, restart denial, drift invalidation, task scope, complexity review, test budget, wave merge, smoke path, and resume from process state.</li>
@@ -628,11 +628,11 @@ type factory_phase_result = {
             <tr><td>complexity</td><td>a fixture with known branches produces stable per-function cc; a threshold breach returns symbol, before, after, and staged hash</td><td>review-required or blocked; no auto-fix</td></tr>
             <tr><td>commit call budget</td><td>every commit candidate receives deterministic metrics and zero agent calls</td><td>block any per-commit writer dispatch</td></tr>
             <tr><td>merge-candidate sanity</td><td>one exact head hash receives one evidence-backed sanity verdict with the strongest acceptance case</td><td>stale head or missing evidence returns <code>needs_evidence</code></td></tr>
-            <tr><td>blind shadow identity</td><td>one isolated attempt is keyed by base, original head, requirements, policy, and tool hashes and never sees the production patch</td><td>duplicate identity is reused or discarded; never re-dispatched</td></tr>
-            <tr><td>shadow dominance</td><td>both heads pass the same gate; shadow has no public/dependency expansion and is no worse on complexity, files, exports, performance, or behavior</td><td>non-dominating or ambiguous shadow is deleted</td></tr>
+            <tr><td>blind shadow identity</td><td>one isolated attempt is keyed by base, original head, requirements, policy, and tool hashes and never sees the production patch</td><td>duplicate identity reuses the existing receipt and worktree; never re-dispatched</td></tr>
+            <tr><td>shadow dominance and authority</td><td>both heads pass the same gate; shadow has no public/dependency expansion and is no worse on complexity, files, exports, performance, or behavior</td><td>dominance creates an approval-ready recommendation only; rejected worktrees remain until exact integration/cleanup/push approval</td></tr>
             <tr><td>loc role</td><td>loc is recorded as an eligibility and tie-break signal only</td><td>loc alone can never select or reject an implementation</td></tr>
             <tr><td>compact task prose</td><td>compact description is below 1,600 characters, matches active schema fields, and does not reduce a/b task success</td><td>retain full mode when the invariant or a/b gate fails</td></tr>
-            <tr><td>pre-cleanup gate</td><td>frozen argv runs exactly once in the live isolated shadow worktree and emits cwd, timeout, signal, exit, and output receipt</td><td>timeout, killed process, or missing receipt fails; no retry</td></tr>
+            <tr><td>pre-cleanup gate</td><td>frozen argv runs exactly once in the live isolated shadow worktree and emits cwd, timeout, signal, exit, and output receipt</td><td>timeout, killed process, or missing receipt fails; pass still requires exact owning-session cleanup approval; no retry</td></tr>
             <tr><td>terminal intent</td><td>one source generation claims one terminal prompt/presentation/fallback and records one response</td><td>duplicate or stale intent cannot trigger another turn</td></tr>
             <tr><td>test budget</td><td>actual added test declarations equal the machine count and map to criteria/failure ids</td><td>block unexplained over-budget result</td></tr>
             <tr><td>factory determinism</td><td>replaying the same root input and effect results yields the same keys, transitions, artifacts, and state hash</td><td>typed blocker; no write</td></tr>
