@@ -16,6 +16,7 @@ supersedes the stop-precedence bullet of `2026-08-28-enforcement-v2-control-deci
 - the gate's bash ledger is in-memory: `evidence.bashCommands` lives on the extension instance and `ledger.js` never persists those entries. a separate guard process cannot read it.
 - `factory-step`'s process and schema still require the artifact `sha256` field, so deleting it from the phase contracts would break the envelope for a documentation win.
 - blocking `questionnaire_open` while pending makes both ownership-conflict behaviours unreachable — `execute` never runs, so a second owner gets the generic block instead of the refusal.
+- the plan's `no-absolute-home-path` condition patterns ship inert on this harness. `parseRuleConditionAndScope` (`capability/rule.ts:208-238`) reroutes any condition token that `isLikelyFileGlob` accepts (`:181-196`: contains `[`/`*` and a `/`, and none of `\ ^ $ + | ( )`) into `scope` shorthand. both posix arms qualify, so the rule parsed with one condition — the windows arm — and four bogus scope entries, and never fired on linux or macos. non-capturing groups (`/home/(?:[a-z][a-z0-9._-]*)/`) disqualify the token and restore all three conditions.
 
 ## evidence
 
@@ -24,6 +25,7 @@ supersedes the stop-precedence bullet of `2026-08-28-enforcement-v2-control-deci
 - the plan's `policy.verify === "blocking"` names a `RuleMode` member that does not exist (`"off" | "warn" | "block" | "auto"`); `resolvescope` labels a newly created file `untracked`, not `added`/`renamed`, so the day-one interrogation trigger had to include it or match nothing.
 - `FACTORY_USER_GUIDE.md` was listed in `factory-guard.ts` `sourceFiles`, which `fingerprint()` reads unconditionally — P5.6's deletion would have thrown on every factory run without removing that entry.
 - P2.1 is settled by the plan's own two targets, `~7,234 B → ~1,700 B` and `240 → ~62 lines`: keeping the persona bullets yields 1,789 B / 66 lines, removing them yields 1,551 B / 48 lines. the kept form matches both targets; the removed form misses the line target by 23%.
+- the inert-rule defect was invisible to a regex test and only surfaced under the plan's own verification rule ("rule-file changes: assert ttsr bucketing — not just the regex"). driving the real `buildRuleFromMarkdown` → `bucketRules` → `TtsrManager` path showed `conditions=1, scope=6` before the fix and `conditions=3, scope=2` after, with the rule firing on `src/x.ts`, silent on `docs/x.md`, and suppressed on an identical retry after `markInjected`.
 
 ## rejected alternatives
 
