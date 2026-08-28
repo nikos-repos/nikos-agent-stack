@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>omp agent determinism and factory redesign</title>
+  <style>
+    :root {
+      --bg: #f4f1e8;
+      --paper: #fffdf7;
+      --ink: #17201d;
+      --muted: #5a655f;
+      --line: #c9cec7;
+      --strong-line: #7c8b82;
+      --accent: #005f54;
+      --accent-soft: #dcece7;
+      --danger: #8b2f2f;
+      --danger-soft: #f4dfdc;
+      --warn: #765411;
+      --warn-soft: #f5e9c9;
+      --ok: #2d6543;
+      --ok-soft: #dcebdd;
+      --code: #eef0eb;
+      --shadow: 0 10px 28px rgba(23, 32, 29, 0.08);
+      --radius: 10px;
+      --space-1: 0.35rem;
+      --space-2: 0.65rem;
+      --space-3: 1rem;
+      --space-4: 1.5rem;
+      --space-5: 2.2rem;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--bg);
+      font: 16px/1.58 ui-sans-serif, system-ui, -apple-system, blinkmacsystemfont, "segoe ui", sans-serif;
+    }
+    a { color: var(--accent); text-underline-offset: 0.18em; }
+    a:focus-visible, summary:focus-visible { outline: 3px solid #f0a43c; outline-offset: 3px; }
+    code, pre, .mono { font-family: ui-monospace, sfmono-regular, consolas, "liberation mono", monospace; }
+    code { background: var(--code); padding: 0.12rem 0.28rem; border-radius: 4px; }
+    pre {
+      margin: var(--space-3) 0;
+      padding: var(--space-3);
+      overflow: auto;
+      background: #15201c;
+      color: #f3f6f1;
+      border-radius: var(--radius);
+      border: 1px solid #0c1713;
+    }
+    pre code { color: inherit; background: transparent; padding: 0; border-radius: 0; }
+    .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-width: 0; max-width: 100%; min-height: 100vh; }
+    nav {
+      position: sticky;
+      top: 0;
+      align-self: start;
+      height: 100vh;
+      overflow: auto;
+      padding: var(--space-4);
+      background: #17201d;
+      color: #eef4ef;
+      border-right: 1px solid #25342f;
+    }
+    nav strong { display: block; margin-bottom: var(--space-3); letter-spacing: 0.03em; }
+    nav a {
+      display: block;
+      margin: 0.2rem 0;
+      padding: 0.34rem 0.5rem;
+      color: #dce9e2;
+      text-decoration: none;
+      border-radius: 5px;
+    }
+    nav a:hover { background: #263a33; color: #fff; }
+    main { width: min(1240px, 100%); min-width: 0; max-width: 100%; padding: var(--space-5); }
+    header {
+      margin-bottom: var(--space-5);
+      padding: clamp(1.4rem, 3vw, 2.7rem);
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-top: 6px solid var(--accent);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+    h1, h2, h3 { line-height: 1.18; letter-spacing: -0.025em; }
+    h1 { margin: 0 0 var(--space-2); font-size: clamp(2rem, 5vw, 4rem); max-width: 18ch; }
+    h2 { margin: 0 0 var(--space-3); font-size: clamp(1.45rem, 2.7vw, 2.2rem); }
+    h3 { margin: var(--space-4) 0 var(--space-2); font-size: 1.15rem; }
+    p { max-width: 82ch; }
+    section {
+      margin: 0 0 var(--space-5);
+      padding: clamp(1rem, 2.5vw, 2rem);
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: 0 4px 18px rgba(23, 32, 29, 0.04);
+      scroll-margin-top: 1rem;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .lede { font-size: 1.15rem; color: #304039; max-width: 74ch; }
+    .meta { color: var(--muted); font-size: 0.92rem; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
+    .card {
+      padding: var(--space-3);
+      border: 1px solid var(--line);
+      border-left: 5px solid var(--strong-line);
+      border-radius: 7px;
+      background: #fff;
+    }
+    .card strong { display: block; margin-bottom: 0.25rem; }
+    .card p { margin: 0; }
+    .decision { border-left-color: var(--accent); background: var(--accent-soft); }
+    .risk { border-left-color: var(--danger); background: var(--danger-soft); }
+    .warn { border-left-color: var(--warn); background: var(--warn-soft); }
+    .ok { border-left-color: var(--ok); background: var(--ok-soft); }
+    .pill {
+      display: inline-block;
+      margin: 0 0.25rem 0.25rem 0;
+      padding: 0.12rem 0.46rem;
+      border: 1px solid currentcolor;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .p0 { color: var(--danger); background: var(--danger-soft); }
+    .p1 { color: var(--warn); background: var(--warn-soft); }
+    .p2 { color: var(--ok); background: var(--ok-soft); }
+    .table-wrap { width: 100%; min-width: 0; max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 7px; }
+    table { width: 100%; border-collapse: collapse; min-width: 850px; font-size: 0.9rem; }
+    th, td { padding: 0.68rem 0.72rem; vertical-align: top; border-bottom: 1px solid var(--line); text-align: left; }
+    th { position: sticky; top: 0; background: #e8ece7; color: #24322d; z-index: 1; }
+    tbody tr:nth-child(even) { background: #faf9f4; }
+    tbody tr:last-child td { border-bottom: 0; }
+    .cite { font-size: 0.76rem; white-space: nowrap; }
+    .source-list li { margin-bottom: 0.72rem; overflow-wrap: anywhere; }
+    .compact li { margin-bottom: 0.32rem; }
+    .flow {
+      width: 100%;
+      min-width: 760px;
+      height: auto;
+      display: block;
+      background: #fbfcf8;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+    }
+    .svg-box { fill: #fffdf7; stroke: #688079; stroke-width: 2; rx: 10; }
+    .svg-box-current { fill: #f4dfdc; stroke: #8b2f2f; }
+    .svg-box-next { fill: #dcece7; stroke: #005f54; }
+    .svg-edge { stroke: #40554d; stroke-width: 2.5; fill: none; marker-end: url(#arrow); }
+    .svg-label { font: 600 16px/1.25 ui-sans-serif, system-ui, sans-serif; color: #17201d; }
+    .svg-note { font: 13px/1.25 ui-sans-serif, system-ui, sans-serif; color: #3d5048; }
+    details { margin: var(--space-3) 0; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
+    summary { cursor: pointer; padding: 0.75rem; font-weight: 700; }
+    details > div { padding: 0 0.9rem 0.9rem; }
+    .callout { margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--strong-line); border-left: 6px solid var(--accent); background: #f7fbf8; }
+    footer { color: var(--muted); padding: var(--space-4) 0; font-size: 0.88rem; }
+
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+      nav { position: relative; width: 100%; height: auto; columns: 2; }
+      nav strong { column-span: all; }
+      main { padding: var(--space-3); }
+      .grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 600px) {
+      nav { columns: 1; }
+      main { padding: 0.65rem; }
+      section, header { border-radius: 6px; }
+      h1 { font-size: 2rem; }
+    }
+    @media print {
+      body { background: #fff; font-size: 10.5pt; }
+      .layout { display: block; }
+      nav { display: none; }
+      main { width: 100%; padding: 0; }
+      section, header { box-shadow: none; break-inside: avoid; }
+      .table-wrap { overflow: visible; }
+      table { min-width: 0; font-size: 8pt; }
+      th { position: static; }
+      a { color: #000; text-decoration: none; }
+      details { break-inside: avoid; }
+      details > div { display: block; }
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+  <nav aria-label="report contents">
+    <strong>report contents</strong>
+    <a href="#decision">decision</a>
+    <a href="#requirements">concern coverage</a>
+    <a href="#evidence">current evidence</a>
+    <a href="#factory">factory v2</a>
+    <a href="#factory-changes">factory changes</a>
+    <a href="#controls">non-skill controls</a>
+    <a href="#rules">rule injection</a>
+    <a href="#suite">skills suite</a>
+    <a href="#external">external research</a>
+    <a href="#efficiency">token efficiency</a>
+    <a href="#migration">migration</a>
+    <a href="#acceptance">acceptance gates</a>
+    <a href="#sources">sources</a>
+  </nav>
+
+  <main>
+    <header>
+      <p class="meta">research and redesign report</p>
+      <h1>make the harness enforce; let skills judge</h1>
+      <p class="lede">the best redesign does not add a larger anti-slop prompt. it moves observable rules into one commit-boundary quality gate and one factory core, then cuts skills down to domain judgment. this gives deterministic failure, lower prompt load, and fewer places where policy can drift.</p>
+      <p>
+        <span class="pill p0">fix evidence defects first</span>
+        <span class="pill p1">ship factory v2 as a clean cut</span>
+        <span class="pill p2">hide internal skills</span>
+      </p>
+    </header>
+
+    <section id="decision">
+      <h2>decision</h2>
+      <div class="grid">
+        <div class="card decision">
+          <strong>one quality boundary</strong>
+          <p>extend the existing gate checker with staged complexity, test-budget, scope, and structured simplification evidence. run it before commit through an omp extension and a real git hook for non-omp commits.</p>
+        </div>
+        <div class="card decision">
+          <strong>one factory core</strong>
+          <p>replace model-executed state, gate, render, graph, result, and wave-control actions with deterministic code. keep agents only for discovery, research, requirements, architecture, decomposition, implementation, and high-signal review.</p>
+        </div>
+        <div class="card decision">
+          <strong>one visible owner per request</strong>
+          <p>keep <code>new-project</code> as a thin public factory launcher. keep <code>omnipotence-cli</code> for runtime administration. hide phase-internal factory skills and remove generic workflow duplication.</p>
+        </div>
+      </div>
+      <div class="callout">
+        <strong>do not install anti-slop, better-result, or the cyclomatic skill as blanket dependencies.</strong>
+        their useful parts are small: ast tripwires, typed result boundaries, staged metrics, and focused migration checks. importing their complete prompts or libraries would recreate the overengineering problem this work must remove. <a class="cite" href="#s19">[s19]</a> <a class="cite" href="#s20">[s20]</a> <a class="cite" href="#s21">[s21]</a>
+      </div>
+    </section>
+
+    <section id="requirements">
+      <h2>every requested concern and its control</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>concern</th><th>best control</th><th>enforcement</th><th>expected result</th><th>source</th></tr></thead>
+          <tbody>
+            <tr><td>cyclomatic complexity</td><td>measure staged, touched functions against the parent; require a matching review record; block unexplained threshold breaches</td><td>quality extension plus git pre-commit</td><td>the agent receives exact hotspots before commit and must reduce or justify retained complexity</td><td><a class="cite" href="#s01">[s01]</a> <a class="cite" href="#s19">[s19]</a></td></tr>
+            <tr><td>overengineering</td><td>mechanically list new abstractions, dependencies, exports, and files; require second-consumer or requirement evidence; run deletion/simplification review only when facts trigger it</td><td>quality scan plus structured review</td><td>unearned layers become visible without a permanent large prompt</td><td><a class="cite" href="#s01">[s01]</a> <a class="cite" href="#s22">[s22]</a></td></tr>
+            <tr><td>inconsistency</td><td>one owner registry, approved architecture contracts, generated project import rules, and lsp-backed caller checks</td><td>factory graph/core, project ttsr, pre-tool scope gate</td><td>new code follows the canonical seam instead of creating a second auth, logging, metrics, ui, or naming pattern</td><td><a class="cite" href="#s07">[s07]</a> <a class="cite" href="#s23">[s23]</a></td></tr>
+            <tr><td>over-granularity</td><td>derive task splits from owned behavior; flag new pass-through files and one-use abstractions; keep genuine domain references</td><td>factory graph compiler plus quality facts</td><td>fewer modules and files without enforcing arbitrary file-count minimalism</td><td><a class="cite" href="#s09">[s09]</a></td></tr>
+            <tr><td>test slop</td><td>derive test budget from acceptance plus named failure modes; count actual added test units; require every test to map to one contract</td><td>ast/diff gate, not self-reported integers</td><td>no fixture matrices or edge-case suites without a named observable contract</td><td><a class="cite" href="#s10">[s10]</a></td></tr>
+            <tr><td>correctness bugs</td><td>replace prose claim inference with typed delivery evidence, content hashes, actual command receipts, real smoke paths, and semantic review only after mechanical proof</td><td>gate checker, factory core, strict task result</td><td>completion depends on observed behavior, not confident prose</td><td><a class="cite" href="#s13">[s13]</a> <a class="cite" href="#s10">[s10]</a></td></tr>
+            <tr><td>release overengineering</td><td>compatibility, migration, packaging, and release evidence require an explicit requirement id; default to a clean cut</td><td>task/artifact schema and review materiality filter</td><td>no migration maze or compatibility shim without a real consumer</td><td><a class="cite" href="#s01">[s01]</a> <a class="cite" href="#s09">[s09]</a></td></tr>
+            <tr><td>security obsession</td><td>run security review only for a changed trust boundary or factory t4 task; require a concrete reachable failure path</td><td>risk router and review schema</td><td>trust-boundary protections stay; generic owasp ceremony does not spread through unrelated work</td><td><a class="cite" href="#s09">[s09]</a> <a class="cite" href="#s18">[s18]</a></td></tr>
+            <tr><td>triviality fixation</td><td>findings need impact, evidence, materiality, and a disposition; low/style findings never auto-create work</td><td>review result parser</td><td>agents fix concrete failures, not every ai suggestion</td><td><a class="cite" href="#s18">[s18]</a> <a class="cite" href="#s22">[s22]</a></td></tr>
+            <tr><td>post-build interrogation</td><td>store one staged-hash review with unnecessary items deleted, simplifications made, retained complexity reasons, and weak assumptions checked</td><td><code>quality_review</code> tool plus commit gate</td><td>the three requested questions run once per changed generation, not on every turn</td><td><a class="cite" href="#s01">[s01]</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="evidence">
+      <h2>current evidence that must be fixed first</h2>
+      <p>new behavior gates cannot be trusted until the present evidence and routing defects are corrected.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>priority</th><th>observed defect</th><th>exact location</th><th>decision</th></tr></thead>
+          <tbody>
+            <tr><td><span class="pill p0">p0</span></td><td>the verification cache hashes <code>head</code> plus porcelain status text, not changed content. a file can remain <code>m</code> while its bytes change, so a prior pass can be reused after a later breaking edit.</td><td><code>gate-checker/index.ts:749-772,1689-1717</code></td><td>hash staged or working diff bytes and every untracked input included by the verifier. never cache a pass on a path-only fingerprint.</td></tr>
+            <tr><td><span class="pill p0">p0</span></td><td>a mutating or failed turn with no final assistant text exits the stop gate before completion and verification checks.</td><td><code>gate-checker/index.ts:1575-1596</code></td><td>run mutation gates whenever mutation evidence or tool errors exist; prose presence must not control proof.</td></tr>
+            <tr><td><span class="pill p0">p0</span></td><td>commit routing points at the removed <code>git-pushing</code> skill and ignores <code>PI_CODING_AGENT_DIR</code>.</td><td><code>gate-checker/index.ts:111-116,935-939</code>; <code>advisor/install.js:97-100</code></td><td>use one env-aware agent-root resolver shared by advisor and gate checker.</td></tr>
+            <tr><td><span class="pill p0">p0</span></td><td>the commit skill says no push by default, but the script pushes unless <code>--no-push</code> is present.</td><td><code>git-commit/SKILL.md:9,63-118</code>; <code>smart_commit.sh:17-45,303-343</code></td><td>invert the script: commit-only by default; require <code>--push</code> after point-of-risk approval.</td></tr>
+            <tr><td><span class="pill p0">p0</span></td><td>the auto-discovered <code>/new-project</code> extension swallows state read/parse errors and invents a separate restart path and timestamp.</td><td><code>~/.omp/agent/extensions/new-project.js:7-42</code></td><td>delete it. the thin skill or native command must route directly to the root process.</td></tr>
+            <tr><td><span class="pill p0">p0</span></td><td>the questionnaire extension uses one regex, blocks every non-ask tool, and requests repeated stop continuations without a local bound. it also prevents repository reading before questions.</td><td><code>ask-questionnaire/index.ts:20-37,89-155</code>; <code>package.json:37-42</code></td><td>remove the extension. factory discovery already owns a typed, maximum-two-round handshake.</td></tr>
+            <tr><td><span class="pill p0">p0</span></td><td>the cli hardcodes version <code>1.0.0</code> while the package is <code>2.0.0</code>; failed and halted runs can map to exit code zero; the declared result envelope is not the actual emitter contract.</td><td><code>package.json:2-4</code>; <code>omnipotence/cli.ts:121-126,145-165,230-272</code>; <code>contracts.ts:100-108</code></td><td>use package version, one typed success/error emitter, and an exhaustive status-to-exit-code map.</td></tr>
+            <tr><td><span class="pill p1">p1</span></td><td>durable process definitions may omit <code>sourcehash</code>, so imported helper changes need not change replay identity.</td><td><code>omnipotence/contracts.ts:74-97,455-483</code></td><td>require a verified blueprint source hash for every persisted process; reject unpinned durable registration.</td></tr>
+            <tr><td><span class="pill p1">p1</span></td><td>the hand-written rule registry calls a schema-constant reviewer rule only written law.</td><td><code>FACTORY_RULE_REGISTRY.md:68-89</code>; <code>tasks.schema.json:553-569</code></td><td>generate enforcement documentation from schemas and checkers.</td></tr>
+            <tr><td><span class="pill p1">p1</span></td><td>the advisor is enabled for the main session and task agents, which adds a second model lane even when no measured risk exists.</td><td><code>~/.omp/agent/config.yml:89-103,119-121</code></td><td>disable by default; invoke a reviewer only for t3/t4, trust-boundary, or measured structural deltas.</td></tr>
+            <tr><td><span class="pill p1">p1</span></td><td>medium and high gates can complete changed work without executable verification when no verify command is configured; high only prints a note.</td><td><code>gate-checker/index.ts:691-707,1683-1727</code>; <code>gate-checker/config.js:88-102,214-217</code></td><td>keep medium opt-in; make high fail closed on a missing verify command instead of claiming full enforcement.</td></tr>
+            <tr><td><span class="pill p1">p1</span></td><td>outside git, the parent snapshots only its own write/edit first touches. subagent edits can remain outside the evidence set.</td><td><code>gate-checker/index.ts:341-345,461-489,1431-1451,1540-1569</code></td><td>require git-backed isolation for mutating subagents or a native child manifest containing real content hashes.</td></tr>
+            <tr><td><span class="pill p1">p1</span></td><td>local extension test harnesses use different first/last-result behavior, and the wiring check does not exercise composed <code>session_stop</code> precedence.</td><td><code>omnipotence/index.test.ts:131-143</code>; <code>ask-questionnaire/index.test.ts:27-35</code>; <code>wiring-check.ts:955-998</code></td><td>put continuation and stop decisions behind one native coordinator with an explicit merge rule.</td></tr>
+            <tr><td><span class="pill p2">p2</span></td><td>the mutation lease is opt-in, so two gate-aware sessions can write one shared root without the existing conflict blocker.</td><td><code>gate-checker/index.ts:946-949,1400-1425</code></td><td>enable ownership for shared-root writers; keep isolated worktrees concurrent and outside the lease.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="meta">evidence: local implementation and configuration. <a class="cite" href="#s03">[s03]</a> <a class="cite" href="#s12">[s12]</a> <a class="cite" href="#s13">[s13]</a> <a class="cite" href="#s14">[s14]</a> <a class="cite" href="#s15">[s15]</a> <a class="cite" href="#s16">[s16]</a></p>
+    </section>
+
+    <section id="factory">
+      <h2>factory v2: deterministic shell, agentic judgment</h2>
+      <p>the installed root currently routes every action through <code>factory.step</code>, and <code>factory.step</code> calls <code>context.task</code> for every action before a guard verifies the result. a normal run therefore spends a model call on bootstrap, each gate presentation and record, repository setup, every wave controller, finish, and verify—not only on generative phases. <a class="cite" href="#s07">[s07]</a></p>
+
+      <div class="table-wrap" aria-label="factory architecture diagram">
+        <svg class="flow" viewBox="0 0 1100 540" role="img" aria-labelledby="flow-title flow-desc">
+          <title id="flow-title">current factory control flow and proposed factory v2 flow</title>
+          <desc id="flow-desc">the current flow sends each checkpoint through a model task. the proposed flow sends only generative work to agents and routes state, schemas, rendering, gates, waves, and evidence through deterministic code.</desc>
+          <defs>
+            <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth"><path d="m0,0 l0,6 l9,3 z" fill="#40554d"></path></marker>
+          </defs>
+          <rect class="svg-box svg-box-current" x="25" y="70" width="210" height="88"></rect>
+          <foreignObject x="39" y="82" width="182" height="75"><div xmlns="http://www.w3.org/1999/xhtml" class="svg-label">current root process<div class="svg-note">17 + wave-count controller actions</div></div></foreignObject>
+          <rect class="svg-box svg-box-current" x="310" y="70" width="210" height="88"></rect>
+          <foreignObject x="324" y="82" width="182" height="65"><div xmlns="http://www.w3.org/1999/xhtml" class="svg-label">factory.step<div class="svg-note">one subprocess for each checkpoint</div></div></foreignObject>
+          <rect class="svg-box svg-box-current" x="595" y="70" width="210" height="88"></rect>
+          <foreignObject x="609" y="82" width="182" height="65"><div xmlns="http://www.w3.org/1999/xhtml" class="svg-label">model task<div class="svg-note">reads long skill contract and mutates artifacts/state</div></div></foreignObject>
+          <rect class="svg-box svg-box-current" x="870" y="70" width="205" height="88"></rect>
+          <foreignObject x="884" y="82" width="177" height="65"><div xmlns="http://www.w3.org/1999/xhtml" class="svg-label">guard<div class="svg-note">repeats schemas, constants, and validation</div></div></foreignObject>
+          <path class="svg-edge" d="m235 114 h70"></path><path class="svg-edge" d="m520 114 h70"></path><path class="svg-edge" d="m805 114 h60"></path>
+
+          <rect class="svg-box svg-box-next" x="25" y="330" width="220" height="94"></rect>
+          <foreignObject x="40" y="344" width="190" height="65"><div xmlns="http://www.w3.org/1999/xhtml" class="svg-label">factory v2 root<div class="svg-note">pure transition and durable effect ordering</div></div></foreignObject>
+          <rect class="svg-box svg-box-next" x="315" y="255" width="230" height="105"></rect>
+          <foreignObject x="330" y="269" width="200" height="80"><div xmlns="http://www.w3.org/1999/xhtml" class="svg-label">strict agent tasks<div class="svg-note">discovery, recon, requirements, architecture, decomposition</div></div></foreignObject>
+          <rect class="svg-box svg-box-next" x="315" y="405" width="230" height="105"></rect>
+          <foreignObject x="330" y="419" width="200" height="80"><div xmlns="http://www.w3.org/1999/xhtml" class="svg-label">build and review tasks<div class="svg-note">isolated code ownership; semantic judgment only</div></div></foreignObject>
+          <rect class="svg-box svg-box-next" x="625" y="330" width="235" height="100"></rect>
+          <foreignObject x="640" y="344" width="205" height="75"><div xmlns="http://www.w3.org/1999/xhtml" class="svg-label">factory core<div class="svg-note">validate, render, hash, reduce state, compile graph, gate results</div></div></foreignObject>
+          <rect class="svg-box svg-box-next" x="900" y="330" width="175" height="100"></rect>
+          <foreignObject x="914" y="344" width="147" height="75"><div xmlns="http://www.w3.org/1999/xhtml" class="svg-label">canonical state<div class="svg-note">json artifacts and generated html</div></div></foreignObject>
+          <path class="svg-edge" d="m245 365 c35 -55 35 -55 65 -62"></path>
+          <path class="svg-edge" d="m245 390 c35 55 35 55 65 62"></path>
+          <path class="svg-edge" d="m545 302 c45 0 45 55 75 66"></path>
+          <path class="svg-edge" d="m545 452 c45 0 45 -55 75 -66"></path>
+          <path class="svg-edge" d="m860 377 h35"></path>
+        </svg>
+      </div>
+
+      <h3>v2 contract</h3>
+      <ol class="compact">
+        <li>the root process calls agents only for non-deterministic judgment.</li>
+        <li>planning agents return strict json and cannot write <code>.factory</code>.</li>
+        <li><code>factory-core</code> validates, renders html, hashes bytes, and applies an atomic state reducer with the expected prior hash.</li>
+        <li><code>factory-graph</code> derives ids, routes, test budgets, worktree paths, roles, waves, hotspots, and the dispatch preview from approved inputs.</li>
+        <li>build agents write only in owned worktrees. the core derives changed files and tests from the real commit diff.</li>
+        <li>mechanical checks run before a reviewer. the reviewer sees frozen evidence and can judge only semantic acceptance and material quality.</li>
+        <li>one finish record contains mandatory smoke, primary journey, critical failure, and requirement traceability; release-specific sections exist only when a requirement demands them.</li>
+      </ol>
+
+      <pre><code>type quality_result =
+  | { status: "pass"; staged_sha256: string; facts: quality_facts }
+  | { status: "review-required"; staged_sha256: string; facts: quality_facts; triggers: trigger[] }
+  | { status: "blocked"; staged_sha256: string; violations: violation[] }
+  | { status: "unmeasured"; staged_sha256: string; languages: string[]; reason: string };
+
+type factory_phase_result = {
+  phase: "discovery" | "recon" | "requirements" | "architecture" | "taskgraph";
+  artifact: jsonvalue;
+  evidence: evidence_ref[];
+  open_questions: open_question[];
+};</code></pre>
+    </section>
+
+    <section id="factory-changes">
+      <h2>clean-cut factory removals and additions</h2>
+      <p>every row names the current file and line range. proposed new files have no fabricated current line; the insertion point or owning symbol is named instead.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>current target</th><th>action</th><th>new owner</th><th>reason</th><th>expected result</th></tr></thead>
+          <tbody>
+            <tr><td><code>~/.omp/agent/extensions/new-project.js:1-66</code></td><td>remove</td><td><code>new-project</code> thin launcher</td><td>it bypasses native state and restart authority</td><td>one entry path and one restart implementation</td></tr>
+            <tr><td><code>new-project/SKILL.md:28-420</code></td><td>remove from skill; retain lines 1-24 as a compact launcher</td><td><code>factory-new-project.ts</code> plus <code>factory-core.ts</code></td><td>machine contracts, gates, state, resume, and finish are executable behavior, not model guidance</td><td>a skill under 30 lines; no controller policy drift</td></tr>
+            <tr><td><code>factory-workflow/1.0.0/omnipotence.blueprint.json:6-26</code></td><td>replace in v2 manifest</td><td>one root process plus core/quality hooks</td><td>the step subprocess adds identity and schema duplication but no unique product judgment</td><td>fewer effects and smaller replay surface</td></tr>
+            <tr><td><code>processes/factory-step.ts:1-525</code></td><td>remove</td><td>root calls <code>ctx.task</code>, <code>ctx.parallel</code>, and <code>ctx.hook</code> directly</td><td>lines 453-511 call a model task for every action</td><td>remove at least 12 non-wave controller model calls from a normal run</td></tr>
+            <tr><td><code>processes/factory-new-project.ts:76-170,185-391</code></td><td>replace duplicated schemas and validators</td><td>new <code>factory-contracts.ts</code></td><td>root, step, and guard define the same enums, json validators, and result shapes</td><td>one compiled contract and one version hash</td></tr>
+            <tr><td><code>hooks/factory-guard.ts:6-47,83-115,289-365,678-1005</code></td><td>rewrite</td><td>new <code>factory-core.ts</code></td><td>the 1,388-line guard repeats state, result, finish, and route logic</td><td>one atomic reducer/validator instead of parallel copies</td></tr>
+            <tr><td><code>factory-discovery/SKILL.md:11-18,130-153</code></td><td>remove boilerplate; add <code>hide: true</code></td><td>phase output schema and core</td><td>identity/result/state policy is not discovery judgment</td><td>the skill contains only gap and thesis judgment</td></tr>
+            <tr><td><code>factory-recon/SKILL.md:13-19,214-237</code></td><td>remove boilerplate; add <code>hide: true</code></td><td>strict research output plus source validator</td><td>mode, source, and result shapes are machine-checkable</td><td>fewer uncited claims and smaller worker prompts</td></tr>
+            <tr><td><code>factory-requirements/SKILL.md:13-20,78-96,118-156</code></td><td>rewrite</td><td><code>requirements.json</code> plus deterministic html renderer</td><td>dual model-authored html/md can drift and doubles generation</td><td>one canonical artifact, validated ids, generated human view</td></tr>
+            <tr><td><code>factory-architecture/SKILL.md:13-24,232-308</code></td><td>rewrite</td><td><code>architecture.json</code> plus deterministic renderer</td><td>machine shell and dual rendering obscure the domain decision work</td><td>schema-valid ownership/contracts and lower output tokens</td></tr>
+            <tr><td><code>factory-taskgraph/SKILL.md:13-20,104-198,255-286</code></td><td>rewrite</td><td><code>factory-graph</code> compiler</td><td>routing, budgets, roles, paths, waves, and preview are derived fields</td><td>identical graph facts produce identical dispatch</td></tr>
+            <tr><td><code>factory-waves/SKILL.md:1-374</code></td><td>remove after v2 cutover</td><td>root execution branch plus <code>factory-core</code></td><td>worktrees, barriers, result parsing, merge containment, and resume are orchestration code</td><td>no model acts as a filesystem/state controller</td></tr>
+            <tr><td><code>factory-build/SKILL.md:187-203</code></td><td>rewrite result contract</td><td>core-derived diff/test facts</td><td><code>changed_files</code> and <code>tests_written</code> are self-reported</td><td>the commit bytes, not the worker, define scope and test count</td></tr>
+            <tr><td><code>factory-gatekeeper.md:15-30</code></td><td>split</td><td>core runs identity, ownership, probe, budget, and command checks; reviewer judges semantic acceptance</td><td>an llm should not parse facts that code can prove</td><td>shorter review and deterministic early rejection</td></tr>
+            <tr><td><code>tasks.schema.json:538-542,553-569</code></td><td>derive instead of solicit</td><td>graph compiler</td><td>test budget is only descriptive while reviewer role is already constant</td><td>budget and roles cannot drift from criteria or policy</td></tr>
+            <tr><td><code>result.schema.json:53-60,74-240</code></td><td>rewrite v2 schema</td><td>core result writer</td><td>strict shape still accepts claimed counts and duplicated evidence</td><td>one persisted verdict generated from observed facts</td></tr>
+            <tr><td><code>new-project/SKILL.md:205-215,414-420</code>; <code>factory-waves/SKILL.md:268-321</code></td><td>replace five-file prose contract</td><td>one strict <code>finish.json</code></td><td>fixed release evidence overprices projects with no release surface</td><td>mandatory product proof plus requirement-derived optional sections</td></tr>
+            <tr><td><code>FACTORY_RULE_REGISTRY.md:1-103</code></td><td>generate</td><td><code>factory-rules.json</code> and a docs renderer</td><td>hand-maintained enforcement labels already drift</td><td>registry and code cannot disagree silently</td></tr>
+            <tr><td><code>FACTORY_USER_GUIDE.md:49-468</code></td><td>generate most sections</td><td>control manifest</td><td>the guide repeats state, gates, phases, resume, and finish</td><td>one short user guide and no prompt authority</td></tr>
+            <tr><td><code>new-project/SKILL.md:101-104</code>; guide <code>:369-371</code>; registry <code>:40-44</code></td><td>merge</td><td>sorted <code>factory-control-manifest.json</code></td><td>three sources name different fingerprint inputs</td><td>one exact, hashed control surface</td></tr>
+            <tr><td><code>factory-fast.md:13-24</code>; <code>factory-deep.md:13-24</code>; <code>factory-scout.md:11-30</code></td><td>remove repeated prose</td><td>autoloaded hidden skills plus strict task schema</td><td>profiles should bind model/tools, not copy workflows</td><td>smaller subagent prompts and one behavior owner</td></tr>
+            <tr><td><code>.factory/decisions.md</code> ownership in <code>new-project/SKILL.md:275-306</code></td><td>remove in v2</td><td>authoritative state plus omnipotence event journal</td><td>the file is audit-only and duplicates exact gate responses already persisted</td><td>one decision record and less hash/state churn</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="meta">current factory skill bodies total 171,352 bytes; their reference files total 96,172 bytes. the installed v1 root, step, and guard total 228,250 bytes. these are measured byte counts, not claims that every byte enters each prompt. <a class="cite" href="#s07">[s07]</a> <a class="cite" href="#s09">[s09]</a></p>
+    </section>
+
+    <section id="controls">
+      <h2>proper non-skill implementations</h2>
+      <div class="grid">
+        <div class="card decision"><strong><code>nikos-gates quality</code></strong><p>add a subcommand to the existing gate cli. it scans the staged diff, computes content hash, complexity, nesting, new files/exports/dependencies, real test units, and scope facts. no new binary or package.</p></div>
+        <div class="card decision"><strong><code>quality_review</code> omp tool</strong><p>records the three first-principles answers against the exact staged hash. retained abstractions need consumers or a requirement id. the commit gate rejects a stale or absent review only when measured triggers exist.</p></div>
+        <div class="card decision"><strong>quality extension</strong><p>use extension <code>tool_call</code>, not ordinary hooks, to intercept commits. extension handlers have a timeout and fail closed before execution. mirror the same command in a git pre-commit hook for user and external commits.</p></div>
+        <div class="card decision"><strong><code>nikos-gates skills</code></strong><p>parse skill front matter, names, hidden/internal status, trigger collisions, local references, stale tool names, and generated index drift. this replaces the missing linter path without a new wrapper skill.</p></div>
+        <div class="card decision"><strong><code>factory-core</code></strong><p>one deep hook module owns containment, canonical schemas, rendering, hashes, atomic state reduction, task-result facts, integration evidence, and finish. it returns typed pass/block results.</p></div>
+        <div class="card decision"><strong>typed delivery evidence</strong><p>replace regex inference over final prose with a first-class result containing changed generation, criteria, commands, observations, unverified boundaries, and status. render human prose after validation.</p></div>
+      </div>
+      <h3>planned file ownership</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>planned target</th><th>owns</th><th>integration point</th><th>failure policy</th></tr></thead>
+          <tbody>
+            <tr><td><code>gate-checker/quality.ts</code> — new file</td><td>staged content hash, complexity adapters, dependency/file/export/test facts, review-record validation</td><td><code>gate-checker/index.ts:935-2015</code> and <code>gate-cli.js</code></td><td>typed pass, review-required, blocked, or unmeasured</td></tr>
+            <tr><td><code>gate-checker/skill-audit.ts</code> — new file</td><td>front matter, trigger collisions, visibility, local references, generated catalog and byte budget</td><td><code>nikos-gates skills</code> and ci</td><td>nonzero on invalid metadata, collision, missing reference, or catalog drift</td></tr>
+            <tr><td><code>gate-checker/index.ts:935-2015</code> — existing extension</td><td>register <code>quality_review</code>; intercept commit; compose stop decisions; retain the existing ledger</td><td>omp extension <code>tool_call</code>, <code>tool_result</code>, and stop coordinator</td><td>pre-execution errors and timeouts fail closed</td></tr>
+            <tr><td><code>blueprints/factory-workflow/2.0.0/factory-contracts.ts</code> — new file</td><td>schemas, enums, transition table, gate/risk table, result unions, control manifest</td><td>root and core import the same bytes</td><td>unknown field, action, or transition blocks before an effect</td></tr>
+            <tr><td><code>blueprints/factory-workflow/2.0.0/processes/factory-new-project.ts</code> — new version</td><td>pure effect ordering, deterministic keys, breakpoints, routing between agent tasks and core hooks</td><td>omnipotence root process</td><td><code>ctx.halt</code> with typed evidence; no direct filesystem/network calls</td></tr>
+            <tr><td><code>blueprints/factory-workflow/2.0.0/hooks/factory-core.ts</code> — new file</td><td>containment, canonical artifact write/render, atomic state reducer, graph compilation, worktrees, result facts, integration, finish</td><td>explicit <code>ctx.hook</code> effects</td><td>fail closed; expected-state mismatch leaves bytes unchanged</td></tr>
+            <tr><td><code>package.json:29-42,44-71</code> — existing manifest</td><td>remove the questionnaire extension, publish quality modules and the versioned factory blueprint, keep the existing two binaries</td><td>package install and omp extension discovery</td><td>manifest check fails on missing shipped files; no new runtime dependency</td></tr>
+            <tr><td>upstream omp <code>code_metrics</code> primitive — proposed</td><td>tree-sitter-backed function boundaries, cyclomatic complexity, nesting, and changed-symbol metrics</td><td>quality adapters use it when available; project analyzers remain authoritative</td><td>versioned language result or explicit unsupported status</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>mandatory staged-hash interrogation</h3>
+      <ol class="compact">
+        <li>is anything here unnecessary, overly complicated, or based on weak assumptions? challenge it.</li>
+        <li>what can be deleted entirely? be aggressive.</li>
+        <li>what can be simplified now that the unnecessary pieces are gone?</li>
+      </ol>
+      <p><code>quality_review</code> stores all three answers against the exact staged hash. a changed hash invalidates the record. empty answers pass only when the machine facts show no trigger and the agent names the inspected scope. <a class="cite" href="#s01">[s01]</a></p>
+
+
+      <h3>complexity policy</h3>
+      <ul class="compact">
+        <li>scope: staged changed functions only; compare parent and staged content.</li>
+        <li>grammar: versioned per language. count branch decisions, loops, catches, cases, ternaries, and boolean decision operators exactly as published by the adapter.</li>
+        <li>project linter configuration wins. default bands follow the researched skill: 1–5 pass, 6–10 watch, 11–15 review-required, above 15 block for a touched function unless a requirement-backed disposition exists.</li>
+        <li>prevent metric gaming by also reporting total changed-path complexity, max nesting, function count, and file count.</li>
+        <li>ordinary work warns on unsupported languages; factory work blocks as <code>unmeasured</code> because its acceptance gate claims deterministic coverage.</li>
+        <li>the gate never auto-refactors. it returns exact symbols and facts, then the agent edits and re-runs.</li>
+      </ul>
+
+      <h3>review materiality contract</h3>
+      <pre><code>type finding = {
+  disposition: "blocking" | "actionable" | "not-actionable";
+  category: "correctness" | "structure" | "consistency" | "tests" | "security" | "release";
+  severity: "critical" | "high" | "medium" | "low";
+  location: string;
+  evidence: string;
+  requirement_id?: string;
+  concrete_failure?: string;
+  smallest_change: string;
+};</code></pre>
+      <p>only blocking findings tied to a supported requirement, a reachable failure, or an objective threshold stop a merge. low/style findings remain visible but never become automatic work. security requires a changed trust boundary; compatibility and migration require an explicit requirement id.</p>
+    </section>
+
+    <section id="rules">
+      <h2>where omp rule injection fits</h2>
+      <p>omp supports full always-apply rules, compact rulebook descriptions, and ttsr regex or ast conditions scoped to text, tools, and file globs. ttsr can interrupt streamed edit/write arguments before execution or inject a reminder after a match. this is ideal for narrow syntax; it is not a commit acceptance system. <a class="cite" href="#s04">[s04]</a> <a class="cite" href="#s05">[s05]</a></p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>surface</th><th>use it for</th><th>do not use it for</th><th>failure policy</th></tr></thead>
+          <tbody>
+            <tr><td>ttsr ast rule</td><td>project import bans, proven unsafe cast forms, exact deprecated api forms, forbidden compatibility helpers</td><td>aggregate complexity, test budgets, architecture necessity, security severity</td><td>one trigger per session; interrupt only correctness hazards; otherwise post-tool reminder</td></tr>
+            <tr><td>rulebook description</td><td>short domain pointers and optional conventions</td><td>load-bearing safety or state rules</td><td>advisory only</td></tr>
+            <tr><td>always-apply rule</td><td>only a very short semantic preference that no tool can measure</td><td>full workflows, skill catalogs, repeated review rubrics</td><td>never the sole gate</td></tr>
+            <tr><td>extension <code>tool_call</code></td><td>commit boundary, write scope, required evidence, argument revision</td><td>long model judgment</td><td>fail closed on error or timeout</td></tr>
+            <tr><td>git pre-commit</td><td>staged complexity, test budget, dependency and secret checks</td><td>user-facing product choices</td><td>fail closed with compact json</td></tr>
+            <tr><td>omnipotence process/core</td><td>factory transitions, gates, hashes, risk effects, retries, state, wave barriers</td><td>requirements or architecture judgment</td><td>typed blocker; no state change</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout">
+        <strong>recommended global prompt cut:</strong> replace the 7,234-byte <code>APPEND_SYSTEM.md</code> with a sub-1.5 kb preference block. remove persona reinforcement, the duplicate five-step workflow, the full skill map, and stale <code>git-pushing</code>/<code>codebase-design</code> routes at lines 192–229. keep only semantic preferences that cannot be measured. <a class="cite" href="#s02">[s02]</a>
+      </div>
+    </section>
+
+    <section id="suite">
+      <h2>complete custom skills suite disposition</h2>
+      <p>scope: all 19 locally owned skill definitions under <code>~/.omp/agent/skills</code>. external skill packs should follow the same visibility rule, but this report does not claim ownership of their source.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>skill</th><th>disposition</th><th>visibility</th><th>specific change</th><th>reason</th></tr></thead>
+          <tbody>
+            <tr><td>build-gpui-apps</td><td>keep, narrow</td><td>visible</td><td>require a gpui target; remove generic review/debug/test triggers and the absent standalone paper route at lines 63–64 and 268–289; add source-pin freshness check</td><td>unique gpui judgment, overbroad trigger</td></tr>
+            <tr><td>deep-code-review</td><td>keep, rewrite output</td><td>visible</td><td>use materiality schema; risk-tier independent reviewers; no automatic low findings</td><td>unique evidence and review method</td></tr>
+            <tr><td>diagnosing-bugs</td><td>keep</td><td>visible</td><td>retain reproduction and root-cause gate</td><td>unique failure investigation method</td></tr>
+            <tr><td>engineering-workflow</td><td>remove</td><td>none</td><td>move failure clustering to diagnosing-bugs and comment normalization to deep review; use native todo/system workflow</td><td>generic router duplicates the harness workflow</td></tr>
+            <tr><td>factory-architecture</td><td>keep, thin</td><td>hidden</td><td>domain judgment only; strict json output; no writes or gate prose</td><td>unique architecture judgment, process-internal</td></tr>
+            <tr><td>factory-build</td><td>keep, thin</td><td>hidden/autoload</td><td>retain falsifier/probe/freeze cadence; core derives result facts</td><td>unique task implementation method</td></tr>
+            <tr><td>factory-discovery</td><td>keep, thin</td><td>hidden</td><td>fixed taxonomy and max-two-round judgment only</td><td>unique discovery contract</td></tr>
+            <tr><td>factory-recon</td><td>keep, thin</td><td>hidden</td><td>strict research judgment; source validator handles structure</td><td>unique prior-art method</td></tr>
+            <tr><td>factory-requirements</td><td>keep, thin</td><td>hidden</td><td>return canonical json; core renders and writes</td><td>unique synthesis judgment</td></tr>
+            <tr><td>factory-taskgraph</td><td>keep, thin</td><td>hidden</td><td>agent proposes boundaries; compiler derives routes/waves/budgets</td><td>decomposition needs judgment; graph mechanics do not</td></tr>
+            <tr><td>factory-waves</td><td>remove after v2</td><td>none</td><td>move orchestration to native root/core</td><td>filesystem and state controller should not be a skill</td></tr>
+            <tr><td>git-commit</td><td>keep, fix</td><td>visible</td><td>commit-only default, explicit push approval, invoke quality gate</td><td>unique staging discipline; current push mismatch</td></tr>
+            <tr><td>github-project-triage</td><td>keep</td><td>visible</td><td>no change beyond compact output</td><td>unique read-only queue method</td></tr>
+            <tr><td>new-project</td><td>keep, replace body</td><td>visible</td><td>thin launcher to <code>/omnipotence factory.new-project</code>; no machine mode prose</td><td>one public product-workflow owner</td></tr>
+            <tr><td>omnipotence-cli</td><td>keep, narrow</td><td>visible</td><td>runtime/admin/authoring/recovery only; factory product semantics route to new-project</td><td>removes ownership collision</td></tr>
+            <tr><td>skill-dev</td><td>keep, fix</td><td>visible</td><td>replace missing linter path at lines 21–29 with <code>nikos-gates skills</code></td><td>unique skill audit method; dead preflight</td></tr>
+            <tr><td>tdd</td><td>keep, narrow</td><td>visible</td><td>explicit test-first request or stable existing contract only; factory task context wins</td><td>prevents competing test methods</td></tr>
+            <tr><td>to-spec</td><td>keep, compress</td><td>visible</td><td>settled decision synthesis only; native html skill owns rendering</td><td>unique boundary, but current body repeats html and evidence policy</td></tr>
+            <tr><td>visual-documentation</td><td>keep, compress</td><td>visible</td><td>evidence brief and artifact selector only</td><td>unique technical-visual routing, but native skills own output</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>result: 17 retained skills, 2 clean removals, 6 process-internal skills hidden, and 11 visible custom descriptions. bodies load only on demand; omp already supports <code>hide: true</code> while preserving <code>skill://</code> and slash access. <a class="cite" href="#s05">[s05]</a> <a class="cite" href="#s17">[s17]</a> <a class="cite" href="#s18">[s18]</a></p>
+      <h3>provider-wide visibility policy</h3>
+      <ul class="compact">
+        <li>hide explicit-command, process-internal, and leaf skills that a parent process or router autoloads.</li>
+        <li>show one visible router for a related skill family; leaf skills stay reachable through <code>skill://</code> and explicit slash commands.</li>
+        <li>remove deprecated aliases after updating callers; do not keep duplicate trigger names as compatibility shims.</li>
+        <li>make provider/name collisions and missing local references fail the suite lint instead of relying on first-wins discovery warnings.</li>
+        <li>generate the visible catalog from front matter, then enforce a byte budget in ci. this policy applies to owned and third-party provider roots without rewriting third-party bodies.</li>
+      </ul>
+    </section>
+
+    <section id="external">
+      <h2>external research: adopt, adapt, reject</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>source</th><th>adopt</th><th>adapt</th><th>reject</th><th>why</th></tr></thead>
+          <tbody>
+            <tr><td>cyclomatic-complexity-skill</td><td>measure first, report before/after, worst-first tactics, threshold bands</td><td>run on staged changed functions with a defined analyzer and content hash</td><td>manual model counting and automatic prompt-only trigger</td><td>the pinned repository has no hook or script; its process is guidance around external analyzers</td></tr>
+            <tr><td>anti-slop</td><td>vendored-source drift check; consider <code>no-chained-type-assertions</code> and <code>no-widen-then-assert</code> after adding missing tests</td><td>project-specific open dictionary, capability probe, and type-boundary rules with exemptions</td><td>blanket shape-name, module-mocking, unknown, runtime-typeof, and safety-comment gates</td><td>published issues show high false-positive and bypass rates; three rules lack checked-in rule tests at the pinned revision</td></tr>
+            <tr><td>better-result</td><td>one named vertical slice, typed tagged failures, defect versus recoverable split, boundary codec decisions, list/write/check codemod shape</td><td>use plain discriminated unions for omp cli/tool/hook results</td><td>adding the library to every helper or result-ifying the full stack</td><td>the local package has no runtime dependencies; a new library is unnecessary for contracts typescript already expresses</td></tr>
+            <tr><td>thermo-nuclear review</td><td>structural deletion questions, canonical-layer checks, high-conviction finding order</td><td>1000-line crossing as a review trigger, not an automatic split; run only on meaningful diffs</td><td>harsh review on every edit and speculative abstraction as the default remedy</td><td>the rubric is prompt-only and can itself create over-granularity or triviality churn</td></tr>
+            <tr><td>dsebban skills</td><td>sole router, closed role map, one writer, immutable generations, strict result/hash verification, ceremony scaled to unit size</td><td>use omnipotence and existing ledgers instead of copying its store and adapter</td><td>full principle recitation, 21 leaf skills, 4 kb briefs around tiny edits, and duplicate orchestration runtime</td><td>its own playbook reports severe throughput loss when ceremony exceeds the work</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="meta">all external recommendations use pinned source revisions. licenses: cyclomatic skill apache-2.0; anti-slop, better-result, cursor plugins thermo, and dsebban skills mit. preserve notices when code or text is adapted. <a class="cite" href="#s19">[s19]</a> <a class="cite" href="#s20">[s20]</a> <a class="cite" href="#s21">[s21]</a> <a class="cite" href="#s22">[s22]</a> <a class="cite" href="#s23">[s23]</a></p>
+    </section>
+
+    <section id="efficiency">
+      <h2>token and runtime efficiency</h2>
+      <div class="grid">
+        <div class="card ok"><strong>measured prompt sources</strong><p>19 local skill bodies: 263,254 bytes. factory skill bodies: 171,352 bytes. factory references: 96,172 bytes. always-loaded append policy: 7,234 bytes. these are file bytes, not automatic prompt-token claims.</p></div>
+        <div class="card ok"><strong>controller calls removed</strong><p>the current ordinary root has 17 non-wave actions and one controller action per wave. v2 keeps five planning agent tasks and removes model control from state, gate, repository, wave, finish, and verify actions.</p></div>
+        <div class="card ok"><strong>html generation removed from models</strong><p>requirements and architecture become canonical json with deterministic html rendering. this removes duplicate semantic output and makes hash equality real.</p></div>
+      </div>
+      <h3>efficiency rules</h3>
+      <ul class="compact">
+        <li>hide every process-internal and explicit-command skill; visible descriptions are the system-prompt tax.</li>
+        <li>pass each task a generated, hashed context projection rather than full requirements and architecture documents.</li>
+        <li>disable the per-turn advisor. spend a reviewer call only on t3/t4, trust-boundary, or measured structural changes.</li>
+        <li>use ttsr only on a match and at most once per session. do not turn full behavior policy into always-apply text.</li>
+        <li>generate user guides and registries from contracts; humans read rendered docs, agents read structured selectors.</li>
+        <li>keep deterministic scans staged and changed-file scoped locally; reserve full-tree checks for ci or explicit audits.</li>
+        <li>scale verification to the unit. a second agent that only reruns one cheap command is ceremony, not independent judgment. <a class="cite" href="#s23">[s23]</a></li>
+      </ul>
+    </section>
+
+    <section id="migration">
+      <h2>clean migration sequence</h2>
+      <ol>
+        <li><strong>repair the evidence layer.</strong> fix the verify cache, no-text bypass, commit path/push contract, cli result/exit behavior, and source-hash requirement. remove the questionnaire and stale new-project extensions.</li>
+        <li><strong>add the quality boundary.</strong> extend the existing gate cli and extension; add staged-hash review evidence and factory worktree pre-commit installation. keep semantic anti-slop advisory until measured false positives are known.</li>
+        <li><strong>cut the global prompt.</strong> shrink <code>APPEND_SYSTEM.md</code>, hide internal factory skills, disable the default advisor, and regenerate the custom skill index.</li>
+        <li><strong>build factory-workflow 2.0.0.</strong> add root, contracts, and core; remove <code>factory.step</code>; restrict planning workers to strict json outputs; render and write deterministically.</li>
+        <li><strong>pilot one disposable project.</strong> prove every product gate, restart denial, drift invalidation, task scope, complexity review, test budget, wave merge, smoke path, and resume from process state.</li>
+        <li><strong>cut over new runs only.</strong> versioned omnipotence blueprints already pin active runs. let any active v1 run finish or explicitly stop it; do not add a v1-to-v2 state shim. remove v1 after no run references it.</li>
+        <li><strong>compress the remaining suite.</strong> remove <code>engineering-workflow</code> and <code>factory-waves</code>, narrow triggers, generate guides/registry, and add gpui source-pin freshness checks.</li>
+      </ol>
+      <div class="card warn"><strong>do not make process purity claims yet.</strong><p>omnipotence process modules can dynamically import arbitrary code, and <code>process.run</code> is not sandboxed. v2 should keep root code free of direct filesystem, network, date, and random effects and move those effects behind <code>ctx.hook</code>; a future sandbox is useful only if the simpler source-hash and import-policy controls prove insufficient. <a class="cite" href="#s16">[s16]</a></p></div>
+    </section>
+
+    <section id="acceptance">
+      <h2>acceptance gates for the redesign</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>gate</th><th>observable proof</th><th>failure response</th></tr></thead>
+          <tbody>
+            <tr><td>quality evidence</td><td>editing a staged file after a passing verify changes the content fingerprint and reruns verification</td><td>block commit; no cached pass</td></tr>
+            <tr><td>commit safety</td><td>plain helper invocation never pushes; <code>--push</code> requires the exact approval path</td><td>commit may exist locally; remote remains unchanged</td></tr>
+            <tr><td>complexity</td><td>a fixture with known branches produces stable per-function cc; a threshold breach returns symbol, before, after, and staged hash</td><td>review-required or blocked; no auto-fix</td></tr>
+            <tr><td>test budget</td><td>actual added test declarations equal the machine count and map to criteria/failure ids</td><td>block unexplained over-budget result</td></tr>
+            <tr><td>factory determinism</td><td>replaying the same root input and effect results yields the same keys, transitions, artifacts, and state hash</td><td>typed blocker; no write</td></tr>
+            <tr><td>factory authority</td><td>direct phase calls and stale launcher paths cannot create or modify <code>.factory</code></td><td>canonical handoff only</td></tr>
+            <tr><td>artifact integrity</td><td>one canonical json record renders stable html; any source change changes the expected hash</td><td>block gate presentation</td></tr>
+            <tr><td>task ownership</td><td>the core derives changed files from the commit and rejects every out-of-scope path before semantic review</td><td>task failure; no merge</td></tr>
+            <tr><td>review materiality</td><td>a low/style finding cannot block; a security finding without a changed trust boundary is not actionable</td><td>record as not-actionable</td></tr>
+            <tr><td>token budget</td><td>custom visible skills fall to 11; append policy is below 1.5 kb; planning tasks receive projections, not full dual docs</td><td>fail suite lint or factory preflight</td></tr>
+            <tr><td>resume and cutover</td><td>v1 runs remain pinned; v2 never reads v1 state; drift and restart preserve byte-level invariants</td><td>explicit stop/restart, no shim</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="sources">
+      <h2>sources</h2>
+      <ol class="source-list">
+        <li id="s01"><strong>requested behavior concerns.</strong> <code>/home/niko/nikos-agent-stack/improving-agents.md:5-13,15-24,26-40</code>.</li>
+        <li id="s02"><strong>always-loaded custom policy.</strong> <code>/home/niko/.omp/agent/APPEND_SYSTEM.md:1-39,43-110,114-188,192-238</code>; measured at 240 lines and 7,234 bytes.</li>
+        <li id="s03"><strong>active omp configuration.</strong> <code>/home/niko/.omp/agent/config.yml:18-25,66-78,89-103,119-149</code>.</li>
+        <li id="s04"><strong>omp rules and ttsr.</strong> <code>/home/niko/node_modules/@oh-my-pi/pi-coding-agent/src/capability/rule.ts:23-64,198-238,266-298</code>; <code>src/capability/rule-buckets.ts:3-60</code>; <code>src/export/ttsr.ts:1-25,72-84,302-458</code>; <code>src/session/ttsr-coordinator.ts:81-106,387-455</code>; <code>src/discovery/builtin.ts:371-427</code>.</li>
+        <li id="s05"><strong>skill and prompt loading.</strong> <code>/home/niko/node_modules/@oh-my-pi/pi-coding-agent/src/extensibility/skills.ts:18-36,379-400</code>; <code>src/system-prompt.ts:483-560,836-890</code>; <code>src/prompts/system/system-prompt.md:25-48</code>.</li>
+        <li id="s06"><strong>tool-call enforcement.</strong> <code>/home/niko/node_modules/@oh-my-pi/pi-agent-core/src/types.ts:471-515</code>; <code>/home/niko/node_modules/@oh-my-pi/pi-coding-agent/src/extensibility/extensions/runner.ts:1220-1269</code>; <code>src/extensibility/shared-events.ts:306-345</code>.</li>
+        <li id="s07"><strong>installed factory runtime.</strong> <code>/home/niko/.omp/nikos-agent-stack/blueprints/factory-workflow/1.0.0/omnipotence.blueprint.json:1-35</code>; <code>processes/factory-new-project.ts:76-170,261-373,677-862,1282-1515</code>; <code>processes/factory-step.ts:34-213,274-355,357-525</code>; <code>hooks/factory-guard.ts:6-47,83-115,289-365,678-1005,1205-1388</code>.</li>
+        <li id="s08"><strong>factory root and human contract.</strong> <code>/home/niko/.omp/agent/skills/new-project/SKILL.md:9-229,231-420</code>; <code>/home/niko/.omp/agent/skills/FACTORY_USER_GUIDE.md:9-119,121-180,335-468</code>.</li>
+        <li id="s09"><strong>factory phase skills.</strong> <code>factory-discovery/SKILL.md:11-153</code>; <code>factory-recon/SKILL.md:13-237</code>; <code>factory-requirements/SKILL.md:13-156</code>; <code>factory-architecture/SKILL.md:13-308</code>; <code>factory-taskgraph/SKILL.md:13-286</code>; <code>factory-waves/SKILL.md:13-374</code>; <code>factory-build/SKILL.md:19-203</code>, all under <code>/home/niko/.omp/agent/skills</code>.</li>
+        <li id="s10"><strong>factory schemas and gatekeeper.</strong> <code>factory-taskgraph/reference/tasks.schema.json:372-588</code>; <code>factory-waves/reference/result.schema.json:1-299</code>; <code>factory-build/reference/probe-log.md:1-102</code>; <code>/home/niko/.omp/agent/agents/factory-gatekeeper.md:15-42</code>.</li>
+        <li id="s11"><strong>enforcement registry.</strong> <code>/home/niko/.omp/agent/skills/FACTORY_RULE_REGISTRY.md:1-103</code>.</li>
+        <li id="s12"><strong>stale launcher extension.</strong> <code>/home/niko/.omp/agent/extensions/new-project.js:1-66</code>.</li>
+        <li id="s13"><strong>delivery gate implementation.</strong> <code>/home/niko/nikos-agent-stack/gate-checker/index.ts:1-35,111-116,341-489,691-820,931-950,1400-1727</code>; <code>gate-checker/config.js:24-103,124-162,184-219</code>.</li>
+        <li id="s14"><strong>questionnaire and composed extension evidence.</strong> <code>/home/niko/nikos-agent-stack/ask-questionnaire/index.ts:1-37,89-155</code>; <code>ask-questionnaire/index.test.ts:27-35</code>; <code>omnipotence/index.test.ts:131-143</code>; <code>gate-checker/wiring-check.ts:955-998</code>; <code>package.json:37-42</code>.</li>
+        <li id="s15"><strong>commit contract.</strong> <code>/home/niko/.omp/agent/skills/git-commit/SKILL.md:7-27,63-118</code>; <code>scripts/smart_commit.sh:1-45,285-345</code>.</li>
+        <li id="s16"><strong>omnipotence contracts and cli.</strong> <code>/home/niko/nikos-agent-stack/omnipotence/contracts.ts:47-108,455-483</code>; <code>omnipotence/cli.ts:100-165,202-272</code>; <code>omnipotence/api.ts:1-8</code>; <code>omnipotence/blueprints.ts:46-83</code>.</li>
+        <li id="s17"><strong>gpui skill.</strong> <code>/home/niko/.omp/agent/skills/build-gpui-apps/SKILL.md:1-80,229-300</code> and its routed references.</li>
+        <li id="s18"><strong>review and skill audit.</strong> <code>/home/niko/.omp/agent/skills/deep-code-review/SKILL.md:47-106,129-176</code>; <code>skill-dev/SKILL.md:21-63,85-111</code>.</li>
+        <li id="s19"><strong>cyclomatic complexity skill, pinned.</strong> <a href="https://github.com/saurabhkumar8112/cyclomatic-complexity-skill/blob/567886f485063c5f5f94503d5712ef75cbcbbd94/skills/cyclomatic-complexity/SKILL.md">skill source</a>; <a href="https://github.com/saurabhkumar8112/cyclomatic-complexity-skill/blob/567886f485063c5f5f94503d5712ef75cbcbbd94/LICENSE">apache-2.0 license</a>.</li>
+        <li id="s20"><strong>anti-slop, pinned.</strong> <a href="https://github.com/dmmulroy/anti-slop/blob/6d538555cb151d4121ed51a27db81890eacf8ae9/src/index.ts">plugin registry</a>; <a href="https://github.com/dmmulroy/anti-slop/blob/6d538555cb151d4121ed51a27db81890eacf8ae9/package.json">test manifest</a>; <a href="https://github.com/dmmulroy/anti-slop/blob/6d538555cb151d4121ed51a27db81890eacf8ae9/src/rules/no-chained-type-assertions.ts">chained-assertion rule</a>; <a href="https://github.com/dmmulroy/anti-slop/blob/6d538555cb151d4121ed51a27db81890eacf8ae9/README.md">rule catalog</a>; measured adoption and failure reports <a href="https://github.com/dmmulroy/anti-slop/issues/21">#21</a>, <a href="https://github.com/dmmulroy/anti-slop/issues/18">#18</a>, <a href="https://github.com/dmmulroy/anti-slop/issues/19">#19</a>, <a href="https://github.com/dmmulroy/anti-slop/issues/15">#15</a>, <a href="https://github.com/dmmulroy/anti-slop/issues/16">#16</a>, <a href="https://github.com/dmmulroy/anti-slop/issues/17">#17</a>, <a href="https://github.com/dmmulroy/anti-slop/issues/25">#25</a>, <a href="https://github.com/dmmulroy/anti-slop/issues/29">#29</a>, <a href="https://github.com/dmmulroy/anti-slop/issues/30">#30</a>.</li>
+        <li id="s21"><strong>better-result, pinned.</strong> <a href="https://github.com/dmmulroy/better-result/blob/4a654fa6dacb8bf75a6283772bba0c81afcfa64a/skills/adopt-better-result/SKILL.md">adoption method</a>; <a href="https://github.com/dmmulroy/better-result/blob/4a654fa6dacb8bf75a6283772bba0c81afcfa64a/skills/migrate-better-result-3/scripts/migrate-tagged-error-v3.mjs">list/write/check codemod</a>; <a href="https://github.com/dmmulroy/better-result/blob/4a654fa6dacb8bf75a6283772bba0c81afcfa64a/src/result.ts">result implementation</a>; <a href="https://github.com/dmmulroy/better-result/blob/4a654fa6dacb8bf75a6283772bba0c81afcfa64a/LICENSE">mit license</a>.</li>
+        <li id="s22"><strong>thermo-nuclear review, pinned.</strong> <a href="https://github.com/cursor/plugins/blob/5080d38e4c522a96349824ba8adab4cac5a0ec22/thermos/skills/thermo-nuclear-code-quality-review/SKILL.md#L31-L200">quality rubric and approval bar</a>.</li>
+        <li id="s23"><strong>dsebban skills, pinned.</strong> <a href="https://github.com/dsebban/skills/blob/aef9b880ff430ef00081b45e8f57bb02ec8008e5/skills/pstack-omp/SKILL.md#L14-L251">sole router and role map</a>; <a href="https://github.com/dsebban/skills/blob/aef9b880ff430ef00081b45e8f57bb02ec8008e5/skills/poteto-mode/playbooks/orchestrate.md#L1-L121">ceremony scaling, briefs, and verification</a>.</li>
+      </ol>
+    </section>
+
+    <footer>
+      <p>last updated: 2026-08-27. method: targeted local source inspection, parallel read-only audits, pinned public-source review, and rendered artifact verification. estimates are labeled; measured byte counts are not presented as tokenizer counts.</p>
+    </footer>
+  </main>
+</div>
+</body>
+</html>
