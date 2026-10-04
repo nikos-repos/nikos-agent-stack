@@ -456,11 +456,11 @@ function runComplexityGate(cwd: string, command: string, changedFiles: Set<strin
     const detail = complexityOutput(output);
     return detail
       ? {
-          gate: "risk",
-          rule: "complexity_failed",
-          severity: "warn",
-          detail: `complexity linter reported findings for changed files:\n   ${detail.replace(/\n/g, "\n   ")}`,
-        }
+        gate: "risk",
+        rule: "complexity_failed",
+        severity: "warn",
+        detail: `complexity linter reported findings for changed files:\n   ${detail.replace(/\n/g, "\n   ")}`,
+      }
       : null;
   } catch (error) {
     const output = commandOutput(error);
@@ -483,10 +483,10 @@ function runCommitGate(cwd: string): GateFailure | null {
     }).trim();
     return dirty
       ? {
-          gate: "commit",
-          rule: "uncommitted_changes",
-          detail: `the working tree still carries uncommitted changes to tracked files. commit this unit of work before yielding (one logical change = one commit).\n   ${dirty.split("\n").slice(0, 20).join("\n   ")}`,
-        }
+        gate: "commit",
+        rule: "uncommitted_changes",
+        detail: `the working tree still carries uncommitted changes to tracked files. commit this unit of work before yielding (one logical change = one commit).\n   ${dirty.split("\n").slice(0, 20).join("\n   ")}`,
+      }
       : null;
   } catch {
     return null;
@@ -614,7 +614,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
         ...fields,
         ts: Date.now(),
       });
-    } catch {}
+    } catch { }
   };
   const bindRepository = (input: ToolInput, context: ExtensionContext): void => {
     if (!requestId || evidence.baselineSha !== null) return;
@@ -634,7 +634,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       });
       try {
         context.ui.setStatus("gate", armingStatus());
-      } catch {}
+      } catch { }
       return;
     }
   };
@@ -650,7 +650,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
           ignored_root: root,
           ts: Date.now(),
         });
-      } catch {}
+      } catch { }
     }
   };
   const restoreJournal = (context: ExtensionContext): void => {
@@ -667,7 +667,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       if (journalRecovery)
         try {
           context.ui.setStatus("gate", "⚠ gate journal recovery required");
-        } catch {}
+        } catch { }
       return;
     }
     if (
@@ -678,7 +678,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       forgetRequest("the restored request lacks complete adjudication evidence; start a fresh request");
       try {
         context.ui.setStatus("gate", "⚠ stale gate journal closed");
-      } catch {}
+      } catch { }
       return;
     }
     requestId = state.request_id;
@@ -976,7 +976,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
         if (!verifyCache || verifyCache.key !== key) {
           try {
             context.ui.setStatus("gate", `running verify: ${config.verifyCmd}`);
-          } catch {}
+          } catch { }
           const failure = runVerifyGate(state.hasGit ? state.gitCwd : state.cwd, config.verifyCmd);
           verifyCache = failure ? null : { key };
           evidence.verifyPassed = !failure;
@@ -1005,7 +1005,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       if (policy.complexity !== "off" && config.complexityCmd) {
         try {
           context.ui.setStatus("gate", `running complexity: ${config.complexityCmd}`);
-        } catch {}
+        } catch { }
         const failure = runComplexityGate(state.gitCwd, config.complexityCmd, state.changedFiles);
         if (failure) failures.push(failure);
       }
@@ -1043,16 +1043,16 @@ export default function gateChecker(pi: ExtensionAPI): void {
           `gate checker: ${warnings.length} warning(s) — ${warnings.map((failure) => failure.rule).join(", ")}`,
           "info",
         );
-      } catch {}
+      } catch { }
     }
 
     const blockingKey = blocking.length
       ? hashContent(
-          blocking
-            .map((failure) => `${failure.rule}::${failure.detail}`)
-            .sort()
-            .join("\n"),
-        )
+        blocking
+          .map((failure) => `${failure.rule}::${failure.detail}`)
+          .sort()
+          .join("\n"),
+      )
       : null;
     if (blockingKey && continuationCount > 0 && blockingKey === lastBlockingKey) {
       try {
@@ -1062,7 +1062,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
           "warning",
         );
         context.ui.setStatus("gate", `⚠ ${blocking.length} failure(s) — released with failures (stalemate)`);
-      } catch {}
+      } catch { }
       ledger.append("chain_end", {
         outcome: "released_with_failures",
         release_reason: "stalemate",
@@ -1080,7 +1080,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
     if (!blocking.length) {
       try {
         context.ui.setStatus("gate", state.hasGit ? "✓ gates passed" : "✓ gates passed · low: no git");
-      } catch {}
+      } catch { }
       if (continuationCount > 0) {
         ledger.append("chain_end", {
           outcome: "resolved",
@@ -1114,7 +1114,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
           "warning",
         );
         context.ui.setStatus("gate", `⚠ ${blocking.length} failures — released with failures (continuation cap)`);
-      } catch {}
+      } catch { }
       ledger.append("chain_end", {
         outcome: "released_with_failures",
         release_reason: "continuation_cap",
@@ -1133,7 +1133,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
         "gate",
         `⚠ ${blocking.length} gate failure(s) — forcing continuation (${continuationCount}/${MAX_CONTINUATIONS})`,
       );
-    } catch {}
+    } catch { }
     return { continue: true, additionalContext: formatFailures(blocking) };
   };
 
@@ -1186,7 +1186,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
         : armingStatus();
     try {
       context.ui.setStatus("gate", status);
-    } catch {}
+    } catch { }
   });
   pi.on("session_branch", (event, context) => {
     if (parseEvent(eventSchema, event)) restoreJournal(context);
