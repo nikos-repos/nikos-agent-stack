@@ -6,17 +6,41 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>omp task children</title>
   <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0a0b;
+      --surface: #111113;
+      --raised: #17171a;
+      --line: #26262b;
+      --line-strong: #3a3a41;
+      --text: #ededf0;
+      --muted: #8b8b94;
+      --pink: #ec4fd2;
+      --violet: #a855f7;
+      --blue: #60a5fa;
+      --cyan: #22d3ee;
+      --yellow: #f5e050;
+      --gradient: linear-gradient(180deg, var(--pink), var(--violet) 55%, var(--blue));
+      --mono: "JetBrains Mono", "Cascadia Code", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+      --sans: "Inter", "Segoe UI", system-ui, sans-serif;
+    }
+
     * {
       box-sizing: border-box;
     }
 
+    ::selection {
+      background: var(--pink);
+      color: var(--bg);
+    }
+
     body {
       max-width: 86rem;
-      margin: 1.5rem auto;
-      padding: 0 1rem;
-      font: 1rem/1.5 system-ui, sans-serif;
-      color: #202733;
-      background: #f8fafc;
+      margin: 0 auto;
+      padding: 1.5rem 1rem;
+      font: .875rem/1.6 var(--mono);
+      color: var(--text);
+      background: var(--bg);
       overflow-wrap: anywhere;
     }
 
@@ -27,23 +51,45 @@
       margin: 0 0 .75rem;
     }
 
+    h1 {
+      font: 600 2rem/1.15 var(--sans);
+      letter-spacing: -.03em;
+    }
+
+    h1 .brand {
+      color: var(--pink);
+    }
+
     h2 {
-      font-size: 1.2rem;
+      font-size: .95rem;
+      color: var(--cyan);
     }
 
     h3 {
-      font-size: 1rem;
+      font-size: .875rem;
+      color: var(--violet);
+    }
+
+    .panel>h2 {
+      font-size: .7rem;
+      font-weight: 500;
+      letter-spacing: .14em;
+      color: var(--muted);
     }
 
     #status {
-      color: #8b1720;
+      color: var(--yellow);
       font-weight: 600;
     }
 
     #age,
     #inventory,
     .hint {
-      color: #4b5563;
+      color: var(--muted);
+    }
+
+    .hint {
+      font-style: italic;
     }
 
     #view {
@@ -53,7 +99,7 @@
     }
 
     #view.dimmed {
-      opacity: .6;
+      opacity: .5;
     }
 
     section,
@@ -64,9 +110,9 @@
 
     .panel {
       padding: 1rem;
-      border: 1px solid #c5cbd3;
-      border-radius: .5rem;
-      background: white;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: var(--surface);
     }
 
     ul,
@@ -78,27 +124,33 @@
 
     .branch {
       padding-left: .75rem;
-      border-left: 2px solid #c5cbd3;
+      border-left: 2px solid;
+      border-image: var(--gradient) 1;
     }
 
     .child {
       margin: .75rem 0;
       padding: .75rem;
-      background: #f1f5f9;
-      border-radius: .25rem;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: var(--raised);
     }
 
     button {
       max-width: 100%;
       padding: .5rem .75rem;
-      border: 1px solid #64748b;
-      border-radius: .25rem;
-      background: white;
+      border: 1px solid var(--line-strong);
+      border-radius: 4px;
+      background: transparent;
       color: inherit;
       font: inherit;
       text-align: left;
       overflow-wrap: anywhere;
       cursor: pointer;
+    }
+
+    button:hover:enabled {
+      border-color: var(--pink);
     }
 
     .select-child {
@@ -107,17 +159,19 @@
     }
 
     button[aria-pressed="true"] {
-      outline: 2px solid #2563eb;
+      border-color: var(--pink);
+      background: rgb(236 79 210 / .12);
+      color: var(--pink);
     }
 
     button:focus-visible {
-      outline: 3px solid #2563eb;
+      outline: 2px solid var(--cyan);
       outline-offset: 2px;
     }
 
     button:disabled {
       cursor: wait;
-      opacity: .6;
+      opacity: .5;
     }
 
     dl {
@@ -128,7 +182,7 @@
     }
 
     dt {
-      font-weight: 600;
+      color: var(--muted);
     }
 
     dd {
@@ -137,12 +191,18 @@
 
     #entries>li {
       padding: .75rem 0;
-      border-top: 1px solid #c5cbd3;
+      border-top: 1px solid var(--line);
+    }
+
+    #entries h3 {
+      font-size: .7rem;
+      letter-spacing: .14em;
+      color: var(--pink);
     }
 
     pre {
       margin: 0;
-      font: .9rem/1.5 ui-monospace, monospace;
+      font: inherit;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
     }
@@ -153,8 +213,7 @@
 
     @media (max-width: 600px) {
       body {
-        margin: 1rem auto;
-        padding: 0 .5rem;
+        padding: 1rem .5rem;
       }
 
       #view {
@@ -183,7 +242,7 @@
 </head>
 
 <body>
-  <h1>omp task children</h1>
+  <h1><span class="brand">omp</span> task children</h1>
   <p class="hint">Read-only observations. Activity is sampled, not proof of a run outcome.</p>
   <p id="status" role="status">Connecting…</p>
   <p id="age">Waiting for snapshot</p>

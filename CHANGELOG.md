@@ -2,6 +2,10 @@
 
 ## unreleased
 
+### changed
+
+- omp-orca observer: the viewer now uses omp's dark theme: a near-black background, monospace text, magenta selection and role labels, cyan and violet headings, a yellow status line, and a pink-to-blue gradient rule on nested children. it has no external fonts or assets, so the viewer check's no-external-assets rule still holds.
+
 ### fixed
 
 - ask: long `ask` questions no longer get cut off in short panes. the native dialog shows 4 rows of a question, and `Ctrl+O` could not grow it in a pane of about 20 rows. in interactive tui sessions, `ask-questionnaire` now re-registers `ask` and, when a question would be truncated, first opens a scrollable full-question reader, then hands the call to the native ask unchanged. known cost: the transcript shows omp's generic tool card for `ask` instead of the native card.
