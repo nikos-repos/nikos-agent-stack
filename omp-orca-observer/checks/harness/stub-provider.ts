@@ -287,7 +287,7 @@ export async function startStub(options: {
     async stop() {
       stopController.abort();
       await server.stop(true);
-      while (inFlight.size > 0) await Promise.all([...inFlight]);
+      while (inFlight.size > 0) await Promise.all(inFlight);
     },
   };
 }

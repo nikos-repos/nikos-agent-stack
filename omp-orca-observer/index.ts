@@ -48,7 +48,7 @@ function startRuntime(ctx: ExtensionContext, api: ExtensionAPI): void {
             return coordinator.snapshot();
           },
           state: () => coordinator.state(),
-          admittedSessionFile: source.admittedSessionFile,
+          admittedSessionFile: childId => source.admittedSessionFile(childId),
           read: request => readPage(request, api.pi.parseSessionContent),
           grants,
           port: 0,

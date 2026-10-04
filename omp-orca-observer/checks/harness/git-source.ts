@@ -74,7 +74,7 @@ export async function startGitSource(): Promise<GitSource> {
       },
     };
   } catch (error) {
-    server?.stop(true);
+    await server?.stop(true);
     await rm(root, { recursive: true, force: true });
     throw error;
   }

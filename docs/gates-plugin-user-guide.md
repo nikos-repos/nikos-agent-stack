@@ -47,7 +47,7 @@ bun `>=1.3.14` is required, matching `engines.bun` in the package manifest. the 
 ### install
 
 ```sh
-omp plugin install nikos-agent-stack
+omp plugin install nikos-agent-stack@3.0.0
 ```
 
 `--scope user` is the default and installs for every project. use
@@ -76,10 +76,10 @@ omp plugin doctor
 ### update
 
 ```sh
-omp plugin install nikos-agent-stack@latest
+omp plugin install nikos-agent-stack@3.0.0
 ```
 
-the update reinstalls the plugin at the newest published version. a linked
+the update reinstalls the plugin at release 3.0.0. a linked
 checkout does not need this command. update its source instead.
 
 ### enable or disable without removal
@@ -159,7 +159,7 @@ slash level changes apply in the current session and persist for later sessions.
 ### update the running plugin
 
 ```sh
-omp plugin install nikos-agent-stack@latest
+omp plugin install nikos-agent-stack@3.0.0
 ```
 
 the manifest `files` list selects the complete runtime file set. test files are
@@ -639,7 +639,7 @@ not install shell commands.
 to install the published shell commands, run:
 
 ```sh
-bun add --global nikos-agent-stack
+bun add --global nikos-agent-stack@3.0.0
 ```
 
 to register shell commands from a local checkout, run `bun link` from the
@@ -837,7 +837,7 @@ source: [declared extension entries](../package.json)
 
 ### the nikos-gates command is not found
 
-install the shell commands with `bun add --global nikos-agent-stack`, or run
+install the shell commands with `bun add --global nikos-agent-stack@3.0.0`, or run
 `bun link` from a repository checkout. ensure the directory reported by
 `bun pm bin -g` is on your path. from a checkout, use
 `bun run gate-checker/gate-cli.js <command>` as the direct fallback.

@@ -11,7 +11,7 @@ for the omp flow, use an omp installation with plugin support and the `omp plugi
 the `nikos-advisor` command is optional. the package exposes it as a shell bin, and `advisor/cli.js` starts with `#!/usr/bin/env bun`. to use this command, make `bun` and the global bun bin directory available on `PATH`:
 
 ```sh
-bun add --global nikos-agent-stack
+bun add --global nikos-agent-stack@3.0.0
 export PATH="$(bun pm bin -g):$PATH"
 ```
 
@@ -24,7 +24,7 @@ source: [package](../package.json), [shell command](../advisor/cli.js)
 ### install the published omp plugin
 
 ```sh
-omp plugin install nikos-agent-stack
+omp plugin install nikos-agent-stack@3.0.0
 ```
 
 this installs the omp extensions. start an omp session and run the setup command with no model argument, or pass one optional nonblank model selector:
@@ -178,7 +178,7 @@ source: [installer](../advisor/install.js), [package](../package.json)
 install the package globally and export the global bun bin directory:
 
 ```sh
-bun add --global nikos-agent-stack
+bun add --global nikos-agent-stack@3.0.0
 export PATH="$(bun pm bin -g):$PATH"
 ```
 

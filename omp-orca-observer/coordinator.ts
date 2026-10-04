@@ -32,7 +32,7 @@ export function startCoordinator(options: Options): Coordinator {
   if (active) return active;
 
   const epoch = randomUUID();
-  const queue = new Array<PendingFact | undefined>(FACT_QUEUE_LIMIT);
+  const queue = Array.from<PendingFact | undefined>({ length: FACT_QUEUE_LIMIT });
   const listeners = new Set<() => void>();
   let head = 0;
   let length = 0;

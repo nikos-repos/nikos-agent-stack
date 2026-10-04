@@ -2,7 +2,7 @@
 
 `omp-orca-observer` is a read-only viewer of native omp `task` children. `/observer open` opens it as a tab in orca's embedded browser. omp keeps execution, cancellation, workspace and transcript authority; the observer does not launch, resume, stop or control children, and it does not replace stock orca views.
 
-source: [package](../omp-orca-observer/package.json), [commands](../omp-orca-observer/commands.ts), [viewer](../omp-orca-observer/viewer/index.html), [contract](../omp-orca-observer/contract.ts)
+source: [package](../package.json), [commands](../omp-orca-observer/commands.ts), [viewer](../omp-orca-observer/viewer/index.html), [contract](../omp-orca-observer/contract.ts)
 
 ## prerequisites and verified versions
 
@@ -12,19 +12,29 @@ source: [package](../omp-orca-observer/package.json), [commands](../omp-orca-obs
 
 [gd.md](../omp-orca-observer/checks/evidence/gd.md) records observer package **0.1.0**, verified omp **18.4.12**, and installed orca **1.4.217**. this guide's orca topic map matches **v1.4.217**, not a newer tag. the recorded package tarball SHA-256 is `7ea2a73a6cda54e018f7fd8152648ec84e138838730d326e4884871155dca153`.
 
+`nikos-agent-stack` 3.0.0 ships the same observer runtime with a restyled viewer. the gd.md evidence predates the bundle and has not been re-recorded against it.
+
 **v1.4.219 is the latest orca release recorded in gd.md; the observer has not been verified on it.** the orca half of v13 remains a recorded gap until the operator updates orca and verification is completed. the installed 1.4.217 version observation is not a latest-release smoke pass. meeting a version floor alone is not release verification.
 
 source: [version floors](../omp-orca-observer/contract.ts), [release evidence](../omp-orca-observer/checks/evidence/gd.md)
 
 ## install, start and remove
 
-install the observer package with `omp plugin install` and the supplied observer package source, or link the local package from this repository's root:
+the observer ships inside `nikos-agent-stack` from **3.0.0**. installing the plugin installs the observer:
 
 ```sh
-omp plugin link ./omp-orca-observer
+omp plugin install nikos-agent-stack@3.0.0
 ```
 
-the package is private; this guide does not assume a published registry package. start a new omp process after installing or linking. in its main session, create children with native `task`, then issue a grant and open the viewer:
+for a local checkout, link the whole package from this repository's root:
+
+```sh
+omp plugin link .
+```
+
+`omp-orca-observer/package.json` remains only as the isolated link target for the disposable check harness. do not link `./omp-orca-observer` next to `nikos-agent-stack`: omp would load the observer twice. if an earlier standalone install is present, run `omp plugin uninstall omp-orca-observer` before starting omp with 3.0.0.
+
+start a new omp process after installing or linking. in its main session, create children with native `task`, then issue a grant and open the viewer:
 
 ```text
 /observer status
@@ -34,15 +44,15 @@ the package is private; this guide does not assume a published registry package.
 
 `serve` is optional here: `grant`, `url` and `open` start the observer server if needed. `all` selects children admitted at command time; it is not an automatic grant for children created later.
 
-remove the plugin with:
+the observer has no separate uninstall. removing it removes the whole plugin, every extension included:
 
 ```sh
-omp plugin uninstall omp-orca-observer
+omp plugin uninstall nikos-agent-stack
 ```
 
 **disable and uninstall take effect at the next omp process launch.** the running process, `/new` included, keeps the loaded observer until it exits. to end current viewer access before disabling or uninstalling, run `/observer revoke all` in the publishing main session. do not restart a live parent merely to change the loaded package.
 
-source: [package](../omp-orca-observer/package.json), [commands](../omp-orca-observer/commands.ts), [verified local link](../omp-orca-observer/checks/evidence/gd.md)
+source: [package](../package.json), [commands](../omp-orca-observer/commands.ts), [verified local link](../omp-orca-observer/checks/evidence/gd.md)
 
 ## observer commands
 

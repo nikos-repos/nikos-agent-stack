@@ -17,13 +17,13 @@ the package provides the standalone `omnipotence` command, the `nikos-agent-stac
 published install:
 
 ```sh
-omp plugin install nikos-agent-stack
+omp plugin install nikos-agent-stack@3.0.0
 ```
 
 this installs the omp extensions. to use the standalone command, also install the published package:
 
 ```sh
-bun add --global nikos-agent-stack
+bun add --global nikos-agent-stack@3.0.0
 export PATH="$(bun pm bin -g):$PATH"
 omnipotence --help
 ```

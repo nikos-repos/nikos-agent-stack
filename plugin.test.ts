@@ -23,6 +23,7 @@ const expectedExtensions = [
 	"./orchestrate-prompt/index.ts",
 	"./n-code-mode/index.ts",
 	"./advisor/index.ts",
+	"./omp-orca-observer/index.ts",
 ];
 
 const expectedExports = {
@@ -78,6 +79,19 @@ const expectedFiles = [
 	"advisor/cli.js",
 	"advisor/install.js",
 	"advisor/WATCHDOG.yml",
+	"omp-orca-observer/index.ts",
+	"omp-orca-observer/contract.ts",
+	"omp-orca-observer/compat.ts",
+	"omp-orca-observer/coordinator.ts",
+	"omp-orca-observer/reader.ts",
+	"omp-orca-observer/stock-source.ts",
+	"omp-orca-observer/outcomes.ts",
+	"omp-orca-observer/auth.ts",
+	"omp-orca-observer/transport.ts",
+	"omp-orca-observer/commands.ts",
+	"omp-orca-observer/guidance.ts",
+	"omp-orca-observer/viewer/index.html",
+	"docs/omp-orca-observer-user-guide.md",
 	"README.md",
 ];
 
@@ -150,7 +164,7 @@ test("a local bun link exposes the omnipotence cli", () => {
 
 test("the package exposes only the declared public surface", async () => {
 	expect(pkg.name).toBe("nikos-agent-stack");
-	expect(pkg.version).toBe("2.5.1");
+	expect(pkg.version).toBe("3.0.0");
 	expect(pkg.engines).toEqual({ bun: ">=1.3.14" });
 	expect(pkg.omp.extensions).toEqual(expectedExtensions);
 	expect(pkg.bin).toEqual({

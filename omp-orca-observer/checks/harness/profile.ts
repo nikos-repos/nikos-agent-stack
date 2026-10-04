@@ -45,7 +45,7 @@ export async function create(name: string, options: { orcaTerminal?: boolean } =
     const scenarioFile = fileURLToPath(new URL(`./scenarios/${name}.json`, import.meta.url));
     const scenario = JSON.parse(await readFile(scenarioFile, "utf8")) as Scenario;
     const stub = await startStub({ scenario, capture });
-    stop = stub.stop;
+    stop = () => stub.stop();
     await writeFile(join(config, "models.yml"), `providers:\n  stub:\n    baseUrl: ${stub.url}\n    api: openai-completions\n    auth: none\n    models:\n      - id: scripted\n        name: Harness scripted model\n        api: openai-completions\n        reasoning: false\n        input: [text]\n        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }\n        contextWindow: 128000\n        maxTokens: 4096\n      - id: aux\n        name: Harness auxiliary model\n        api: openai-completions\n        reasoning: false\n        input: [text]\n        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }\n        contextWindow: 128000\n        maxTokens: 4096\n      - id: advisor\n        name: Harness advisor model\n        api: openai-completions\n        reasoning: false\n        input: [text]\n        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }\n        contextWindow: 128000\n        maxTokens: 4096\n`);
     const settings = {
       ...scenario.settings,
@@ -110,7 +110,7 @@ export async function create(name: string, options: { orcaTerminal?: boolean } =
     }
     async function run(args: string[], options?: { cwd: string }): Promise<{ exitCode: number; stdout: string; stderr: string }> {
       const proc = spawn(args, options);
-      proc.stdin.end();
+      void proc.stdin.end();
       const [stdout, stderr, exitCode] = await Promise.all([
         new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
       ]);
@@ -148,7 +148,7 @@ export async function create(name: string, options: { orcaTerminal?: boolean } =
     const linked = await run(["plugin", "link", source]);
     if (linked.exitCode !== 0) throw new Error(`Disposable plugin link failed: ${linked.stderr}`);
     await assertStubOnly();
-    active.set(name, { root, stop: stub.stop, running });
+    active.set(name, { root, stop: () => stub.stop(), running });
     return {
       root, home, workspace, capture, stubUrl: stub.url, run, spawn, assertStubOnly,
       async teardown() { await teardown(name); }

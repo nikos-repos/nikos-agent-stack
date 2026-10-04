@@ -414,7 +414,7 @@ try {
     assert.equal(filesystemCalls, 2, "one enumeration or tombstone probe plus the live row's cwd stat");
     filesystemCalls = 0;
     let dirtyMarks = 0;
-    const markDirty = coordinator.markDirty;
+    const markDirty = coordinator.markDirty.bind(coordinator);
     coordinator.markDirty = () => {
       dirtyMarks++;
       markDirty();

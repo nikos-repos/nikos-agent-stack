@@ -1,8 +1,8 @@
 # nikos agent stack
 
-an official omp plugin that adds deterministic delivery gates, a native durable orchestration engine, a policy gate for native questionnaires, and a passive terra advisor to an omp installation.
+an official omp plugin that adds deterministic delivery gates, a native durable orchestration engine, a policy gate for native questionnaires, a passive terra advisor, and a read-only orca viewer for native task children to an omp installation.
 
-the plugin ships six parts:
+the plugin ships seven parts:
 
 | part              | kind                  | what it adds                                                                                       |
 | ----------------- | --------------------- | -------------------------------------------------------------------------------------------------- |
@@ -12,6 +12,7 @@ the plugin ships six parts:
 | ask questionnaire | omp extension         | keeps an explicitly declared questionnaire open until the native `ask` tool returns successfully   |
 | terra advisor     | native omp advisor    | a read-only passive watchdog that sends source-backed notes through omp's advisor system           |
 | n-code-mode       | omp extension, claude code plugin, and cli | injects the Lazy Ladder and @cc contract rules into OMP; local contracts with optional deletes: and required ceiling until:, one Claude Code review skill, and the ncm checker |
+| omp-orca observer | omp extension         | a read-only viewer of native `task` children, opened as a tab in orca's embedded browser            |
 
 ## requirements
 
@@ -23,16 +24,16 @@ the plugin ships six parts:
 
 ## install
 
-published install:
+published install, release 3.0.0:
 
 ```sh
-omp plugin install nikos-agent-stack
+omp plugin install nikos-agent-stack@3.0.0
 ```
 
 this registers omp extensions only. if you need the `nikos-gates` or `omnipotence` shell commands, also install the published package globally:
 
 ```sh
-bun add --global nikos-agent-stack
+bun add --global nikos-agent-stack@3.0.0
 export PATH="$(bun pm bin -g):$PATH"
 ```
 
@@ -92,16 +93,22 @@ Model choice does not change terra's persona: the advisor remains the native, en
 
 ## update
 
-the existing omp command updates the omp extensions:
+the existing omp command updates the omp extensions to 3.0.0:
 
 ```sh
-omp plugin install nikos-agent-stack@latest
+omp plugin install nikos-agent-stack@3.0.0
 ```
 
 if you installed `nikos-gates` or `omnipotence` globally with bun, update those global cli shims separately:
 
 ```sh
-bun add --global nikos-agent-stack@latest
+bun add --global nikos-agent-stack@3.0.0
+```
+
+3.0.0 bundles the omp-orca observer. if you installed or linked the standalone `omp-orca-observer` package before, remove it so omp does not load the observer twice:
+
+```sh
+omp plugin uninstall omp-orca-observer
 ```
 
 then run `/advisor-install` in an omp session and restart the session.
@@ -259,9 +266,20 @@ n-code-mode is an OMP extension, a Claude Code plugin, and a command-line checke
 - `ncm check` validates every `@cc` block in a repository: grammar, a `product`, `security`, `architecture`, or `ceiling` label, a required ceiling `until:` ending, and unique ids. `ncm list <path>...` shows governing contracts; `ncm ledger` lists the ceilings.
 - `/n-code-mode:review` is a separate Claude Code skill: one pass over a diff or a path for deletions, violations, contracts to kill, and the ledger. it uses `ncm list` for directory and file contracts, reads callee contracts separately, and routes changed or removed contracts with `changed:` to their owners.
 
-Install the package with `omp plugin install nikos-agent-stack`, then start a new OMP session. the extension activates automatically; there is no separate OMP command. verify the doctrine is present in that new session before changing or disabling another prompt injector. if Ponytail is still active, both injectors may contribute guidance, so treat the overlap as intentional dual injection until the new session is verified.
+Install the package with `omp plugin install nikos-agent-stack@3.0.0`, then start a new OMP session. the extension activates automatically; there is no separate OMP command. verify the doctrine is present in that new session before changing or disabling another prompt injector. if Ponytail is still active, both injectors may contribute guidance, so treat the overlap as intentional dual injection until the new session is verified.
 
 the [n-code-mode user guide](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/n-code-mode-user-guide.md) covers OMP activation, Claude wiring, the grammar, the checker, and the review pass.
+
+## omp-orca observer
+
+the observer is a read-only viewer of native omp `task` children. `/observer open` opens it as a tab in orca's embedded browser. omp keeps execution, cancellation, workspace, and transcript authority; the observer never launches, resumes, stops, or controls children.
+
+```text
+/observer grant all --ttl 30
+/observer open all
+```
+
+the [omp-orca observer user guide](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/omp-orca-observer-user-guide.md) covers prerequisites, commands, the viewer, agent routing, and troubleshooting.
 
 ## behavior boundaries
 
@@ -328,6 +346,9 @@ terra advisor:
 | [`n-code-mode/skills/review/SKILL.md`](n-code-mode/skills/review/SKILL.md)                                                               | separate Claude Code review pass: deletions, contract violations, contracts to kill, and ledger |
 | [`n-code-mode/doctrine.md`](n-code-mode/doctrine.md)                                                                                     | Lazy Ladder and Contracts; injected into OMP, wired manually into Claude Code                 |
 | [`docs/n-code-mode-user-guide.md`](docs/n-code-mode-user-guide.md)                                                                       | install, wiring, grammar, checker, and review guide                                            |
+| [`omp-orca-observer/index.ts`](omp-orca-observer/index.ts)                                                                               | observer extension: publisher binding, grants, `/observer` commands, and routing guidance |
+| [`omp-orca-observer/viewer/index.html`](omp-orca-observer/viewer/index.html)                                                             | self-contained read-only viewer page served to orca's embedded browser                   |
+| [`docs/omp-orca-observer-user-guide.md`](docs/omp-orca-observer-user-guide.md)                                                           | observer install, commands, viewer, routing, and troubleshooting guide                   |
 | [`docs/gates-plugin-user-guide.md`](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/gates-plugin-user-guide.md)           | complete gate user and operator guide                                                 |
 | [`docs/ask-questionnaire-user-guide.md`](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/ask-questionnaire-user-guide.md) | questionnaire declaration, native ask behavior, policy, settings, and limits                            |
 | [`docs/advisor-role-user-guide.md`](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/advisor-role-user-guide.md)           | advisor setup, passive behavior, evidence-note rules, and limitations                 |

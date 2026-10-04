@@ -24,7 +24,7 @@ The OMP extension injects doctrine, offers a read-only `ncm` tool, and appends e
 For the published package, install the OMP extension:
 
 ```sh
-omp plugin install nikos-agent-stack
+omp plugin install nikos-agent-stack@3.0.0
 ```
 
 Start a new OMP session after installing or updating. `n-code-mode/index.ts` activates automatically at `before_agent_start`; it appends the whole doctrine to OMP's native `systemPrompt: string[]`, registers the `ncm` tool, and appends findings plus governing contracts to successful edit/write results. there is no separate activation command.

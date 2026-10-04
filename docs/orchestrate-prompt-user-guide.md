@@ -7,7 +7,7 @@ the orchestrate prompt is included in the `nikos-agent-stack` package plugin. in
 after this commit is released, install the published package:
 
 ```sh
-omp plugin install nikos-agent-stack
+omp plugin install nikos-agent-stack@3.0.0
 ```
 
 until then, from the root of a clone of this repository, install dependencies and link the package plugin:
