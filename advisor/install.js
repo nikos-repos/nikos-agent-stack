@@ -75,13 +75,15 @@ function packagedterra() {
   return terra;
 }
 
-function replacewatchdog(file, contents) {
+function replacewatchdog(file, contents, expected) {
   const directory = dirname(file);
   const temporary = mkdtempSync(join(directory, ".watchdog-"));
   const replacement = join(temporary, basename(file));
   try {
     writeFileSync(replacement, contents, "utf8");
+    if ((existsSync(file) ? readFileSync(file, "utf8") : null) !== expected) return false;
     renameSync(replacement, file);
+    return true;
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
@@ -105,25 +107,26 @@ function normalizedname(name) {
 export function installadvisor(model) {
   const directory = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent");
   const file = watchdogpath(directory);
-  const current = existsSync(file) ? readFileSync(file, "utf8") : null;
-  const document = current === null ? {} : validatewatchdog(Bun.YAML.parse(current), "existing");
   const terra = packagedterra();
   if (model !== undefined) {
     const chosenModel = model.trim();
     if (!chosenModel) throw new Error("advisor model must not be empty");
     terra.model = chosenModel;
   }
-  const contents = Bun.YAML.stringify({
-    ...document,
-    advisors: [
-      ...(document.advisors ?? []).filter((advisor) => normalizedname(advisor.name) !== "terra"),
-      terra,
-    ],
-  });
-
   mkdirSync(directory, { recursive: true });
-  if (current === contents) return file;
-  if (current !== null) backupwatchdog(file, current);
-  replacewatchdog(file, contents);
-  return file;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const current = existsSync(file) ? readFileSync(file, "utf8") : null;
+    const document = current === null ? {} : validatewatchdog(Bun.YAML.parse(current), "existing");
+    const contents = Bun.YAML.stringify({
+      ...document,
+      advisors: [
+        ...(document.advisors ?? []).filter((advisor) => normalizedname(advisor.name) !== "terra"),
+        terra,
+      ],
+    });
+    if (current === contents) return file;
+    if (current !== null) backupwatchdog(file, current);
+    if (replacewatchdog(file, contents, current)) return file;
+  }
+  throw new Error("watchdog config kept changing during advisor installation; retry");
 }

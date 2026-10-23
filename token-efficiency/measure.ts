@@ -18,6 +18,7 @@ const toMs = (value: string): number => {
 const since = toMs(args.since);
 const until = args.until ? toMs(args.until) : Date.now();
 const db = new Database(process.env.OMP_STATS_DB ?? join(homedir(), ".omp/stats.db"), { readonly: true });
+db.exec("PRAGMA busy_timeout = 5000");
 const folder = args.folder ?? null;
 
 type Request = {
@@ -33,18 +34,38 @@ type Request = {
   cost_cache_read: number;
   cost_cache_write: number;
 };
-const requests = db
-  .query(
-    `select session_file, agent_type, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+const { requests, userMessages, tools, sessionCounts } = db.transaction(() => {
+  const requests = db
+    .query(
+      `select session_file, agent_type, timestamp, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
        cost_input, cost_output, cost_cache_read, cost_cache_write
      from messages where timestamp >= ?1 and timestamp < ?2 and (?3 is null or folder = ?3) order by timestamp`,
-  )
-  .all(since, until, folder) as Request[];
+    )
+    .all(since, until, folder) as Request[];
+  const userMessages = db
+    .query(`select session_file, timestamp from user_messages where timestamp >= ?1 and timestamp < ?2 order by timestamp`)
+    .all(since, until) as { session_file: string; timestamp: number }[];
+  const tools = db
+    .query(
+      `select agent_type, tool_name, count(distinct session_file) sessions, count(*) calls, sum(coalesce(is_error, 0)) errors
+       from tool_calls where timestamp >= ?1 and timestamp < ?2 and (?3 is null or folder = ?3)
+       group by 1, 2 order by 1, 3 desc`,
+    )
+    .all(since, until, folder) as { agent_type: string; tool_name: string; sessions: number; calls: number; errors: number }[];
+  const sessionCounts = db
+    .query(
+      `select agent_type, count(distinct session_file) n from messages
+       where timestamp >= ?1 and timestamp < ?2 and (?3 is null or folder = ?3) group by 1`,
+    )
+    .all(since, until, folder) as { agent_type: string; n: number }[];
+  return { requests, userMessages, tools, sessionCounts };
+})();
+db.close();
 const mainSessions = new Set(requests.filter((r) => r.agent_type === "main").map((r) => r.session_file));
 // a child session file lives in a directory named after its parent's stem:
 // <stem>.jsonl owns <stem>/<child>.jsonl, which owns <stem>/<child>/<grandchild>.jsonl.
 const rootOf = (file: string): string | null => {
-  for (let current = file; ; ) {
+  for (let current = file; ;) {
     if (mainSessions.has(current)) return current;
     const parent = `${dirname(current)}.jsonl`;
     if (parent === current) return null;
@@ -52,9 +73,7 @@ const rootOf = (file: string): string | null => {
   }
 };
 const starts = new Map<string, number[]>();
-for (const row of db
-  .query(`select session_file, timestamp from user_messages where timestamp >= ?1 and timestamp < ?2 order by timestamp`)
-  .all(since, until) as { session_file: string; timestamp: number }[])
+for (const row of userMessages)
   if (mainSessions.has(row.session_file)) starts.set(row.session_file, [...(starts.get(row.session_file) ?? []), row.timestamp]);
 
 type Task = { cost: number; mainTurns: number };
@@ -105,20 +124,8 @@ for (const [agent, b] of [...billing].sort((x, y) => y[1][2] + y[1][0] - (x[1][2
     `${agent.padEnd(10)} ${pct(spend, total).padStart(6)} ${[b[0], b[1], b[2], b[3]].map((v) => usd(v).padStart(8)).join(" ")} ${hit.padStart(10)}`,
   );
 }
-const tools = db
-  .query(
-    `select agent_type, tool_name, count(distinct session_file) sessions, count(*) calls, sum(coalesce(is_error, 0)) errors
-     from tool_calls where timestamp >= ?1 and timestamp < ?2 and (?3 is null or folder = ?3)
-     group by 1, 2 order by 1, 3 desc`,
-  )
-  .all(since, until, folder) as { agent_type: string; tool_name: string; sessions: number; calls: number; errors: number }[];
 const sessionsBy = new Map<string, number>();
-for (const row of db
-  .query(
-    `select agent_type, count(distinct session_file) n from messages
-     where timestamp >= ?1 and timestamp < ?2 and (?3 is null or folder = ?3) group by 1`,
-  )
-  .all(since, until, folder) as { agent_type: string; n: number }[])
+for (const row of sessionCounts)
   sessionsBy.set(row.agent_type, row.n);
 console.log("agent      tool                 sessions%   calls  error%");
 for (const t of tools)
