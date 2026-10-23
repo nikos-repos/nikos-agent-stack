@@ -188,7 +188,7 @@ source: [command registration and live policy updates](../gate-checker/index.ts)
 | telemetry | off | on | on | on |
 | stalemate release and continuation cap | not applicable | on | on | on |
 
-medium and high emit blocking `no_test_run` when files changed, no verification command is configured, and no passing test runner was observed. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a mutation-capable operation, not at session stop: a live lease conflict blocks that operation at every enabled level, independent of this warning and block matrix.
+medium and high emit blocking `no_test_run` when files changed, no verification command is configured, and no passing test runner was observed. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a destructive operation, not at session stop: a live lease conflict blocks that operation at every enabled level, independent of this warning and block matrix.
 
 `auto` means:
 
@@ -358,7 +358,7 @@ set `complexityCmd` to the project complexity command. when a request changed fi
 | `OMP_GATE_LEDGER` | redirects the telemetry ledger |
 | `OMP_GATE_FRUSTRATIONS` | redirects the scratchpad record file |
 | `OMP_GATE_MUTATION_LEASE` | enables the mutation lease at startup by default; set it to `0`, `false`, or `off` to disable it at startup |
-| `OMP_GATE_MUTATION_LEASE_WAIT_MS` | sets how long a mutation-capable tool waits for a cooperative lease; the default is 5000 ms and negative values become zero |
+| `OMP_GATE_MUTATION_LEASE_WAIT_MS` | sets how long a destructive tool call waits for a cooperative lease; the default is 5000 ms and negative values become zero |
 
 shell examples:
 
@@ -749,13 +749,13 @@ nikos-gates lease release [--cwd path] --force \
   --owner-id id --tool-call-id id --reason text
 ```
 
-`--stale-only` uses the heartbeat stale policy and needs no owner or tool-call identity. `--force` requires the exact current owner id, tool-call id, and a reason; it refuses an identity mismatch. an agent must obtain direct user authorization before it uses `--force`. each successful manual release records `lease_manual_release` in the existing ledger.
+`--stale-only` uses the 30000 ms stale policy and needs no owner or tool-call identity. `--force` requires the exact current owner id, tool-call id, and a reason; it refuses an identity mismatch. an agent must obtain direct user authorization before it uses `--force`. each successful manual release records `lease_manual_release` in the existing ledger.
 
-the extension lease is enabled at startup by default and applies only while gates are enabled. it uses the canonical git common directory plus the worktree root, so linked worktrees do not share one operation slot. it acquires the lease in the `tool_call` hook, immediately before one mutation-capable `write`, `edit`, or `bash` operation; omp runs that hook before its approval gate, so in an approval mode that prompts, the lease is held while the prompt waits. `task`, read-only tools, `xd://` device writes, and targets outside the bound worktree hold no lease. the gate does not re-register the builtin tools: overriding `write` would disable omp's `xd://` offload of rarely-used tool schemas.
+the extension lease is enabled at startup by default and applies only while gates are enabled. it uses the canonical git common directory plus the worktree root, so linked worktrees do not share one operation slot. it acquires the lease in the `tool_call` hook for one `write`, `edit`, or destructive `bash` operation. omp emits that hook for every call of a turn when it prepares the arguments, before its approval gate and before queued calls run, and calls of the same turn share the first call's lease. a `bash` call is destructive when `rm`, `rmdir`, `unlink`, or `mv` appears as a word in its command, also after a quote, backslash, or path, which covers `git rm`, `git mv`, `xargs rm`, `find -exec /bin/rm`, and `sh -c 'rm …'`; every other `bash` call, `task`, read-only tools, `xd://` device writes, and targets outside the bound worktree hold no lease. the gate does not re-register the builtin tools: overriding `write` would disable omp's `xd://` offload of rarely-used tool schemas.
 
-the default acquisition wait is 5000 ms. polling uses a 50 ms interval with up to 5 ms jitter. the holder writes a heartbeat every 2000 ms, and a heartbeat becomes stale after 30000 ms. dead maintenance claimants become recoverable after a 2000 ms grace. maintenance uses an atomic winner record, exact identity rereads, and a monotonically increasing fence so a stale owner cannot renew or release a successor.
+the default acquisition wait is 5000 ms. polling uses a 50 ms interval with up to 5 ms jitter. nothing renews a held lease: it becomes stale 30000 ms after acquisition, approval prompts and queued calls included, and the next contender reclaims it. a crashed holder therefore blocks nobody past 30 s, and a turn whose leased calls run longer than that can lose exclusivity. dead maintenance claimants become recoverable after a 2000 ms grace. maintenance uses an atomic winner record, exact identity rereads, and a monotonically increasing fence so a stale owner cannot release a successor.
 
-a matching terminal event releases the lease. background bash remains owned until terminal async state, a matching job snapshot, cancellation, or stale recovery. `/gates-lease status`, `/gates-lease on`, and `/gates-lease off` inspect or change only the current session. `off` refuses while this gate instance tracks an active operation and otherwise releases only its idle lease. external editors and processes that do not use gate-aware native tools remain outside this cooperative guarantee.
+the operation's `tool_execution_end` releases the lease. omp emits it for every prepared call: finished, moved to the background, denied at the approval prompt, blocked by another extension, or skipped by an interrupt. `/gates-lease status`, `/gates-lease on`, and `/gates-lease off` inspect or change only the current session. `off` refuses while this gate instance tracks an active operation and otherwise releases only its idle lease. external editors and processes that do not use gate-aware native tools remain outside this cooperative guarantee.
 
 source: [lease cli](../gate-checker/gate-cli.js), [lease records and recovery](../gate-checker/lease.js), [tool-call lease integration](../gate-checker/mutation-lease.ts), [ledger](../gate-checker/ledger.js)
 

@@ -32,7 +32,7 @@ process.env.PI_CODING_AGENT_DIR = agentRoot;
 
 // module-level paths bind at first import, so import only after the isolated env above.
 const gateChecker = (await import("./index.ts")).default;
-const { acquirelease, heartbeatlease, identity, inspectlease, releaselease, releasestalelease } = await import("./lease.js");
+const { acquirelease, identity, inspectlease, releaselease, releasestalelease } = await import("./lease.js");
 const { installQuestionnaireStop, resetQuestionnaireStop } = await import("../ask-questionnaire/stop-decision.ts");
 const { installOmnipotenceStop, resetOmnipotenceStop } = await import("../omnipotence/stop-decision.ts");
 const boundPaths = [
@@ -369,11 +369,10 @@ test("the lease protocol recovers dead claimants and stale holders without losin
     pid: 2_147_483_647,
     claimed_at: lease.heartbeat_at,
   })}\n`);
-  assert(heartbeatlease(lease, {
+  assert(releaselease(lease, {
     now: lease.heartbeat_at + 3_000,
     dead_pid_grace_ms: 2_000,
-  }), "heartbeat must reclaim a dead contender claim");
-  assert(releaselease(lease), "mutation lease must release its owner");
+  }), "release must reclaim a dead contender claim and free its owner's lease");
   assert(inspectlease({ cwd }).status === "free", "released mutation lease must be free");
   const stale = await acquirelease({
     cwd,
@@ -464,28 +463,23 @@ test("the lease protocol recovers dead claimants and stale holders without losin
   assert(releaselease(recovered), "recovered initializer successor must release");
 });
 
-test("one turn's mutation calls share the lease from the first tool call to the last tool result", async () => {
+test("one turn's destructive calls share the lease from the first tool call to the last tool end", async () => {
   const cwd = repository();
   const probe = harness(cwd, "medium", "true", true);
   await start(probe);
   const write = { path: "src/a.txt", content: "leased\n" };
-  const bash = { command: "cat src/a.txt" };
-  const result = (toolName: string, toolCallId: string, input: Record<string, unknown>) => probe.handlers.tool_result({
-    toolName,
-    toolCallId,
-    input,
-    content: [{ type: "text", text: "done" }],
-    isError: false,
-  }, probe.context);
+  const bash = { command: "rm -f src/b.txt" };
+  const end = (toolName: string, toolCallId: string) =>
+    probe.handlers.tool_execution_end({ toolName, toolCallId, result: {}, isError: false }, probe.context);
   // omp emits tool_call for every call of a turn before it runs any of them.
   const first = await probe.handlers.tool_call({ toolName: "write", toolCallId: "lease-write", input: write }, probe.context);
   const second = await probe.handlers.tool_call({ toolName: "bash", toolCallId: "lease-bash", input: bash }, probe.context);
   assert(first?.block !== true && second?.block !== true, "calls of one turn must not wait on their own session's lease");
   assert(inspectlease({ cwd }).status === "held", "the tool call must hold a lease during mutation");
-  await result("write", "lease-write", write);
+  await end("write", "lease-write");
   assert(inspectlease({ cwd }).status === "held", "the lease must stay held while a sharing call still runs");
-  await result("bash", "lease-bash", bash);
-  assert(inspectlease({ cwd }).status === "free", "the last tool result must release the lease");
+  await end("bash", "lease-bash");
+  assert(inspectlease({ cwd }).status === "free", "the last tool end must release the lease");
 });
 
 test("stop_hook_active reaches the omnipotence stop decision", async () => {

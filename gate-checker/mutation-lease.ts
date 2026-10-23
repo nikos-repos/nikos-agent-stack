@@ -2,13 +2,11 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve as resolvePath } from "node:path";
-import type { ToolDetails, ToolInput } from "./index.ts";
+import type { ToolInput } from "./index.ts";
 import * as ledger from "./ledger.js";
 import {
   acquirelease,
   formatleasestatus,
-  heartbeatintervalms,
-  heartbeatlease,
   inspectlease,
   leasefields,
   releaselease,
@@ -16,7 +14,7 @@ import {
 } from "./lease.js";
 import { isInside } from "./predicates.js";
 
-// the cooperative worktree lease around mutation-capable native tools: which calls take a lease, how long
+// the cooperative worktree lease around destructive native tools: which calls take a lease, how long
 // they hold it, and the /gates-lease command. lease.js owns the on-disk records and arbitration.
 
 type LeaseRecord = {
@@ -40,19 +38,11 @@ type LeaseRecord = {
   error?: string;
 };
 type LeaseScope = { cwd: string; target: string | null };
-type ActiveOperation = {
-  lease: LeaseRecord;
-  timer: ReturnType<typeof setInterval>;
-  pollTimer?: ReturnType<typeof setInterval>;
-  asyncJobId: string | null;
-  toolName: string;
-  target: string | null;
-  backgroundRunning: boolean;
-};
+type ActiveOperation = { lease: LeaseRecord; toolName: string; target: string | null };
 type LeaseStatus = { status?: string; stale?: boolean; record?: LeaseRecord | null };
-// a mutation-capable call the lease may cover.
+// a tool call the lease may cover.
 type OperationCall = { toolName: string; toolCallId: string; input: ToolInput; sessionId?: string };
-type ToolResultNotice = { toolName: string; toolCallId: string; isError: boolean; details?: ToolDetails };
+type ToolEndNotice = { toolCallId: string; isError: boolean };
 function absolutePathPreserving(base: string, child: string): string {
   if (isAbsolute(child)) return child;
   return `${(isAbsolute(base) ? base : resolvePath(base)).replace(/\/+$/, "")}/${child}`;
@@ -90,6 +80,15 @@ function effectiveLeaseInput(toolName: string, input: ToolInput): ToolInput {
   if (!paths.length) return input;
   return paths.length === 1 ? { ...input, path: paths[0], paths } : { ...input, paths };
 }
+/**
+ * @cc [label:ceiling] destructive-bash-words
+ * a bash call takes the lease only when `rm`, `rmdir`, `unlink` or `mv` appears as a word, also after a
+ * quote, backslash or path (`git rm`, `xargs rm`, `-exec /bin/rm`, `sh -c 'rm …'`, `\rm`). any other file
+ * mutation through bash (redirects, `sed -i`, `find -delete`, `git checkout`, installers) runs unleased;
+ * a mention inside a quoted string (`"fix the rm call"`) leases needlessly.
+ * until: omp reports which paths a bash call touched.
+ */
+const destructiveBash = /(?:^|[\s;&|(`'"\\/])(?:rm|rmdir|unlink|mv)(?=[\s;&|)`'"]|$)/;
 function leaseScope(event: OperationCall, context: ExtensionContext, repoRoot: string | null): LeaseScope | null {
   if (!repoRoot) return null;
   const root = canonicalPath(repoRoot);
@@ -116,7 +115,7 @@ function leaseScope(event: OperationCall, context: ExtensionContext, repoRoot: s
     if (!targets.length) return null;
     return { cwd: root, target: targets.length === 1 ? relative(root, targets[0]) || "." : null };
   }
-  if (event.toolName !== "bash") return null;
+  if (event.toolName !== "bash" || !destructiveBash.test(input.command ?? "")) return null;
   const declaredCwd = input.cwd || contextCwd;
   if (isInternalUri(declaredCwd) || /^[A-Za-z]:[\\/]/.test(declaredCwd) || declaredCwd.startsWith("\\\\")) return null;
   const cwd = canonicalPath(absolutePathPreserving(contextCwd, declaredCwd));
@@ -166,21 +165,21 @@ function resolveLeaseRelation(
   const holderParent = materializedParentSessionFile(holder);
   return currentParent && holderParent && currentParent === holderParent ? "sibling" : "unknown";
 }
-function asyncState(details?: ToolDetails): string | null {
-  return details?.async?.state?.trim().toLowerCase() ?? null;
-}
-function asyncJobId(details?: ToolDetails): string | null {
-  const id = details?.async?.jobId?.trim();
-  return id || null;
-}
 
+/**
+ * @cc [label:product] mutation-lease-window
+ * edit, write and destructive bash take the worktree lease in tool_call and drop it at their
+ * tool_execution_end, which omp emits for every prepared call: finished, backgrounded, denied, blocked or
+ * skipped. nothing renews a held lease: it goes stale 30s after the turn's first leased tool_call, approval
+ * waits and queued calls included, and the next contender reclaims it. calls of the same turn share the
+ * first call's lease without rechecking it, so a turn that runs past 30s can lose exclusivity.
+ * deletes: heartbeat timers and async-job polling.
+ */
 export type MutationLease = {
   // returns the block reason when a lease conflict stops the call, or null when it may run.
   onToolCall(event: OperationCall, context: ExtensionContext): Promise<string | null>;
-  onToolResult(event: ToolResultNotice, context: ExtensionContext): void;
-  onExecutionUpdate(toolCallId: string, details: ToolDetails | undefined): void;
+  onToolEnd(event: ToolEndNotice): void;
   releaseAll(reason: string): void;
-  releaseOrphaned(reason: string): void;
   releaseStaleSession(repoRoot: string | null, sessionFile: string | null | undefined, reason: string): void;
 };
 
@@ -200,8 +199,6 @@ export function createMutationLease(
     const operation = activeOperations.get(toolCallId);
     if (!operation) return false;
     activeOperations.delete(toolCallId);
-    clearInterval(operation.timer);
-    if (operation.pollTimer) clearInterval(operation.pollTimer);
     if ([...activeOperations.values()].some((other) => other.lease === operation.lease)) return false;
     let released = false;
     try {
@@ -212,30 +209,6 @@ export function createMutationLease(
   };
   const releaseAllOperations = (reason: string): void => {
     for (const id of activeOperations.keys()) releaseOperation(id, reason);
-  };
-  const releaseOrphanedOperations = (reason: string): void => {
-    for (const [id, operation] of activeOperations) if (!operation.backgroundRunning) releaseOperation(id, reason);
-  };
-  const pollAsyncOperation = (toolCallId: string, operation: ActiveOperation, context: ExtensionContext): void => {
-    if (operation.pollTimer || !operation.asyncJobId) return;
-    const poll = (): void => {
-      if (activeOperations.get(toolCallId) !== operation) return;
-      let snapshot: ReturnType<ExtensionContext["getAsyncJobSnapshot"]> = null;
-      try {
-        snapshot = context.getAsyncJobSnapshot() ?? null;
-      } catch {
-        return;
-      }
-      if (!snapshot) return;
-      const running = snapshot.running.find((job) => job.id === operation.asyncJobId);
-      if (running?.status.trim().toLowerCase() === "running") return;
-      const recent = snapshot.recent.find((job) => job.id === operation.asyncJobId);
-      const status = recent?.status.trim().toLowerCase() ?? "";
-      releaseOperation(toolCallId, status && status !== "running" ? `async_${status}` : "async_completed");
-    };
-    operation.pollTimer = setInterval(poll, 50);
-    operation.pollTimer.unref();
-    poll();
   };
   const releaseStaleSessionLease = (
     repoRoot: string | null,
@@ -278,9 +251,8 @@ export function createMutationLease(
       ? { ...metadata, acquisition_wait_ms: Math.max(0, waitMs) }
       : metadata;
     // every call of one turn reaches tool_call before any of them runs, so a call that overlaps
-    // a foreground operation of this turn shares its lease instead of waiting on itself. a running
-    // background bash is not shared: later calls still wait for it, as they did before.
-    const shared = [...activeOperations.values()].find((operation) => !operation.backgroundRunning)?.lease;
+    // an operation of this turn shares its lease instead of waiting on itself.
+    const shared = activeOperations.values().next().value?.lease;
     let result: LeaseRecord;
     if (shared) result = shared;
     else {
@@ -305,28 +277,7 @@ export function createMutationLease(
         return reason;
       }
     }
-    const timer = setInterval(() => {
-      const operation = activeOperations.get(event.toolCallId);
-      if (!operation || operation.lease !== result) return;
-      try {
-        if (heartbeatlease(result)) return;
-        let stale = false;
-        try {
-          stale = inspectlease({ cwd: result.repo_root ?? scope.cwd }).stale;
-        } catch {}
-        if (stale) ledger.append("lease_heartbeat_stale", { ...leasefields(result), ts: Date.now() });
-        releaseOperation(event.toolCallId, stale ? "heartbeat_stale" : "heartbeat_lost");
-      } catch {}
-    }, heartbeatintervalms);
-    timer.unref();
-    activeOperations.set(event.toolCallId, {
-      lease: result,
-      timer,
-      asyncJobId: null,
-      toolName: event.toolName,
-      target: scope.target,
-      backgroundRunning: false,
-    });
+    activeOperations.set(event.toolCallId, { lease: result, toolName: event.toolName, target: scope.target });
     if (shared) return null;
     ledger.append("lease_acquired", { ...leasefields(result), recovered: result.recovered, ts: Date.now() });
     if (result.recovered === true) ledger.append("lease_recovered", { ...leasefields(result), ts: Date.now() });
@@ -409,22 +360,10 @@ export function createMutationLease(
       const scope = leaseScope(event, context, gate.repoRoot());
       return scope ? acquireOperation(event, context, scope) : null;
     },
-    onToolResult(event, context) {
-      const operation = activeOperations.get(event.toolCallId);
-      if (!operation) return;
-      if (event.toolName === "bash" && asyncState(event.details) === "running") {
-        operation.backgroundRunning = true;
-        operation.asyncJobId = asyncJobId(event.details);
-        pollAsyncOperation(event.toolCallId, operation, context);
-      } else releaseOperation(event.toolCallId, event.isError ? "tool_error" : "tool_result");
-    },
-    onExecutionUpdate(toolCallId, details) {
-      const state = asyncState(details);
-      if (state === "completed" || state === "failed" || state === "cancelled")
-        releaseOperation(toolCallId, `async_${state}`);
+    onToolEnd(event) {
+      releaseOperation(event.toolCallId, event.isError ? "tool_error" : "tool_result");
     },
     releaseAll: releaseAllOperations,
-    releaseOrphaned: releaseOrphanedOperations,
     releaseStaleSession: releaseStaleSessionLease,
   };
 }

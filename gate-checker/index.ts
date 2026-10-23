@@ -67,7 +67,7 @@ type StructuredManifest = {
 type AgentResult = { id: string; output?: string; structuredOutput?: { data?: StructuredManifest } };
 export type ToolDetails = {
   diff?: string;
-  async?: { state?: string; jobId?: string };
+  async?: object;
   results?: AgentResult[];
 };
 type InterrogationAnswers = { unnecessary: string; deleted: string; simplified: string };
@@ -565,12 +565,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
   });
   const detailsSchema = pi.zod.object({
     diff: pi.zod.string().optional(),
-    async: pi.zod
-      .object({
-        state: pi.zod.string().optional(),
-        jobId: pi.zod.string().optional(),
-      })
-      .optional(),
+    async: pi.zod.object({}).optional(),
     results: pi.zod.array(resultItemSchema).optional(),
   });
   const toolResultSchema = pi.zod.object({
@@ -581,10 +576,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
     details: detailsSchema.optional(),
     isError: booleanSchema,
   });
-  const executionUpdateSchema = pi.zod.object({
-    toolCallId: pi.zod.string(),
-    partialResult: pi.zod.object({ details: detailsSchema.optional() }),
-  });
+  const toolEndSchema = pi.zod.object({ toolCallId: pi.zod.string(), isError: booleanSchema });
   const ttsrSchema = pi.zod.object({
     rules: pi.zod.array(pi.zod.object({ name: pi.zod.string() })).optional(),
   });
@@ -701,7 +693,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
   };
   const terminalJournal = (outcome: string, fields: TerminalFields = {}): void => {
     appendJournal("terminal", { outcome, ...fields });
-    mutationLease.releaseOrphaned("terminal_journal");
+    mutationLease.releaseAll("terminal_journal");
     forgetRequest(null);
   };
   const recordProvenance = (record: SubagentEvidence | null): void => {
@@ -1174,7 +1166,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
   });
   pi.on("agent_end", (event) => {
     const parsed = parseEvent(agentEndSchema, event);
-    if (!parsed?.willContinue) mutationLease.releaseOrphaned("agent_end");
+    if (!parsed?.willContinue) mutationLease.releaseAll("agent_end");
   });
   pi.on("session_start", (event, context) => {
     if (!parseEvent(eventSchema, event)) return;
@@ -1204,7 +1196,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
   pi.on("agent_start", (event, context) => {
     if (!parseEvent(eventSchema, event)) return;
     if (continuationCount > 0) return;
-    mutationLease.releaseOrphaned("agent_start");
+    mutationLease.releaseAll("agent_start");
     evidence = freshEvidence();
     const baseline = capturebaseline(context.cwd);
     evidence.baselineSha = baseline.sha;
@@ -1269,7 +1261,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
   pi.on("tool_result", (event, context) => {
     const parsed = parseEvent(toolResultSchema, event);
     if (!parsed) return;
-    mutationLease.onToolResult(parsed, context);
     if (parsed.isError) evidence.hadtoolerror = true;
     if (parsed.toolName === "read" || parsed.toolName === "edit")
       for (const ref of extractSnapshotRefs(extractText(parsed.content))) evidence.snapshotTags.add(ref.tag);
@@ -1309,9 +1300,10 @@ export default function gateChecker(pi: ExtensionAPI): void {
       }
     }
   });
-  pi.on("tool_execution_update", (event) => {
-    const parsed = parseEvent(executionUpdateSchema, event);
-    if (parsed) mutationLease.onExecutionUpdate(parsed.toolCallId, parsed.partialResult.details);
+  // omp emits tool_execution_end for every prepared call, including denied, blocked, and skipped ones.
+  pi.on("tool_execution_end", (event) => {
+    const parsed = parseEvent(toolEndSchema, event);
+    if (parsed) mutationLease.onToolEnd(parsed);
   });
   pi.on("session_stop", async (event, context) => {
     const parsed = parseEvent(eventSchema, event);

@@ -1,5 +1,11 @@
 # changelog
 
+## unreleased
+
+### changed
+
+- gates: the worktree mutation lease now covers only `edit`, `write`, and `bash` commands that run `rm`, `rmdir`, `unlink`, or `mv` (including `git rm`, `git mv`, and `sh -c 'rm …'`). other `bash` calls run unleased, which removes the source of nearly every lease timeout between agents in one repo. the lease drops at each call's `tool_execution_end`, so denied, blocked, skipped, and backgrounded calls release it too. nothing renews it: it goes stale 30 s after the turn's first leased call, approval prompts included, so a crashed holder stops blocking after 30 s.
+
 ## 3.0.0 — 2026-10-04
 
 ### added

@@ -12,7 +12,6 @@ const poll_jitter_ms = 5;
 const default_acquisition_wait_ms = 5_000;
 const default_stale_heartbeat_ms = 30_000;
 const default_dead_pid_grace_ms = 2_000;
-export const heartbeatintervalms = 2_000;
 
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -459,22 +458,6 @@ function reclaimInitialization(expected, scope, options) {
       || age < deadGraceMs(options)
       || processAlive(current.pid)) return false;
     rmSync(paths.path, { recursive: true, force: true });
-    return true;
-  } finally {
-    releaseClaim(claimed);
-  }
-}
-
-export function heartbeatlease(lease, input = {}) {
-  const options = optionsOf(input);
-  const claimed = claimCurrentLease(lease, options);
-  if (!claimed) return false;
-  try {
-    const current = rereadClaimedLease(claimed, lease);
-    if (!current) return false;
-    const heartbeat_at = Math.max(current.heartbeat_at, nowOf(options));
-    writeLease(claimed.dataPath, { ...current, heartbeat_at }, "heartbeat");
-    lease.heartbeat_at = heartbeat_at;
     return true;
   } finally {
     releaseClaim(claimed);
