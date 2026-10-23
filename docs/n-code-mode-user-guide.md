@@ -27,7 +27,7 @@ For the published package, install the OMP extension:
 omp plugin install nikos-agent-stack@3.0.0
 ```
 
-Start a new OMP session after installing or updating. `n-code-mode/index.ts` activates automatically at `before_agent_start`; it appends the whole doctrine to OMP's native `systemPrompt: string[]`, registers the `ncm` tool, and appends findings plus governing contracts to successful edit/write results. there is no separate activation command.
+Start a new OMP session after installing or updating. `n-code-mode/index.ts` activates automatically at `before_agent_start`; it appends the whole doctrine to OMP's native `systemPrompt: string[]`, registers the `ncm` tool, and appends findings plus governing contracts to successful edit/write results. governing contracts appear once per session per file; each extension factory owns its notice history, including in-process subagents, and session start/switch/branch clears it. there is no separate activation command.
 
 For a local checkout, from the repository root use `omp plugin link .` instead. the same link makes the extension available to the next OMP session.
 
@@ -60,7 +60,7 @@ claude --plugin-dir ./n-code-mode
 
 `claude plugin validate n-code-mode` checks the marketplace manifest; `claude plugin validate n-code-mode/.claude-plugin/plugin.json` checks the plugin manifest.
 
-the plugin's Stop hook checks changed tracked and untracked, unignored files for contract findings. findings make it exit 2 so Claude keeps working; it blocks at most once per stop cycle. `bun` must be on PATH.
+the plugin's Stop hook checks changed tracked and untracked, unignored files for contract findings. findings or file inspection/scan failures make it exit 2 so Claude keeps working; only files that vanished are skipped on inspection failure. it blocks at most once per stop cycle. `bun` must be on PATH.
 
 ## Claude Code doctrine wiring
 
@@ -146,7 +146,9 @@ ncm ledger [path]   list every ceiling under path with its until: condition
 - a ceiling without an `until:` last line
 - a duplicate id inside a file, or across `CONTRACTS` files; when a scoped path contains a `CONTRACTS` file, a cross-file duplicate is reported on the in-scope side
 
-`check` scans the text files in which `git grep --untracked` finds `@cc`, tracked and untracked but not ignored, so it needs a git repository. git skips binaries and never enters a nested repository. `check` skips markdown examples; `list` includes directory-wide `CONTRACTS` but skips a markdown file's own examples. `ncm` does not judge prose or verify that code complies; the review skill does that.
+`check` scans the text files in which `git grep --untracked` finds `@cc`, tracked and untracked but not ignored, so it needs a git repository. git skips binaries and never enters a nested repository. `check` skips markdown examples; `list` includes directory-wide `CONTRACTS` but skips a markdown file's own examples. `ncm` does not judge prose or verify that code complies; the review skill does that. the exported `scan` and `runcli` functions are async and accept an optional `AbortSignal`; cancellation rejects rather than returning findings or a CLI status. the OMP `ncm` tool forwards its abort signal, and each checker git call has a 10 s timeout.
+
+source: [async checker and git deadline](../n-code-mode/ncm.ts#L138-L142), [scan](../n-code-mode/ncm.ts#L180-L190), [cli cancellation](../n-code-mode/ncm.ts#L260-L287), [tool and notice lifecycle](../n-code-mode/index.ts#L8-L40), [stop gate](../n-code-mode/hooks/stop.ts#L46-L63)
 
 ## review
 

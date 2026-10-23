@@ -93,10 +93,10 @@ function fixture(): string {
 }
 
 describe("n-code-mode checker", () => {
-	test("reads @cc blocks out of any comment style and out of CONTRACTS", () => {
+	test("reads @cc blocks out of any comment style and out of CONTRACTS", async () => {
 		const root = fixture();
 		try {
-			const result = scan(root);
+			const result = await scan(root);
 			const ids = result.contracts.map((item) => item.id);
 			expect(ids).toContain("validated-input");
 			expect(ids).toContain("git-scoped");
@@ -114,11 +114,11 @@ describe("n-code-mode checker", () => {
 		}
 	});
 
-	test("reports grammar, label, trailer, and duplicate id findings", () => {
+	test("reports grammar, label, trailer, and duplicate id findings", async () => {
 		const root = fixture();
 		try {
-			const show = (target: string) => scan(target).findings.map((item) => `${item.file}:${item.line}: ${item.message}`);
-			const messages = show(root);
+			const show = async (target: string) => (await scan(target)).findings.map((item) => `${item.file}:${item.line}: ${item.message}`);
+			const messages = await show(root);
 			expect(messages).toEqual([
 				"bad/CONTRACTS:1: contract no-label: label must be product, security, architecture, or ceiling",
 				"bad/CONTRACTS:5: contract twice: label must be product, security, architecture, or ceiling",
@@ -132,14 +132,14 @@ describe("n-code-mode checker", () => {
 				"sub/CONTRACTS:1: duplicate id git-scoped across CONTRACTS files (also at CONTRACTS:6)",
 			]);
 			// a scoped scan still sees the CONTRACTS it collides with, and reports on its own side.
-			expect(show(resolve(root, "sub"))).toEqual(["sub/CONTRACTS:1: duplicate id git-scoped across CONTRACTS files (also at CONTRACTS:6)"]);
-			expect(show(resolve(root, "CONTRACTS"))).toEqual(["CONTRACTS:6: duplicate id git-scoped across CONTRACTS files (also at sub/CONTRACTS:1)"]);
+			expect(await show(resolve(root, "sub"))).toEqual(["sub/CONTRACTS:1: duplicate id git-scoped across CONTRACTS files (also at CONTRACTS:6)"]);
+			expect(await show(resolve(root, "CONTRACTS"))).toEqual(["CONTRACTS:6: duplicate id git-scoped across CONTRACTS files (also at sub/CONTRACTS:1)"]);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
 
-	test("the cli checks, lists contracts and ceilings, and refuses a directory outside git", () => {
+	test("the cli checks, lists contracts and ceilings, and refuses a directory outside git", async () => {
 		const root = fixture();
 		const plain = mkdtempSync(resolve(tmpdir(), "ncm-plain-"));
 		try {
@@ -164,7 +164,7 @@ describe("n-code-mode checker", () => {
 				"ncm: 4 contracts apply to 2 paths",
 			]);
 			const mixed: string[] = [];
-			expect(runcli(["list", resolve(root, "src/a.py"), resolve(root, "nested/x.py")], () => { }, (text) => { mixed.push(text); })).toBe(2);
+			expect(await runcli(["list", resolve(root, "src/a.py"), resolve(root, "nested/x.py")], () => { }, (text) => { mixed.push(text); })).toBe(2);
 			expect(mixed.join("\n")).toContain("list paths must share one repository");
 
 			const outside = spawnSync("bun", [ncm, "check", plain], { encoding: "utf8" });
@@ -185,20 +185,20 @@ describe("n-code-mode checker", () => {
 			expect(notGit.status).toBe(0);
 
 			const lines: string[] = [];
-			expect(runcli(["--version"], (text) => lines.push(text))).toBe(0);
+			expect(await runcli(["--version"], (text) => lines.push(text))).toBe(0);
 			expect(lines).toEqual([`ncm ${version}`]);
-			expect(runcli(["nope"], () => { }, () => { })).toBe(2);
-			expect(runcli(["list"], () => { }, () => { })).toBe(2);
+			expect(await runcli(["nope"], () => { }, () => { })).toBe(2);
+			expect(await runcli(["list"], () => { }, () => { })).toBe(2);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 			rmSync(plain, { recursive: true, force: true });
 		}
 	});
 
-	test("the package dogfoods its own contracts and pins one version", () => {
+	test("the package dogfoods its own contracts and pins one version", async () => {
 		const manifest = JSON.parse(readFileSync(resolve(here, ".claude-plugin/plugin.json"), "utf8"));
 		expect(manifest.version).toBe(version);
-		const own = scan(here);
+		const own = await scan(here);
 		expect(own.findings).toEqual([]);
 		expect(own.contracts.length).toBeGreaterThan(0);
 	});

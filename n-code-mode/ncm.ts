@@ -10,12 +10,14 @@
 // deletes: an install step, a lockfile entry, and a supply-chain read for the checker.
 
 // @cc [label:architecture] deep-module
-// ncm.ts is the whole checker. it exports scan, runcli, and version with their result types; every other function stays private. a new check goes inside parsefile or scan, never into a new module or a new export.
+// ncm.ts is the whole checker. it exports scan, runcli, and version with their result types; every other function stays private. scan and runcli are async and accept an optional AbortSignal; cancellation rejects rather than returning findings or a CLI status. a new check goes inside parsefile or scan, never into a new module or a new export.
 // deletes: a module split, the imports and re-exports between the pieces, and callers or tests pinned to internals.
 
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { basename, dirname, extname, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
 
 export const version = "0.1.0";
 
@@ -133,19 +135,24 @@ function parsefile(file: string, source: string): Pick<scanresult, "contracts" |
 	return { contracts, findings };
 }
 
-function git(args: string[], cwd: string): string {
-	return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+const exec = promisify(execFile);
+
+async function git(args: string[], cwd: string, signal?: AbortSignal): Promise<string> {
+	signal?.throwIfAborted();
+	const { stdout } = await exec("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, signal, timeout: 10_000 });
+	return stdout;
 }
 
-function repository(target: string): { start: string; root: string; isDirectory: boolean } {
+async function repository(target: string, signal?: AbortSignal): Promise<{ start: string; root: string; isDirectory: boolean }> {
 	const start = resolve(target);
 	if (!existsSync(start)) throw new Error(`no such path: ${target}`);
 	const isDirectory = statSync(start).isDirectory();
 	const cwd = isDirectory ? start : dirname(start);
 	let root: string;
 	try {
-		root = git(["rev-parse", "--show-toplevel"], cwd).trim();
+		root = (await git(["rev-parse", "--show-toplevel"], cwd, signal)).trim();
 	} catch {
+		signal?.throwIfAborted();
 		throw new Error(`ncm needs a git repository; ${target} is not inside one`);
 	}
 	return { start, root, isDirectory };
@@ -153,11 +160,11 @@ function repository(target: string): { start: string; root: string; isDirectory:
 
 // text files under pathspec that mention @cc: tracked plus untracked-and-not-ignored, the way a
 // review sees the tree. git does the sniffing, skips binaries, and never enters a nested repository.
-function candidates(root: string, pathspec: string): string[] {
+async function candidates(root: string, pathspec: string, signal?: AbortSignal): Promise<string[]> {
 	try {
-		return git(["grep", "-I", "-l", "-z", "--untracked", "-e", "@cc", "--", pathspec], root).split("\0").filter(Boolean);
+		return (await git(["grep", "-I", "-l", "-z", "--untracked", "-e", "@cc", "--", pathspec], root, signal)).split("\0").filter(Boolean);
 	} catch (cause) {
-		if ((cause as { status?: number }).status === 1) return [];
+		if (cause instanceof Error && "code" in cause && cause.code === 1) return [];
 		throw cause;
 	}
 }
@@ -170,16 +177,17 @@ function candidates(root: string, pathspec: string): string[] {
 // @cc [label:product] scoped-duplicates
 // a scan whose path holds a CONTRACTS file still checks its ids against every CONTRACTS file
 // in the repository, and reports each collision on the in-scope side.
-export function scan(target = "."): scanresult {
-	const { start, root } = repository(target);
+export async function scan(target = ".", signal?: AbortSignal): Promise<scanresult> {
+	signal?.throwIfAborted();
+	const { start, root } = await repository(target, signal);
 	const pathspec = relative(root, start) || ".";
 
 	const result: scanresult = { contracts: [], findings: [], files: 0 };
 	const scoped = new Map<string, contract[]>();
-	for (const file of candidates(root, pathspec)) {
+	for (const file of await candidates(root, pathspec, signal)) {
 		const extension = extname(file).toLowerCase();
 		if (extension === ".md" || extension === ".markdown") continue;
-		const parsed = parsefile(file, readFileSync(resolve(root, file), "utf8"));
+		const parsed = parsefile(file, await readFile(resolve(root, file), { encoding: "utf8", signal }));
 		if (!parsed.contracts.length && !parsed.findings.length) continue;
 		result.files += 1;
 		result.contracts.push(...parsed.contracts);
@@ -190,10 +198,10 @@ export function scan(target = "."): scanresult {
 	// CONTRACTS ids are citable across the repository, so they are unique across every CONTRACTS file,
 	// in scope or not. a scope holding a CONTRACTS file walks the tree again to find the others, and
 	// each duplicate is reported on its in-scope side.
-	const everyfile = pathspec === "." || !scoped.size ? [...scoped.keys()] : candidates(root, ":(glob)**/CONTRACTS");
+	const everyfile = pathspec === "." || !scoped.size ? [...scoped.keys()] : await candidates(root, ":(glob)**/CONTRACTS", signal);
 	const firsts = new Map<string, contract>();
 	for (const file of everyfile) {
-		for (const item of scoped.get(file) ?? parsefile(file, readFileSync(resolve(root, file), "utf8")).contracts) {
+		for (const item of scoped.get(file) ?? parsefile(file, await readFile(resolve(root, file), { encoding: "utf8", signal })).contracts) {
 			const first = firsts.get(item.id);
 			if (!first) firsts.set(item.id, item);
 			else if (first.file !== item.file && (scoped.has(first.file) || scoped.has(item.file))) {
@@ -211,11 +219,11 @@ export function scan(target = "."): scanresult {
 // then its own blocks (except markdown); a CONTRACTS path counts once. for a directory,
 // list only CONTRACTS files through that directory. do not follow calls. every path must
 // sit in one repository, so each printed location names one file.
-function list(targets: readonly string[]): contract[] {
+async function list(targets: readonly string[], signal?: AbortSignal): Promise<contract[]> {
 	const byLocation = new Map<string, contract>();
 	let shared: string | undefined;
 	for (const target of targets) {
-		const { start, root, isDirectory } = repository(target);
+		const { start, root, isDirectory } = await repository(target, signal);
 		shared ??= root;
 		if (root !== shared) throw new Error(`list paths must share one repository; ${target} is outside ${shared}`);
 		const relativeDirectory = relative(root, isDirectory ? start : dirname(start));
@@ -225,14 +233,14 @@ function list(targets: readonly string[]): contract[] {
 			if (i) directory = resolve(directory, parts[i - 1]);
 			const path = resolve(directory, "CONTRACTS");
 			if (!existsSync(path)) continue;
-			for (const item of parsefile(relative(root, path), readFileSync(path, "utf8")).contracts) {
+			for (const item of parsefile(relative(root, path), await readFile(path, { encoding: "utf8", signal })).contracts) {
 				byLocation.set(`${item.file}:${item.line}`, item);
 			}
 		}
 		if (!isDirectory && basename(start) !== "CONTRACTS") {
 			const extension = extname(start).toLowerCase();
 			if (extension === ".md" || extension === ".markdown") continue;
-			for (const item of parsefile(relative(root, start), readFileSync(start, "utf8")).contracts) {
+			for (const item of parsefile(relative(root, start), await readFile(start, { encoding: "utf8", signal })).contracts) {
 				byLocation.set(`${item.file}:${item.line}`, item);
 			}
 		}
@@ -249,7 +257,8 @@ paths print relative to the repository root.
 exit codes: 0 clean, 1 findings, 2 usage or environment error
 global flags: --help --version`;
 
-export function runcli(args: readonly string[], write: (text: string) => void = console.log, error: (text: string) => void = console.error): number {
+export async function runcli(args: readonly string[], write: (text: string) => void = console.log, error: (text: string) => void = console.error, signal?: AbortSignal): Promise<number> {
+	signal?.throwIfAborted();
 	if (args.includes("--help")) {
 		write(usage);
 		return 0;
@@ -266,13 +275,14 @@ export function runcli(args: readonly string[], write: (text: string) => void = 
 	let result: scanresult;
 	try {
 		if (command === "list") {
-			const contracts = list(paths);
+			const contracts = await list(paths, signal);
 			for (const item of contracts) write(`${item.file}:${item.line}\t${item.label ?? "-"}\t${item.id}\t${item.prose.filter(Boolean).join(" ")}`);
 			write(`ncm: ${contracts.length} contracts apply to ${paths.length} paths`);
 			return 0;
 		}
-		result = scan(paths[0] ?? ".");
+		result = await scan(paths[0] ?? ".", signal);
 	} catch (cause) {
+		signal?.throwIfAborted();
 		error(`ncm: ${cause instanceof Error ? cause.message : String(cause)}`);
 		return 2;
 	}
@@ -292,4 +302,4 @@ export function runcli(args: readonly string[], write: (text: string) => void = 
 	return 0;
 }
 
-if (import.meta.main) process.exitCode = runcli(process.argv.slice(2));
+if (import.meta.main) process.exitCode = await runcli(process.argv.slice(2));

@@ -4,9 +4,9 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { runcli } from "./ncm.ts";
 
 const doctrine = readFileSync(new URL("./doctrine.md", import.meta.url), "utf8").trimEnd();
-const surfaced = new Set<string>();
 
 export default function nCodeMode(pi: ExtensionAPI): void {
+	const surfaced = new Set<string>();
 	pi.on("before_agent_start", ({ systemPrompt }) => ({
 		systemPrompt: [...systemPrompt, doctrine],
 	}));
@@ -20,12 +20,12 @@ export default function nCodeMode(pi: ExtensionAPI): void {
 			command: pi.zod.enum(["check", "list", "ledger"]),
 			paths: pi.zod.array(pi.zod.string()).optional(),
 		}),
-		execute: async (_toolCallId, { command, paths }: { command: "check" | "list" | "ledger"; paths?: string[] }, _signal, _onUpdate, context) => {
+		execute: async (_toolCallId, { command, paths }: { command: "check" | "list" | "ledger"; paths?: string[] }, signal, _onUpdate, context) => {
 			const lines: string[] = [];
 			const requested = paths?.length ? paths : command === "list" ? [] : [context.cwd];
 			const targets = requested.map((path) => resolve(context.cwd, path));
 			const collect = (text: string) => { lines.push(text); };
-			const code = runcli([command, ...targets], collect, collect);
+			const code = await runcli([command, ...targets], collect, collect, signal);
 			return { content: [{ type: "text", text: lines.join("\n") }], isError: code === 2 };
 		},
 	});
@@ -37,8 +37,9 @@ export default function nCodeMode(pi: ExtensionAPI): void {
 
 	// @cc [label:product] edit-notice
 	// after a successful edit or write, append ncm findings and, once per session per file,
-	// its governing contracts. append nothing when both are empty; ignore files outside git.
-	pi.on("tool_result", (event, context) => {
+	// its governing contracts. each factory owns its notices, including in-process subagents.
+	// append nothing when both are empty; ignore files outside git.
+	pi.on("tool_result", async (event, context) => {
 		if (event.isError || (event.toolName !== "edit" && event.toolName !== "write")) return;
 		const details = event.toolName === "edit"
 			? (event.details as { path?: string; perFileResults?: Array<{ path: string; isError?: boolean }> } | undefined)
@@ -57,12 +58,12 @@ export default function nCodeMode(pi: ExtensionAPI): void {
 		for (const file of files) {
 			if (!existsSync(file)) continue;
 			const checkLines: string[] = [];
-			const status = runcli(["check", file], (text) => { checkLines.push(text); }, () => { });
+			const status = await runcli(["check", file], (text) => { checkLines.push(text); }, () => { });
 			if (status === 2) continue;
 			if (status === 1) findings.push(...checkLines.slice(0, -1));
 			if (surfaced.has(file)) continue;
 			const listLines: string[] = [];
-			if (runcli(["list", file], (text) => { listLines.push(text); }, () => { }) !== 0) continue;
+			if (await runcli(["list", file], (text) => { listLines.push(text); }, () => { }) !== 0) continue;
 			surfaced.add(file);
 			if (listLines.length > 1) notices.push(`contracts that govern ${relative(context.cwd, file) || "."}:\n${listLines.slice(0, -1).join("\n")}`);
 		}
