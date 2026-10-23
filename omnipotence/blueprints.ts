@@ -9,6 +9,7 @@ import {
 	renameSync,
 	rmSync,
 	statSync,
+	writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
@@ -16,7 +17,6 @@ import {
 	assertversion,
 	compareversions,
 	errormessage,
-	isterminal,
 	objectrecord,
 	parsejson,
 	stablejson,
@@ -249,14 +249,6 @@ export class blueprintservice {
 		}
 		if (existsSync(inspected.installpath)) throw new Error(`blueprint target ${inspected.installpath} already exists`);
 
-		const active = this.active(inspected.name);
-		let config = inspected.config;
-		if (active) {
-			config = mergepatch(config, active.config);
-			const patch = migrationpatch(inspected.manifest, active.version);
-			if (patch !== null) config = mergepatch(config, patch);
-		}
-
 		const temporary = `${inspected.installpath}.tmp-${randomUUID()}`;
 		mkdirSync(temporary, { recursive: true });
 		try {
@@ -265,7 +257,9 @@ export class blueprintservice {
 				mkdirSync(dirname(destination), { recursive: true });
 				copyFileSync(join(inspected.sourcepath, path), destination);
 			}
-			copyFileSync(join(inspected.sourcepath, manifestfilename), join(temporary, manifestfilename));
+			const checked = hashfiles(temporary, objectrecord(inspected.manifest.files, "blueprint.files"));
+			if (checked.issues.length > 0) throw new Error(`blueprint ${checked.issues[0]}`);
+			writeFileSync(join(temporary, manifestfilename), stablejson(inspected.manifest));
 			mkdirSync(dirname(inspected.installpath), { recursive: true });
 			renameSync(temporary, inspected.installpath);
 			try {
@@ -277,7 +271,15 @@ export class blueprintservice {
 					contenthash: inspected.contenthash,
 					manifest: inspected.manifest,
 					active: true,
-					config,
+					config: inspected.config,
+				}, (active) => {
+					let config = inspected.config;
+					if (active) {
+						config = mergepatch(config, active.config);
+						const patch = migrationpatch(inspected.manifest, active.version);
+						if (patch !== null) config = mergepatch(config, patch);
+					}
+					return config;
 				});
 
 			} catch (error) {
@@ -349,11 +351,6 @@ export class blueprintservice {
 	remove(name: string, version: string): void {
 		const record = this.store.getblueprint(name, version);
 		if (!record) throw new Error(`blueprint ${name}@${version} is not installed`);
-		for (const run of this.store.listruns()) {
-			if (run.blueprintname === name && run.blueprintversion === version && !isterminal(run.status)) {
-				throw new Error(`blueprint ${name}@${version} is pinned by active run ${run.id}`);
-			}
-		}
 
 		const remaining = this.list(name)
 			.filter((entry) => entry.version !== version)
@@ -362,14 +359,14 @@ export class blueprintservice {
 		if (replacement) assertenginecompatibility(replacement.manifest, replacement.name, replacement.version);
 		const tomb = `${record.installpath}.remove-${randomUUID()}`;
 		if (existsSync(record.installpath)) renameSync(record.installpath, tomb);
+		let deleted: boolean;
 		try {
-			if (!this.store.deleteblueprint(name, version, replacement?.version)) {
-				throw new Error(`blueprint ${name}@${version} disappeared`);
-			}
-			rmSync(tomb, { recursive: true, force: true });
+			deleted = this.store.deleteblueprint(name, version, replacement?.version);
 		} catch (error) {
 			if (existsSync(tomb)) renameSync(tomb, record.installpath);
 			throw error;
 		}
+		rmSync(tomb, { recursive: true, force: true });
+		if (!deleted) throw new Error(`blueprint ${name}@${version} disappeared`);
 	}
 }

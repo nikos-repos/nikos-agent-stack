@@ -443,17 +443,18 @@ export async function runcli(argv: readonly string[], options: clioptions = {}):
 			}
 			if (action === "write" || action === "merge") {
 				const input = jsonargument(args, "--input", {});
-				let document = input;
-				if (action === "merge") {
-					const current = profiles.read(scope, root);
-					document = mergepatch(current?.document ?? { schema: 1 }, input);
-				}
-				document = profiles.validate(document);
 				if (dryrun) {
+					const document = profiles.validate(action === "merge"
+						? mergepatch(profiles.read(scope, root)?.document ?? { schema: 1 }, input)
+						: input);
 					emit({ action: `profile_${action}`, scope, root, document });
 					return 0;
 				}
-				emit(jsonvalueof(profiles.write(scope, root, document)));
+				const written = action === "merge"
+					? store.writeprofile(scope, scope === "user" ? "" : resolve(root),
+						(current) => profiles.validate(mergepatch(current?.document ?? { schema: 1 }, input)))
+					: profiles.write(scope, root, input);
+				emit(jsonvalueof(written));
 				return 0;
 			}
 			if (action === "render") {
@@ -567,4 +568,4 @@ export async function runcli(argv: readonly string[], options: clioptions = {}):
 	}
 }
 
-if (import.meta.main) process.exitCode = await runcli(process.argv.slice(2));
+if (import.meta.main) process.exit(await runcli(process.argv.slice(2)));

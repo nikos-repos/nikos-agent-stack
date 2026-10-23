@@ -87,6 +87,8 @@ type planentry = {
 	input: jsonvalue;
 };
 
+type contexttracker = <result>(operation: () => Promise<result>) => Promise<result>;
+
 class planpending extends Error {
 	readonly requests: planentry[];
 
@@ -178,6 +180,20 @@ export class orchestrationengine {
 		return `${process.pid}:${randomUUID()}`;
 	}
 
+	/**
+	 * @cc [label:product] engine-lease-release-outcome
+	 * Releasing a lease must not replace the operation's result or error, even if both attempts fail.
+	 */
+	private releaserun(runid: string, owner: string, epoch: number): void {
+		try {
+			this.store.releaserun(runid, owner, epoch);
+		} catch {
+			try {
+				this.store.releaserun(runid, owner, epoch);
+			} catch {}
+		}
+	}
+
 	private async withrootlease<result>(
 		runid: string,
 		operation: (owner: string, epoch: number) => Promise<result>,
@@ -188,7 +204,7 @@ export class orchestrationengine {
 		try {
 			return await operation(owner, epoch);
 		} finally {
-			this.store.releaserun(rootrunid, owner, epoch);
+			this.releaserun(rootrunid, owner, epoch);
 		}
 	}
 
@@ -332,7 +348,11 @@ export class orchestrationengine {
 		}
 	}
 
-	private async create(input: startinput): Promise<runrecord> {
+	/**
+	 * @cc [label:architecture] engine-create-root-lease
+	 * Creation claims the root before awaiting hooks. A child caller must already hold its root lease.
+	 */
+	private async create(input: startinput, rootclaimed = false): Promise<runrecord> {
 		const process = this.resolveprocess(
 			input.processid,
 			input.processversion,
@@ -356,21 +376,24 @@ export class orchestrationengine {
 			maxturns: process.maxturns,
 		});
 		if (!policy.execute) return run;
-		try {
-			await this.dispatchphase(run.id, "run_start", {
-				processid: process.id,
-				processversion: process.version,
-				mode: input.mode,
-				input: input.input,
-			});
-			return run;
-		} catch (error) {
-			const message = errormessage(error);
-			this.store.recordevent(run.id, "hook_failed", { phase: "run_start", message });
-			const failed = this.store.transitionrun(run.id, "failed", null, message);
-			await this.postsafe(run.id, "run_failed", { runid: run.id, error: message });
-			return failed;
-		}
+		const runstart = async (): Promise<runrecord> => {
+			try {
+				await this.dispatchphase(run.id, "run_start", {
+					processid: process.id,
+					processversion: process.version,
+					mode: input.mode,
+					input: input.input,
+				});
+				return run;
+			} catch (error) {
+				const message = errormessage(error);
+				this.store.recordevent(run.id, "hook_failed", { phase: "run_start", message });
+				const failed = this.store.transitionrun(run.id, "failed", null, message);
+				await this.postsafe(run.id, "run_failed", { runid: run.id, error: message });
+				return failed;
+			}
+		};
+		return rootclaimed ? runstart() : this.withrootlease(run.id, runstart);
 	}
 
 	// resolves the process, validates the input, and snapshots the effective profile: everything a
@@ -489,6 +512,7 @@ export class orchestrationengine {
 		let childrunid: string;
 		let childversion: string;
 		if (!parent) {
+			assertvalid(childprocess.input, input, "run.input");
 			childversion = childprocess.version;
 			childrunid = subprocessrunid(run.id, key, processid, childversion, input);
 			parent = await this.ensureeffect(run, "subprocess", key, {
@@ -518,19 +542,22 @@ export class orchestrationengine {
 			);
 		}
 		if (!this.store.getrun(childrunid)) {
-			await this.create({
-				runid: childrunid,
-				processid,
-				processversion: childversion,
-				blueprintname: childprocess.blueprint?.name,
-				blueprintversion: childprocess.blueprint?.version,
-				sessionid: null,
-				mode: run.mode,
-				input,
-				profile: run.profile,
-				userprofileversion: run.userprofileversion,
-				projectprofileversion: run.projectprofileversion,
-			});
+			await this.create(
+				{
+					runid: childrunid,
+					processid,
+					processversion: childversion,
+					blueprintname: childprocess.blueprint?.name,
+					blueprintversion: childprocess.blueprint?.version,
+					sessionid: null,
+					mode: run.mode,
+					input,
+					profile: run.profile,
+					userprofileversion: run.userprofileversion,
+					projectprofileversion: run.projectprofileversion,
+				},
+				true,
+			);
 		}
 
 		if (parent.status === "resolved_ok") return parent.value;
@@ -626,16 +653,16 @@ export class orchestrationengine {
 		return this.effectvalue(resolved);
 	}
 
-	private context(run: runrecord): processcontext {
+	private context(run: runrecord, track: contexttracker): processcontext {
 		return {
 			runid: run.id,
 			parent: this.store.parentprocesscontext(run.id),
-			task: (key, input) => this.task(run, key, input),
-			parallel: (key, requests, maxconcurrency) => this.parallel(run, key, requests, maxconcurrency),
-			subprocess: (key, processid, input) => this.subprocess(run, key, processid, input),
-			sleep: (key, until) => this.sleep(run, key, until),
-			breakpoint: (key, input) => this.breakpoint(run, key, input),
-			hook: (key, hookid, input) => this.processhook(run, key, hookid, input),
+			task: (key, input) => track(() => this.task(run, key, input)),
+			parallel: (key, requests, maxconcurrency) => track(() => this.parallel(run, key, requests, maxconcurrency)),
+			subprocess: (key, processid, input) => track(() => this.subprocess(run, key, processid, input)),
+			sleep: (key, until) => track(() => this.sleep(run, key, until)),
+			breakpoint: (key, input) => track(() => this.breakpoint(run, key, input)),
+			hook: (key, hookid, input) => track(() => this.processhook(run, key, hookid, input)),
 			halt(reason, payload = null): never {
 				throw new processhalt(reason, jsonvalueof(payload, "halt payload"));
 			},
@@ -643,14 +670,14 @@ export class orchestrationengine {
 		};
 	}
 
-	private plancontext(run: runrecord): processcontext {
+	private plancontext(run: runrecord, track: contexttracker): processcontext {
 		const pending = (request: planentry): Promise<never> => Promise.reject(new planpending([request]));
 		return {
 			runid: run.id,
 			parent: this.store.parentprocesscontext(run.id),
 			profile: run.profile,
-			task: (key, input) => pending({ key, kind: "task", input }),
-			parallel: (key, requests, maxconcurrency) => {
+			task: (key, input) => track(() => pending({ key, kind: "task", input })),
+			parallel: (key, requests, maxconcurrency) => track(() => {
 				const effectiveconcurrency = maxconcurrency ?? Math.max(1, requests.length);
 				assertparallelmaxconcurrency(effectiveconcurrency);
 				if (requests.length === 0) return Promise.resolve([]);
@@ -666,18 +693,54 @@ export class orchestrationengine {
 						})),
 					},
 				});
-			},
-			subprocess: (key, processid, input) => pending({ key, kind: "subprocess", input: { processid, input } }),
-			sleep: (key, until) => pending({ key, kind: "sleep", input: { until } }),
-			breakpoint: (key, input) => {
+			}),
+			subprocess: (key, processid, input) => track(() => pending({ key, kind: "subprocess", input: { processid, input } })),
+			sleep: (key, until) => track(() => pending({ key, kind: "sleep", input: { until } })),
+			breakpoint: (key, input) => track(() => {
 				const approval = autoapproval(run, input);
 				return approval ? Promise.resolve(approval) : pending({ key, kind: "breakpoint", input });
-			},
-			hook: (key, hookid, input) => pending({ key, kind: "hook", input: { hookid, input } }),
+			}),
+			hook: (key, hookid, input) => track(() => pending({ key, kind: "hook", input: { hookid, input } })),
 			halt(reason, payload = null): never {
 				throw new processhalt(reason, jsonvalueof(payload, "halt payload"));
 			},
 		};
+	}
+
+	/**
+	 * @cc [label:architecture] engine-context-lifetime
+	 * Context calls are valid only while process.run is unsettled. Already-started calls settle under
+	 * the caller's root lease; their rejections stay handled without replacing the process outcome.
+	 */
+	private async runprocess(
+		process: Readonly<processdefinition>,
+		run: runrecord,
+		execute: boolean,
+	): Promise<unknown> {
+		let active = true;
+		const pending = new Set<Promise<unknown>>();
+		const track: contexttracker = <result>(operation: () => Promise<result>): Promise<result> => {
+			let promise: Promise<result>;
+			try {
+				if (!active) throw new Error(`run ${run.id} process context has ended`);
+				promise = operation();
+			} catch (error) {
+				promise = Promise.reject(error);
+			}
+			if (active) pending.add(promise);
+			void promise.then(
+				() => pending.delete(promise),
+				() => pending.delete(promise),
+			);
+			return promise;
+		};
+		const context = execute ? this.context(run, track) : this.plancontext(run, track);
+		try {
+			return await process.run(context, run.input);
+		} finally {
+			active = false;
+			await Promise.allSettled(pending);
+		}
 	}
 
 	private async block(runid: string, reason: string): Promise<advanceresult> {
@@ -745,8 +808,7 @@ export class orchestrationengine {
 					turns: run.turns,
 				});
 			}
-			const context = policy.execute ? this.context(run) : this.plancontext(run);
-			const output = jsonvalueof(await process.run(context, run.input), "process output");
+			const output = jsonvalueof(await this.runprocess(process, run, policy.execute), "process output");
 			assertvalid(process.output, output, "process.output");
 			const completed = this.store.transitionrun(runid, "completed", output);
 			if (policy.execute) await this.postsafe(runid, "run_completed", { runid, output });

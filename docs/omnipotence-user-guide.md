@@ -114,11 +114,13 @@ each effect has a stable lowercase key. a repeated key reuses its stored effect 
 
 - `ctx.task(key, input)` requests one external task. the process pauses until a result is posted.
 - `ctx.parallel(key, requests, maxconcurrency?)` requests independent task effects named `key/request.key`. duplicate request keys fail. the default concurrency is the request count, with a minimum of one. the engine creates requests incrementally up to the limit and waits for all results.
-- `ctx.subprocess(key, processid, input)` runs a child process from the same pinned blueprint when the parent has one. the child version and blueprint identity are stored. the child id is deterministic from the parent run, effect key, process id, version, and input. the parent waits for the child and cannot complete while the child is blocked, failed, or halted.
+- `ctx.subprocess(key, processid, input)` selects a child from the same pinned blueprint when available, falling back to the active process. it validates child input before recording a new subprocess effect. the child version and blueprint identity are stored. the child id is deterministic from the parent run, effect key, process id, version, and input. the parent waits for the child and cannot complete while the child is blocked, failed, or halted.
 - `ctx.sleep(key, until)` validates an iso timestamp, stores the normalized deadline, and resolves internally with `null` at or after the deadline. future deadlines put the run in `waiting_effect`.
 - `ctx.breakpoint(key, input)` requests a person decision unless the active mode auto-approves this optional breakpoint. an input object with `required: true` always remains a breakpoint in executing modes that do not auto-approve optional breakpoints.
 - `ctx.hook(key, hookid, input)` selects and pins one registered hook version and blueprint. the hook runs in the process and returns json output. replay rejects changed hook input or a hook outside the run blueprint.
 - `ctx.halt(reason, payload?)` stops the process intentionally. the run becomes `halted` with the reason and normalized payload.
+
+asynchronous context calls are tracked for each process invocation. calls started before `process.run` settles are drained before the operation releases its root lease, even when not awaited. later calls reject with `process context has ended`.
 
 an external effect result uses `ok`, `error`, `uncertain`, or `cancelled`. `ok` returns its value to the process. `error` and `cancelled` raise an effect execution error. `uncertain` blocks the run until an explicit recovery decision.
 
@@ -146,7 +148,7 @@ create `omnipotence.blueprint.json` beside the files that it declares. the manif
 
 the file digest must match the exact file bytes. the example digest is only a valid sha-256 shape; replace it with the digest for your file. `name` is a lowercase dotted identifier. `version` is semantic. `engine` must match `>=major.minor.patch` and must not exceed the current engine version. `processes` and `hooks` are required arrays. each entry has `id` and `entry`, with optional string `export` that defaults to `default`; ids must be unique in each group. every entry path must appear in `files`. `config` and `profile` are objects, and `migrations` is an array of objects with `from` and object `patch` fields.
 
-blueprint install accepts a local path only. it rejects urls, absolute manifest file paths, traversal, files that resolve outside the package root, and non-regular files. a symlink is allowed only when its resolved regular file remains inside the package root. only declared files and the manifest are copied. installer scripts do not run. every declared file is checked with sha-256, and the registry content hash covers the manifest and file hashes.
+blueprint install accepts a local path only. it rejects urls, absolute manifest file paths, traversal, files that resolve outside the package root, and non-regular files. a symlink is allowed only when its resolved regular file remains inside the package root. only declared files and the manifest are copied. installer scripts do not run. every declared file is checked with sha-256 before copying and re-checked in the staged directory before publishing. the registry content hash covers the manifest and file hashes.
 
 use:
 
@@ -160,11 +162,11 @@ omnipotence blueprint rollback delivery-pack
 omnipotence blueprint remove delivery-pack 1.0.0
 ```
 
-`inspect` and `--dry-run` validate and return an install plan without copying or changing state. `update` uses the same content checks and install path as `install`; when an active version exists, its config is merged and a matching `migrations` patch is applied. versions install side by side. rollback activates the previous semantic version. removing an active version activates the highest remaining version after compatibility checks. removal refuses when a non-terminal run pins a process from that exact blueprint version.
+`inspect` and `--dry-run` validate and return an install plan without copying or changing state. `update` uses the same content checks and install path as `install`; it reads the latest active config, merges it, applies a matching `migrations` patch, and writes the new registry entry in one transaction. versions install side by side. rollback activates the previous semantic version. removing an active version activates the highest remaining version after compatibility checks. removal refuses a version pinned by a non-terminal run, checking pins inside the registry-delete transaction. if that transaction fails before commit, removal restores the staged directory; cleanup failures after commit do not restore it.
 
-the loader verifies installed file hashes and the registry content hash before loading. it loads active versions and versions pinned by non-terminal runs. the cli loads blueprint modules only for `process`, `hook`, `run start`, `run resume`, `effect post`, and `effect resolve-uncertain`. status, event, halt, list, session, profile, blueprint, doctor, and repair commands do not load modules. a running omp session loads them once; restart that session after install, update, rollback, or removal.
+the loader verifies installed file hashes and the registry content hash before loading. it loads active versions and versions pinned by non-terminal runs. the cli loads blueprint modules only for `process`, `hook`, `run start`, `run resume`, `effect post`, and `effect resolve-uncertain`. status, event, halt, list, session, profile, blueprint, doctor, and repair commands do not load modules. an omp extension instance caches a successful load; a failed load is retried on the next call that needs blueprints. restart omp after install, update, rollback, or removal. once a version path has been imported in this process, the loader refuses different content at that path; reinstalling changed content at the same version requires a restart.
 
-source: [blueprints.ts](../omnipotence/blueprints.ts), [loader.ts](../omnipotence/loader.ts), and [cli.ts](../omnipotence/cli.ts).
+source: [blueprints.ts](../omnipotence/blueprints.ts), [loader.ts](../omnipotence/loader.ts), [index.ts](../omnipotence/index.ts), and [cli.ts](../omnipotence/cli.ts).
 
 ## lifecycle hooks
 
@@ -176,7 +178,7 @@ selection is active, versioned, and blueprint-aware. process hook effects store 
 
 failure boundaries are explicit:
 
-- a `run_start` hook failure changes the run to `failed`.
+- `run_start` hooks run while the new run holds its root lease. a failure changes the run to `failed`.
 - `before_advance`, `effect_requested`, process-hook, recovery, and `effect_resolved` failures block the affected root run.
 - `run_blocked`, `run_completed`, `run_failed`, and `run_halted` are safe terminal or block notifications. a failure in one records `hook_failed` and does not replace the run result.
 
@@ -197,11 +199,11 @@ the extension requires an omp session id. command input is one process id follow
 /omnipotence-stop [reason]
 ```
 
-`/omnipotence_result` is an omp tool, not a slash command. it requires `rootrunid`, `runid`, `effectid`, `fence`, `inputhash`, and `status`. `status` is `ok`, `error`, `uncertain`, or `cancelled`. `value` and `error` are optional json fields. the root run must match the active run in the current session. the tool checks ownership, fence, input hash, and result consistency, then returns a json result.
+`/omnipotence_result` is an omp tool, not a slash command. it requires `rootrunid`, `runid`, `effectid`, `fence`, `inputhash`, and `status`. `status` is `ok`, `error`, `uncertain`, or `cancelled`. `value` and `error` are optional json fields. the root run must match the active run in the current session. the tool checks ownership, fence, input hash, and result consistency, then returns a json result. engine calls, including blueprint registration and concurrent result posts, are serialized within one extension instance.
 
 when a process requests an external effect, the extension claims it and sends a hidden next-turn message. the message contains the run id, effective profile, effect id, fence, input hash, key, kind, and input. perform the effect with normal omp tools and approvals, then call `omnipotence_result` with the exact values. a failed hidden-turn send or acknowledgement blocks the run and does not guess that the effect ran.
 
-the gate-checker extension remains ahead of omnipotence. the next effect is not scheduled while a delivery gate requests another turn. `sleep` uses an internal timer. `breakpoint` waits for `/omnipotence-resume` input when it is pending. yolo does not bypass normal omp tool approval or point-of-risk confirmation.
+the gate-checker extension remains ahead of omnipotence. the next effect is not scheduled while a delivery gate requests another turn. `sleep` uses an internal timer; a failed result post is handled without crashing omp. `breakpoint` waits for `/omnipotence-resume` input when it is pending. yolo does not bypass normal omp tool approval or point-of-risk confirmation. `/omnipotence-stop` still halts when blueprint loading fails, with a notice that `run_halted` hooks from unloaded blueprints are skipped.
 
 source: [index.ts](../omnipotence/index.ts) and [stop-decision.ts](../omnipotence/stop-decision.ts).
 
@@ -218,9 +220,9 @@ in finite modes, the next advance blocks when `turns` is greater than `maxturns`
 
 plan mode does not dispatch process hooks or effects. it reports the first requested effect, or the process output when no effect is needed. a plan breakpoint with `required: true` is reported instead of waiting for a person. in executing modes, only optional breakpoints are auto-approved by yolo and forever; required breakpoints remain waits.
 
-host shutdown stops in-memory timers and closes sqlite. it does not restart a process daemon. the next session lifecycle event reopens state, re-arms durable sleeps, and reviews effect dispatch state.
+`session_shutdown` rejects new operations, stops in-memory timers, waits for accepted operations to finish, and then closes sqlite. it does not restart a process daemon. a new extension instance reopens state; session lifecycle events re-arm durable sleeps and review effect dispatch state.
 
-source: [processes.ts](../omnipotence/processes.ts) and [engine.ts](../omnipotence/engine.ts).
+source: [processes.ts](../omnipotence/processes.ts), [engine.ts](../omnipotence/engine.ts), and [index.ts](../omnipotence/index.ts).
 
 ## factory workflow
 
@@ -242,7 +244,7 @@ source: [factory.ts](../omnipotence/factory.ts), [index.ts](../omnipotence/index
 
 ## standalone cli
 
-the `omnipotence` binary is one-shot. each invocation opens sqlite, performs one operation, prints a result, and closes the store. it does not provide autonomous hidden-turn scheduling; use the omp extension and `/omnipotence-forever` for session-bound continuation.
+the `omnipotence` binary is one-shot. each invocation opens sqlite, performs one operation, prints a result, closes the store, and explicitly exits, even if a timed-out hook still holds resources. it does not provide autonomous hidden-turn scheduling; use the omp extension and `/omnipotence-forever` for session-bound continuation.
 
 commands:
 
@@ -355,27 +357,27 @@ the effective profile merges, in order:
 3. the saved project profile for the current root.
 4. the run profile patch.
 
-merge uses json merge patch: objects merge recursively, arrays and scalars replace, and `null` removes an object field. every saved write creates a numbered profile record and a source hash. a run stores the selected user and project profile version numbers and the complete effective profile, so later profile writes do not change that run.
+merge uses json merge patch: objects merge recursively, arrays and scalars replace, and `null` removes an object field. `profile merge` reads the latest saved document, validates the merge, and writes the next version in one transaction. every saved write creates a numbered profile record and a source hash. a run stores the selected user and project profile version numbers and the complete effective profile, so later profile writes do not change that run.
 
 profiles guide process context only. they do not authorize tools or bypass omp approval.
 
-source: [profiles.ts](../omnipotence/profiles.ts) and [store.ts](../omnipotence/store.ts).
+source: [profiles.ts](../omnipotence/profiles.ts), [store.ts](../omnipotence/store.ts), and [cli.ts](../omnipotence/cli.ts).
 
 ## persistence, sessions, and ownership
 
-the state database uses sqlite schema version `8`. writable opens use wal journaling, full synchronous mode, a 5000 ms busy timeout, and recursive parent-directory creation. tables store runs, sessions, append-only events, effects, profiles, saved profile versions, and blueprints.
+the state database uses sqlite schema version `8`. writable opens use wal journaling, full synchronous mode, a 5000 ms busy timeout, and recursive parent-directory creation. schema creation is serialized in a write transaction. tables store runs, sessions, append-only events, effects, profiles, saved profile versions, and blueprints.
 
-each run has one session binding at most. terminal runs auto-unbind. `session bind` refuses a terminal target or an occupied session unless `--force` is used. force binding fences the occupied run, detaches and halts it, then binds the target. `session unbind` detaches the active run. ownership changes fence the owned root and child runs and clear dispatch markers only for requested effects that have not been dispatched.
+each run has one session binding at most. terminal runs auto-unbind. `session bind` refuses a terminal target; an occupied session requires `--force`. force binding fences the occupied run, detaches and halts it, then binds the target. `session unbind` detaches the active run. ownership changes fence the owned root and child runs and clear dispatch markers only for requested effects that have not been dispatched.
 
-session rebinding and unbinding fail closed when an owned run has an uncertain effect or a requested effect with a dispatch intent or dispatch timestamp. this prevents a second session from guessing whether external work ran.
+session binding changes and unbinding refuse while an affected root has a live lease, including with `--force`. they also fail closed when an owned run has an uncertain effect or a requested effect with a dispatch intent or dispatch timestamp. this prevents a second session from guessing whether external work ran. ownership validation follows only the connected run tree, so a corrupt subprocess edge does not block unrelated trees.
 
-every engine operation claims the root run with a lease. the default lease ttl is `300000` milliseconds and the allowed range is `1` through `3600000` milliseconds. a live unexpired lease owned by another engine returns a conflict. an expired lease can be taken over only when the previous owner is no longer alive. the lease epoch and run fence are checked on every effect operation. stale posts are rejected.
+engine run operations claim the root run with a lease. the default lease ttl is `300000` milliseconds and the allowed range is `1` through `3600000` milliseconds. another owner conflicts while its lease is unexpired or its owner pid is alive. an expired lease is reclaimable only when the owner pid is dead. session ownership changes and repair use the same liveness rule. the lease epoch and run fence are checked on effect operations. stale posts are rejected.
 
 source: [store.ts](../omnipotence/store.ts) and [engine.ts](../omnipotence/engine.ts).
 
 ## recovery and uncertain effects
 
-the extension reviews the active session on `session_start`, `session_switch`, and `session_branch`. it re-arms requested sleeps, leaves breakpoints for a person, and schedules undispatched external effects. a requested effect with `dispatchingat` but no `dispatchedat` has an unknown scheduling result and becomes `uncertain`. a dispatched effect after session restart also becomes `uncertain`. neither case is resent automatically.
+the extension reviews the active session on `session_start`, `session_switch`, and `session_branch`. it clears sleep timers belonging to other sessions, re-arms requested sleeps, leaves breakpoints for a person, and schedules undispatched external effects. sleep result posts and recovery retry lease conflicts after 25 ms, doubling each delay up to a 1 s cap. a requested external effect with `dispatchingat` but no `dispatchedat` has an unknown scheduling result and becomes `uncertain`. an external effect already dispatched when recovery starts also becomes `uncertain`. neither case is resent automatically.
 
 resume behavior is explicit:
 
@@ -390,11 +392,11 @@ source: [index.ts](../omnipotence/index.ts), [engine.ts](../omnipotence/engine.t
 
 ## doctor and repair
 
-`omnipotence doctor` opens the database read-only and checks sqlite integrity, schema version, event hash chains, run and effect projections, session bindings, profile hashes and saved versions, and installed blueprint manifests, files, and registry hashes. it combines database and blueprint issues in one report.
+`omnipotence doctor` opens the database read-only and checks sqlite integrity, schema version, event hash chains, run and effect projections, session bindings, profile hashes and saved versions, and installed blueprint manifests, files, and registry hashes. database checks share one consistent read snapshot. doctor and repair stream event rows rather than loading the entire event table at once. doctor combines database and blueprint issues in one report.
 
 the store opens only schema 8 databases, and creates one when the file is new. any other schema is rejected with no upgrade attempt. opening never replays history, so a store with projection drift still opens for `doctor` to report it and `repair` to fix it.
 
-`omnipotence --dry-run repair` reports the database path without writing. `omnipotence repair` first creates a timestamped `.backup-<time>` copy, verifies event rows, rebuilds run and effect projections from events, rebuilds session bindings, restores current profiles from saved profile versions, appends a repair event, and runs doctor again. repair does not copy or repair blueprint files; they live under the separate blueprint root.
+`omnipotence --dry-run repair` reports the database path without writing. `omnipotence repair` first creates a timestamped `.backup-<time>` copy and verifies integrity and events in a read snapshot. before rebuilding, its write transaction refuses any live lease or an event log changed since verification. it rebuilds run and effect projections from events and session bindings, restores current profiles from saved profile versions, appends repair events, and checks the rebuilt state with doctor. repair does not copy or repair blueprint files; they live under the separate blueprint root.
 
 source: [store.ts](../omnipotence/store.ts) and [cli.ts](../omnipotence/cli.ts).
 

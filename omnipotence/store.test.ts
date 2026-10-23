@@ -588,6 +588,7 @@ describe("authoritative orchestration store", () => {
 			const events = store.events(run.id);
 			expect(events[1]?.type).toBe("lease_claimed");
 			expect(events[1]?.previoushash).toBe(events[0]?.hash);
+			expect(store.releaserun(run.id, "old-engine", epoch)).toBe(true);
 
 			const external = new Database(path);
 			external.query("update runs set lease_epoch = ? where id = ?").run(corruptedepoch, run.id);

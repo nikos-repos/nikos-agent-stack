@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertenginecompatibility, hashcontent, hashfiles } from "./blueprints.ts";
@@ -85,11 +86,27 @@ function hookvalue(
 	});
 }
 
+const importedpathskey = Symbol.for("nikos-agent-stack.blueprint-imports");
+const importstate = globalThis as typeof globalThis & { [importedpathskey]?: Map<string, string> };
+const importedpaths = importstate[importedpathskey] ??= new Map<string, string>();
+
+/**
+ * @cc [label:product] blueprint-import-identity
+ * Once imported, a version directory cannot load different content in this process;
+ * relative dependencies remain cached even when the entry URL changes. Restart to reload it.
+ */
 async function loadentry(
 	installpath: string,
 	contenthash: string,
 	entry: Record<string, unknown>,
 ): Promise<unknown> {
+	const canonicalpath = realpathSync(installpath);
+	const previoushash = importedpaths.get(canonicalpath);
+	if (previoushash !== undefined && previoushash !== contenthash) {
+		throw new Error(`blueprint ${installpath} content changed after import; restart required`);
+	}
+	// Retain the identity even after failure: dependencies may already have been imported.
+	importedpaths.set(canonicalpath, contenthash);
 	const path = stringfield(entry, "entry", "blueprint entry");
 	const exportname = typeof entry.export === "string" ? entry.export : "default";
 	const url = `${pathToFileURL(join(installpath, path)).href}?v=${contenthash}`;

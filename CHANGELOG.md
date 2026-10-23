@@ -6,6 +6,15 @@
 
 - gates: the worktree mutation lease now covers only `edit`, `write`, and `bash` commands that run `rm`, `rmdir`, `unlink`, or `mv` (including `git rm`, `git mv`, and `sh -c 'rm …'`). other `bash` calls run unleased, which removes the source of nearly every lease timeout between agents in one repo. the lease drops at each call's `tool_execution_end`, so denied, blocked, skipped, and backgrounded calls release it too. nothing renews it: it goes stale 30 s after the turn's first leased call, approval prompts included, so a crashed holder stops blocking after 30 s.
 
+### fixed
+
+- stop decisions: ask-questionnaire and omnipotence no longer fail to load in every in-process subagent with `stop decision already installed`, and gate-checker now actually sees their stop decisions. omp gives each extension its own copy of shared modules, so the stop slots now live in one process-wide registry keyed by session id. omnipotence no longer leaks a sqlite connection per subagent.
+- omnipotence: a subprocess whose input fails the child's schema no longer breaks every run in the database. a failing sleep timer no longer crashes omp. sleep timers no longer start turns in another session after `/new`, `/resume` or a fork. concurrent `omnipotence_result` calls no longer fail with "leased by another engine". session rebinding and `repair` refuse while another engine holds a live lease. `/omnipotence-stop` halts even when blueprints fail to load. blueprint install, remove, `profile merge` and config migration are safe against concurrent changes.
+- gates: a lease taken after its call was cancelled is released at once. a subagent is no longer blocked by its parent's lease. a failed acquisition no longer leaves a stuck `lease.init`. verify and complexity commands run without freezing omp and kill their whole process group on timeout. a new prompt after a dropped forced continuation starts a fresh request. oversized or special files and huge untracked trees no longer exhaust memory. background git no longer takes `index.lock`. the ledger and frustration files rotate at 16 MiB, and config saves are atomic.
+- n-code-mode: `ncm` runs off the event loop and honors Esc, contract notices are per session, and the Stop hook no longer passes when a changed file disappears mid-check.
+- observer: a stalled session request body times out with 408 after 2 s instead of holding a request slot, `orca-ide` calls time out after 15 s, and removed subagents no longer accumulate in the viewer cache.
+- advisor install and `token-efficiency/measure.ts` no longer lose or skew data when another omp process writes at the same time.
+
 ## 3.0.0 — 2026-10-04
 
 ### added

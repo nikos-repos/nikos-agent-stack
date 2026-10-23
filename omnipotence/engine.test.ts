@@ -954,7 +954,7 @@ describe("deterministic process engine", () => {
 		store.close();
 	});
 
-	test("parent lookup rejects malformed subprocess envelopes", () => {
+	test("parent lookup isolates malformed envelopes while owned lookup rejects them", () => {
 		const { store, path } = openengine();
 		const createrun = (processid: string) =>
 			store.createrun({
@@ -976,7 +976,8 @@ describe("deterministic process engine", () => {
 		const external = new Database(path);
 		external.query("update effects set input_json = ? where id = ?").run(JSON.stringify({ childrunid: 42 }), malformed.id);
 		external.close();
-		expect(() => store.parentprocesscontext(malformedchild.id)).toThrow("effect malformed input.childrunid: expected string");
+		expect(store.parentprocesscontext(malformedchild.id)).toBeNull();
+		expect(() => store.ownedrunids(parent.id)).toThrow("effect malformed input.childrunid: expected string");
 		store.close();
 	});
 

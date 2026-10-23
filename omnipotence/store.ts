@@ -322,6 +322,12 @@ function leaseowneralive(owner: string): boolean {
 	}
 }
 
+// Keep session transfer, repair and claims aligned: expiry alone cannot evict a live engine.
+function leaseislive(run: Pick<runrecord, "leaseowner" | "leaseexpiresat">, current = Date.now()): boolean {
+	return run.leaseowner !== null &&
+		(run.leaseexpiresat === null || run.leaseexpiresat > current || leaseowneralive(run.leaseowner));
+}
+
 function sha256(value: string): string {
 	return createHash("sha256").update(value).digest("hex");
 }
@@ -667,6 +673,7 @@ interface eventreplay {
 	effects: Map<string, projectionrecord>;
 	leaseepochs: Map<string, number>;
 	claimed: Set<string>;
+	lastid: number;
 }
 
 export interface storeoptions {
@@ -685,11 +692,23 @@ export class orchestrationstore {
 			readonly: options.readonly,
 			strict: true,
 		});
+		this.data.run("pragma busy_timeout = 5000");
 		this.data.run("pragma foreign_keys = on");
 		if (options.readonly) return;
-		this.data.run("pragma journal_mode = wal");
+		const deadline = Date.now() + 5000;
+		for (; ;) {
+			try {
+				this.data.run("pragma journal_mode = wal");
+				break;
+			} catch (error) {
+				// Concurrent WAL transitions can return SQLITE_BUSY without honoring busy_timeout.
+				if (!(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") || Date.now() >= deadline) {
+					throw error;
+				}
+				Bun.sleepSync(10);
+			}
+		}
 		this.data.run("pragma synchronous = full");
-		this.data.run("pragma busy_timeout = 5000");
 		this.migrate();
 	}
 
@@ -706,16 +725,17 @@ export class orchestrationstore {
 			effects: new Map(),
 			leaseepochs: new Map(),
 			claimed: new Set(),
+			lastid: 0,
 		};
 		const claimepochs = new Map<string, number>();
 		try {
-			const events = this.data
-				.query(
-					"select id, run_id, seq, type, payload_json, previous_hash, hash, created_at from events order by run_id, seq",
-				)
-				.all() as eventrow[];
+			// Interrupted Bun iterators finalize their statement; never place one in Database.query's cache.
+			using events = this.data.prepare<eventrow, []>(
+				"select id, run_id, seq, type, payload_json, previous_hash, hash, created_at from events order by run_id, seq",
+			);
 			const previousbyrun = new Map<string, string | null>();
-			for (const event of events) {
+			for (const event of events.iterate()) {
+				replay.lastid = Math.max(replay.lastid, event.id);
 				const previous = previousbyrun.get(event.run_id) ?? null;
 				if (event.previous_hash !== previous) {
 					replay.issues.push(`run ${event.run_id} event ${event.seq} previous hash mismatch`);
@@ -767,14 +787,14 @@ export class orchestrationstore {
 	}
 
 	private migrate(): void {
-		const versionrow = this.data.query("pragma user_version").get() as { user_version: number };
-		if (versionrow.user_version === 8) return;
-		// ponytail: no upgrade ladder; every known store is already at 8. an older one is recreated, not migrated.
-		if (versionrow.user_version !== 0) {
-			throw new Error(`database schema ${versionrow.user_version} is unsupported; expected 8`);
-		}
-		this.data.run(`
-			create table runs (
+		this.transact(() => {
+			const versionrow = this.data.query("pragma user_version").get() as { user_version: number };
+			// ponytail: no upgrade ladder; every known store is already at 8. an older one is recreated, not migrated.
+			if (versionrow.user_version !== 0 && versionrow.user_version !== 8) {
+				throw new Error(`database schema ${versionrow.user_version} is unsupported; expected 8`);
+			}
+			this.data.run(`
+			create table if not exists runs (
 				id text primary key,
 				session_id text,
 				process_id text not null,
@@ -799,11 +819,11 @@ export class orchestrationstore {
 				created_at text not null,
 				updated_at text not null
 			);
-			create table sessions (
+			create table if not exists sessions (
 				session_id text primary key,
 				run_id text not null unique references runs(id) on delete cascade
 			);
-			create table events (
+			create table if not exists events (
 				id integer primary key autoincrement,
 				run_id text not null,
 				seq integer not null,
@@ -814,7 +834,7 @@ export class orchestrationstore {
 				created_at text not null,
 				unique(run_id, seq)
 			);
-			create table effects (
+			create table if not exists effects (
 				id text primary key,
 				run_id text not null,
 				effect_key text not null,
@@ -831,7 +851,7 @@ export class orchestrationstore {
 				updated_at text not null,
 				unique(run_id, effect_key)
 			);
-			create table profiles (
+			create table if not exists profiles (
 				scope text not null,
 				project_root text not null,
 				version integer not null,
@@ -840,7 +860,7 @@ export class orchestrationstore {
 				updated_at text not null,
 				primary key(scope, project_root)
 			);
-			create table profile_versions (
+			create table if not exists profile_versions (
 				scope text not null,
 				project_root text not null,
 				version integer not null,
@@ -849,7 +869,7 @@ export class orchestrationstore {
 				updated_at text not null,
 				primary key(scope, project_root, version)
 			);
-			create table blueprints (
+			create table if not exists blueprints (
 				name text not null,
 				version text not null,
 				source_path text not null,
@@ -861,13 +881,17 @@ export class orchestrationstore {
 				installed_at text not null,
 				primary key(name, version)
 			);
-			create unique index one_active_blueprint on blueprints(name) where active = 1;
+			create unique index if not exists one_active_blueprint on blueprints(name) where active = 1;
 			pragma user_version = 8;
 		`);
+			this.data.run(
+				"create index if not exists subprocess_child on effects(json_extract(input_json, '$.childrunid')) where kind = 'subprocess'",
+			);
+		});
 	}
 
-	private transact<result>(operation: () => result): result {
-		this.data.run("begin immediate");
+	private transact<result>(operation: () => result, readonly = false): result {
+		this.data.run(readonly ? "begin" : "begin immediate");
 		try {
 			const result = operation();
 			this.data.run("commit");
@@ -985,38 +1009,57 @@ export class orchestrationstore {
 		return run;
 	}
 
-	private ownershipgraph(): ownershipgraph {
+	/**
+	 * @cc [label:product] omnipotence-scoped-ownership
+	 * Only the connected ownership tree is validated. Requested subprocesses may lack a persisted child, even after termination.
+	 */
+	private ownershipgraph(runid: string): ownershipgraph {
 		const children = new Map<string, string[]>();
 		const parents = new Map<string, effectrecord>();
-		const rows = this.data
-			.query("select * from effects where kind = 'subprocess' order by created_at, id")
-			.all() as effectrow[];
-		for (const row of rows) {
-			const effect = parseeffect(row);
-			const input = objectrecord(effect.input, `effect ${effect.key} input`);
-			if (typeof input.childrunid !== "string") {
-				throw new Error(`effect ${effect.key} input.childrunid: expected string`);
+		const visited = new Set<string>();
+		const pending = [runid];
+		while (pending.length > 0) {
+			const current = pending.pop()!;
+			if (visited.has(current)) continue;
+			visited.add(current);
+			const incoming = this.data
+				.query(
+					"select distinct run_id from effects where kind = 'subprocess' and json_extract(input_json, '$.childrunid') = ?",
+				)
+				.all(current) as Array<{ run_id: string }>;
+			for (const parent of incoming) pending.push(parent.run_id);
+			const rows = this.data
+				.query("select * from effects where run_id = ? and kind = 'subprocess' order by created_at, id")
+				.all(current) as effectrow[];
+			for (const row of rows) {
+				const effect = parseeffect(row);
+				const input = objectrecord(effect.input, `effect ${effect.key} input`);
+				if (typeof input.childrunid !== "string") {
+					throw new Error(`effect ${effect.key} input.childrunid: expected string`);
+				}
+				if (!this.data.query("select id from runs where id = ?").get(current)) {
+					throw new Error(`subprocess parent run ${current} does not exist`);
+				}
+				if (!this.data.query("select id from runs where id = ?").get(input.childrunid)) {
+					if (effect.status === "requested") continue;
+					throw new Error(`subprocess child run ${input.childrunid} does not exist`);
+				}
+				if (parents.has(input.childrunid)) {
+					throw new Error(`run ${input.childrunid} has ambiguous subprocess parents`);
+				}
+				parents.set(input.childrunid, effect);
+				const siblings = children.get(current) ?? [];
+				siblings.push(input.childrunid);
+				children.set(current, siblings);
+				pending.push(input.childrunid);
 			}
-			const parent = this.getrun(effect.runid);
-			if (!parent) throw new Error(`subprocess parent run ${effect.runid} does not exist`);
-			if (!this.getrun(input.childrunid)) {
-				if (effect.status === "requested" && parent.status === "waiting_effect") continue;
-				throw new Error(`subprocess child run ${input.childrunid} does not exist`);
-			}
-			if (parents.has(input.childrunid)) {
-				throw new Error(`run ${input.childrunid} has ambiguous subprocess parents`);
-			}
-			parents.set(input.childrunid, effect);
-			const siblings = children.get(effect.runid) ?? [];
-			siblings.push(input.childrunid);
-			children.set(effect.runid, siblings);
 		}
 		return { children, parents };
 	}
 
 	private strictownership(runid: string): { rootrunid: string; runids: string[] } {
 		this.requiredrun(runid);
-		const graph = this.ownershipgraph();
+		const graph = this.ownershipgraph(runid);
 		let current = runid;
 		const ancestors = new Set<string>();
 		while (true) {
@@ -1051,7 +1094,7 @@ export class orchestrationstore {
 	}
 
 	parentprocesscontext(childrunid: string): processparent | null {
-		const graph = this.ownershipgraph();
+		const graph = this.ownershipgraph(childrunid);
 		const effect = graph.parents.get(childrunid);
 		if (!effect) return null;
 		const child = this.getrun(childrunid);
@@ -1090,7 +1133,11 @@ export class orchestrationstore {
 	}
 
 	private refenceinside(run: runrecord): runrecord {
-		const ownedruns = this.ownedrunids(run.id).map((runid) => this.requiredrun(runid));
+		const ownership = this.strictownership(run.id);
+		if (leaseislive(this.requiredrun(ownership.rootrunid))) {
+			throw new Error(`run ${ownership.rootrunid} is leased by another engine`);
+		}
+		const ownedruns = ownership.runids.map((runid) => this.requiredrun(runid));
 		const pending = new Map<string, effectrecord[]>();
 		for (const ownedrun of ownedruns) {
 			const effects = this.listeffects(ownedrun.id);
@@ -1236,15 +1283,24 @@ export class orchestrationstore {
 		return rows.map(parseprofile);
 	}
 
-	writeprofile(scope: profilescope, projectroot: string, document: jsonvalue): profilerecord {
+	/**
+	 * @cc [label:product] profile-atomic-update
+	 * An updater observes the latest profile under the write lock. It must be synchronous
+	 * and must not start another store transaction; a thrown error leaves no version behind.
+	 */
+	writeprofile(
+		scope: profilescope,
+		projectroot: string,
+		document: jsonvalue | ((current: profilerecord | null) => jsonvalue),
+	): profilerecord {
 		if (!Object.hasOwn(profilescopes, scope)) throw new TypeError(`profile.scope: unsupported scope ${scope}`);
 		if (scope === "user" && projectroot !== "") throw new TypeError("user profile project root must be empty");
 		if (scope === "project" && projectroot.length === 0) throw new TypeError("project profile root is required");
-		const value = jsonvalueof(document, "profile");
-		const documentjson = stablejson(value);
-		const sourcehash = sha256(documentjson);
 		return this.transact(() => {
 			const current = this.getprofile(scope, projectroot);
+			const value = jsonvalueof(typeof document === "function" ? document(current) : document, "profile");
+			const documentjson = stablejson(value);
+			const sourcehash = sha256(documentjson);
 			const version = (current?.version ?? 0) + 1;
 			const updatedat = now();
 			this.data
@@ -1283,12 +1339,22 @@ export class orchestrationstore {
 		return row ? parseblueprint(row) : null;
 	}
 
-	writeblueprint(input: blueprintinput): blueprintrecord {
+	/**
+	 * @cc [label:product] blueprint-atomic-config
+	 * Config migration observes the latest active blueprint under the write lock.
+	 * The callback must be synchronous and must not start another store transaction.
+	 */
+	writeblueprint(
+		input: blueprintinput,
+		updateconfig?: (active: blueprintrecord | null) => jsonvalue,
+	): blueprintrecord {
 		assertprocessid(input.name);
 		assertversion(input.version, "blueprint.version");
 		const manifest = jsonvalueof(input.manifest, "blueprint.manifest");
-		const config = jsonvalueof(input.config, "blueprint.config");
 		return this.transact(() => {
+			const config = jsonvalueof(updateconfig
+				? updateconfig(this.listblueprints(input.name).find((record) => record.active) ?? null)
+				: input.config, "blueprint.config");
 			if (input.active) this.data.query("update blueprints set active = 0 where name = ?").run(input.name);
 			const installedat = now();
 			this.data
@@ -1334,8 +1400,18 @@ export class orchestrationstore {
 		});
 	}
 
+	/**
+	 * @cc [label:product] blueprint-delete-pin-guard
+	 * A blueprint pinned by a nonterminal run cannot be deleted; the pin check and
+	 * registry deletion share the write lock.
+	 */
 	deleteblueprint(name: string, version: string, replacementversion?: string): boolean {
 		return this.transact(() => {
+			for (const run of this.listruns()) {
+				if (run.blueprintname === name && run.blueprintversion === version && !isterminal(run.status)) {
+					throw new Error(`blueprint ${name}@${version} is pinned by active run ${run.id}`);
+				}
+			}
 			if (replacementversion) {
 				const replacement = this.getblueprint(name, replacementversion);
 				if (!replacement) throw new Error(`blueprint ${name}@${replacementversion} is not installed`);
@@ -1373,14 +1449,13 @@ export class orchestrationstore {
 		return row ? parseeffect(row) : null;
 	}
 
-	private listhookdeliveriesinside(): hookdeliveryrecord[] {
-		const rows = this.data
-			.query(
-				"select id, run_id, seq, type, payload_json, previous_hash, hash, created_at from events where type in ('hook_delivery_pending', 'hook_delivery_failed', 'hook_delivery_completed') order by id",
-			)
-			.all() as eventrow[];
+	private listhookdeliveriesinside(runids: readonly string[]): hookdeliveryrecord[] {
+		if (runids.length === 0) return [];
+		using rows = this.data.prepare<eventrow, string[]>(
+			`select id, run_id, seq, type, payload_json, previous_hash, hash, created_at from events where run_id in (${runids.map(() => "?").join(",")}) and type in ('hook_delivery_pending', 'hook_delivery_failed', 'hook_delivery_completed') order by id`,
+		);
 		const latest = new Map<string, hookdeliveryrecord>();
-		for (const row of rows) {
+		for (const row of rows.iterate(...runids)) {
 			const delivery = parsehookdelivery(row);
 			latest.set(hookdeliverykey(delivery), delivery);
 		}
@@ -1394,20 +1469,17 @@ export class orchestrationstore {
 		>,
 	): hookdeliveryrecord | null {
 		const key = hookdeliverykey(delivery);
-		return this.listhookdeliveriesinside().find((entry) => hookdeliverykey(entry) === key) ?? null;
+		return this.listhookdeliveriesinside([delivery.runid]).find((entry) => hookdeliverykey(entry) === key) ?? null;
 	}
 
 	listhookdeliveries(runid: string, effectid?: string): hookdeliveryrecord[] {
-		return this.listhookdeliveriesinside().filter(
-			(delivery) => delivery.runid === runid && (effectid === undefined || delivery.effectid === effectid),
+		return this.listhookdeliveriesinside([runid]).filter(
+			(delivery) => effectid === undefined || delivery.effectid === effectid,
 		);
 	}
 
 	pendinghookdeliveries(runids: readonly string[]): hookdeliveryrecord[] {
-		const owned = new Set(runids);
-		return this.listhookdeliveriesinside().filter(
-			(delivery) => delivery.state === "pending" && owned.has(delivery.runid),
-		);
+		return this.listhookdeliveriesinside(runids).filter((delivery) => delivery.state === "pending");
 	}
 
 	recordhookdelivery(input: hookdeliveryinput): hookdeliveryrecord {
@@ -1672,11 +1744,8 @@ export class orchestrationstore {
 		return this.transact(() => {
 			const run = this.requiredrun(runid);
 			const current = Date.now();
-			if (run.leaseowner && run.leaseowner !== owner) {
-				const expired = run.leaseexpiresat !== null && run.leaseexpiresat <= current;
-				if (!expired || leaseowneralive(run.leaseowner)) {
-					throw new Error(`run ${runid} is leased by another engine`);
-				}
+			if (run.leaseowner !== owner && leaseislive(run, current)) {
+				throw new Error(`run ${runid} is leased by another engine`);
 			}
 			const expires = current + ttlms;
 			this.data
@@ -1777,7 +1846,16 @@ export class orchestrationstore {
 		return updated;
 	}
 
+	/**
+	 * @cc [label:product] omnipotence-doctor-snapshot
+	 * A report compares events and projections from one read snapshot, including on a readonly connection.
+	 */
 	doctor(): doctorreport {
+		return this.transact(() => this.doctorinside(), true);
+	}
+
+	// repair supplies a verified replay only after locking and checking that its event tail is unchanged.
+	private doctorinside(replay?: eventreplay): doctorreport {
 		const issues: string[] = [];
 		const version = this.data.query("pragma user_version").get() as { user_version: number };
 		if (version.user_version !== 8) {
@@ -1786,17 +1864,19 @@ export class orchestrationstore {
 				issues: [`database schema ${version.user_version} is unsupported; expected 8`],
 			};
 		}
-		const integrity = this.data.query("pragma integrity_check").all() as Array<{ integrity_check: string }>;
-		for (const row of integrity) {
-			if (row.integrity_check !== "ok") issues.push(`sqlite integrity: ${row.integrity_check}`);
+		if (!replay) {
+			using integrity = this.data.prepare<{ integrity_check: string }, []>("pragma integrity_check");
+			for (const row of integrity.iterate()) {
+				if (row.integrity_check !== "ok") issues.push(`sqlite integrity: ${row.integrity_check}`);
+			}
+			replay = this.replayevents();
 		}
-		const replay = this.replayevents();
 		issues.push(...replay.issues);
 
-		const seenruns = new Set<string>();
-		const runrows = this.data.query("select * from runs order by id").all() as runrow[];
-		for (const row of runrows) {
-			seenruns.add(row.id);
+		const runbyid = new Map<string, runrow>();
+		using runrows = this.data.prepare<runrow, []>("select * from runs order by id");
+		for (const row of runrows.iterate()) {
+			runbyid.set(row.id, row);
 			const expected = replay.runs.get(row.id);
 			if (!expected) {
 				issues.push(`run ${row.id} projection has no event record`);
@@ -1817,12 +1897,12 @@ export class orchestrationstore {
 			}
 		}
 		for (const runid of replay.runs.keys()) {
-			if (!seenruns.has(runid)) issues.push(`run ${runid} projection is missing`);
+			if (!runbyid.has(runid)) issues.push(`run ${runid} projection is missing`);
 		}
 
 		const seeneffects = new Set<string>();
-		const effectrows = this.data.query("select * from effects order by id").all() as effectrow[];
-		for (const row of effectrows) {
+		using effectrows = this.data.prepare<effectrow, []>("select * from effects order by id");
+		for (const row of effectrows.iterate()) {
 			seeneffects.add(row.id);
 			const expected = replay.effects.get(row.id);
 			if (!expected) {
@@ -1835,13 +1915,11 @@ export class orchestrationstore {
 			if (!seeneffects.has(effectid)) issues.push(`effect ${effectid} projection is missing`);
 		}
 
-		const runbyid = new Map(runrows.map((row) => [row.id, row]));
-		const sessionrows = this.data.query("select session_id, run_id from sessions order by session_id").all() as Array<{
-			session_id: string;
-			run_id: string;
-		}>;
+		using sessionrows = this.data.prepare<{ session_id: string; run_id: string }, []>(
+			"select session_id, run_id from sessions order by session_id",
+		);
 		const sessionbyrun = new Map<string, string>();
-		for (const binding of sessionrows) {
+		for (const binding of sessionrows.iterate()) {
 			sessionbyrun.set(binding.run_id, binding.session_id);
 			const run = runbyid.get(binding.run_id);
 			if (!run) {
@@ -1857,19 +1935,19 @@ export class orchestrationstore {
 				issues.push(`session ${binding.session_id} points to terminal run ${run.id}`);
 			}
 		}
-		for (const run of runrows) {
+		for (const run of runbyid.values()) {
 			if (!run.session_id || isterminal(run.status)) continue;
 			if (sessionbyrun.get(run.id) !== run.session_id) {
 				issues.push(`run ${run.id} projection session ${run.session_id} has no matching binding`);
 			}
 		}
 
-		const currentprofiles = this.data.query("select * from profiles").all() as profilerow[];
-		const historyprofiles = this.data
-			.query("select * from profile_versions order by scope, project_root, version")
-			.all() as profilerow[];
+		using currentprofiles = this.data.prepare<profilerow, []>("select * from profiles");
+		using historyprofiles = this.data.prepare<profilerow, []>(
+			"select * from profile_versions order by scope, project_root, version",
+		);
 		const latestprofile = new Map<string, profilerow>();
-		for (const history of historyprofiles) {
+		for (const history of historyprofiles.iterate()) {
 			const key = `${history.scope}\u0000${history.project_root}`;
 			latestprofile.set(key, history);
 			if (sha256(history.document_json) !== history.source_hash) {
@@ -1878,7 +1956,7 @@ export class orchestrationstore {
 			}
 		}
 		const currentprofilekeys = new Set<string>();
-		for (const current of currentprofiles) {
+		for (const current of currentprofiles.iterate()) {
 			const key = `${current.scope}\u0000${current.project_root}`;
 			currentprofilekeys.add(key);
 			const retained = latestprofile.get(key);
@@ -1905,21 +1983,38 @@ export class orchestrationstore {
 		return { ok: issues.length === 0, issues };
 	}
 
+	/**
+	 * @cc [label:product] omnipotence-repair-exclusion
+	 * Repair refuses live leases and an event log changed since verification; event verification and integrity checks do not hold the write lock.
+	 */
 	repair(): { backup: string; report: doctorreport } {
 		const backup = `${this.path}.backup-${Date.now()}`;
 		this.data.run(`vacuum into '${backup.replaceAll("'", "''")}'`);
-		const replay = this.replayevents();
+		const replay = this.transact(() => {
+			using integrity = this.data.prepare<{ integrity_check: string }, []>("pragma integrity_check");
+			for (const row of integrity.iterate()) {
+				if (row.integrity_check !== "ok") throw new Error(`repair sqlite integrity: ${row.integrity_check}`);
+			}
+			return this.replayevents();
+		}, true);
 		if (replay.issues.length > 0) {
 			throw new Error(`repair event verification failed: ${replay.issues.join("; ")}`);
 		}
-		let report: doctorreport | undefined;
-		this.transact(() => {
-			const rows = this.data
-				.query("select id, run_id, seq, type, payload_json, previous_hash, hash, created_at from events order by id")
-				.all() as eventrow[];
+		const report = this.transact(() => {
+			const latest = this.data.query("select coalesce(max(id), 0) as id from events").get() as { id: number };
+			if (latest.id !== replay.lastid) throw new Error("event log changed during repair; retry");
+			using leases = this.data.prepare<{ id: string; leaseowner: string; leaseexpiresat: number | null }, []>(
+				"select id, lease_owner as leaseowner, lease_expires_at as leaseexpiresat from runs where lease_owner is not null",
+			);
+			for (const leased of leases.iterate()) {
+				if (leaseislive(leased)) throw new Error(`run ${leased.id} is leased by another engine; repair refused`);
+			}
+			using rows = this.data.prepare<eventrow, []>(
+				"select id, run_id, seq, type, payload_json, previous_hash, hash, created_at from events order by id",
+			);
 			const leaseepochs = new Map(replay.leaseepochs);
-			const current = this.data.query("select id, lease_epoch from runs").all() as Array<{ id: string; lease_epoch: number }>;
-			for (const row of current) {
+			using current = this.data.prepare<{ id: string; lease_epoch: number }, []>("select id, lease_epoch from runs");
+			for (const row of current.iterate()) {
 				if (replay.claimed.has(row.id)) continue;
 				leaseepochs.set(row.id, Math.max(leaseepochs.get(row.id) ?? 0, row.lease_epoch));
 			}
@@ -1940,7 +2035,7 @@ export class orchestrationstore {
 				)
 				.run();
 
-			for (const row of rows) {
+			for (const row of rows.iterate()) {
 				const payloadvalue = parsejson(row.payload_json, `event ${row.run_id}/${row.seq}`);
 				if (isrunprojectionevent(row.type)) {
 					const payload = objectrecord(payloadvalue, "event payload");
@@ -2068,13 +2163,14 @@ export class orchestrationstore {
 						.run(stringfield(payload, "sessionid", "event payload"));
 				}
 			}
-			for (const run of this.data.query("select id from runs order by id").all() as Array<{ id: string }>) {
+			using runrows = this.data.prepare<{ id: string }, []>("select id from runs order by id");
+			for (const run of runrows.iterate()) {
 				this.appendevent(run.id, "repair", { backup });
 			}
-			report = this.doctor();
+			const report = this.doctorinside(replay);
 			if (!report.ok) throw new Error(`repair verification failed: ${report.issues.join("; ")}`);
+			return report;
 		});
-		if (!report) throw new Error("repair verification did not run");
 		return { backup, report };
 	}
 }
