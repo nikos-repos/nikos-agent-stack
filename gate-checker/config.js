@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, resolve as resolvePath } from "node:path";
 import { isText, parseJsonObject } from "./predicates.js";
@@ -92,15 +93,23 @@ export function loadConfig(env = process.env, configPath = CONFIG_PATH) {
   return { level: DEFAULT_LEVEL, verifyCmd: verifyFromEnv, complexityCmd: complexityFromEnv, source: "default" };
 }
 
+/**
+ * @cc [label:product] gate-config-atomic-publication
+ * Concurrent readers see either the previous complete config or the new one;
+ * failed writes leave the previous config intact.
+ */
 export function saveConfig(level, verifyCmd, complexityCmd, configPath = CONFIG_PATH) {
+  const temporary = `${configPath}.${process.pid}.${randomUUID()}.tmp`;
   try {
     mkdirSync(dirname(configPath), { recursive: true });
     const body = { level };
     if (isText(verifyCmd) && verifyCmd) body.verifyCmd = verifyCmd;
     if (isText(complexityCmd) && complexityCmd) body.complexityCmd = complexityCmd;
-    writeFileSync(configPath, `${JSON.stringify(body, null, 2)}\n`, "utf8");
+    writeFileSync(temporary, `${JSON.stringify(body, null, 2)}\n`, "utf8");
+    renameSync(temporary, configPath);
     return { ok: true };
   } catch (error) {
+    try { rmSync(temporary, { force: true }); } catch {}
     return { ok: false, error: String(error) };
   }
 }

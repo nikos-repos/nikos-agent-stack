@@ -1,8 +1,9 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { dirname, resolve as resolvePath } from "node:path";
+import { resolve as resolvePath } from "node:path";
 import { isRecord, isText, nonempty, parseJsonObject } from "./predicates.js";
+import { appendJsonLine, readJsonLines } from "./ledger.js";
 
 export const FRUSTRATION_PATH = process.env.OMP_GATE_FRUSTRATIONS ||
   resolvePath(homedir(), ".omp/gate-checker/frustrations.jsonl");
@@ -107,9 +108,7 @@ export function appendRecord(record, path = FRUSTRATION_PATH, options = {}) {
   try {
     const repoRoot = taxonomyRoot(record, options.repoRoot);
     if (!validStoredRecord(record, repoRoot)) return { ok: false, error: "record must be complete and validated" };
-    const parent = dirname(path);
-    if (!existsSync(parent)) mkdirSync(parent, { recursive: true });
-    appendFileSync(path, `${JSON.stringify(record)}\n`, "utf8");
+    appendJsonLine(record, path, options);
     return { ok: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -117,11 +116,9 @@ export function appendRecord(record, path = FRUSTRATION_PATH, options = {}) {
 }
 
 export function readRecords(path = FRUSTRATION_PATH, options = {}) {
-  try {
-    if (!existsSync(path)) return [];
-    return readFileSync(path, "utf8").split("\n").filter(Boolean).map(parseJsonObject)
-      .filter((record) => isRecord(record) && validStoredRecord(record, taxonomyRoot(record, options.repoRoot)));
-  } catch {
-    return [];
+  const records = [];
+  for (const record of readJsonLines(path)) {
+    if (validStoredRecord(record, taxonomyRoot(record, options.repoRoot))) records.push(record);
   }
+  return records;
 }

@@ -4,27 +4,38 @@ export type StopDecision =
   | undefined;
 
 export type StopEvent = { timestamp?: number; stop_hook_active?: boolean };
-export type StopContext = { cwd: string };
+export type StopContext = { cwd: string; sessionId: string };
 type StopFn = (event: StopEvent, context: StopContext) => Promise<StopDecision> | StopDecision;
 
 export interface stopslot {
-  install: (fn: StopFn) => void;
-  release: () => void;
+  install: (sessionId: string, fn: StopFn) => () => void;
   decide: (event: StopEvent, context: StopContext) => Promise<StopDecision>;
 }
 
+const slotsKey = Symbol.for("nikos-agent-stack.stop-slots");
+const shared = globalThis as typeof globalThis & {
+  [slotsKey]?: Map<string, Map<string, StopFn>>;
+};
+const slots = shared[slotsKey] ??= new Map<string, Map<string, StopFn>>();
+
+/**
+ * @cc [label:architecture] shared-session-stop-slots
+ * Same-process module copies share registrations by owner and session id.
+ * Callers own session lifetimes and release their registration on shutdown.
+ * Releasing a replaced registration cannot remove its successor.
+ */
 export function createstopslot(owner: string): stopslot {
-  let installed: StopFn | null = null;
+  const installed = slots.get(owner) ?? new Map<string, StopFn>();
+  slots.set(owner, installed);
   return {
-    install(fn) {
-      if (installed) throw new Error(`${owner} stop decision already installed`);
-      installed = fn;
-    },
-    release() {
-      installed = null;
+    install(sessionId, fn) {
+      installed.set(sessionId, fn);
+      return () => {
+        if (installed.get(sessionId) === fn) installed.delete(sessionId);
+      };
     },
     async decide(event, context) {
-      return installed ? installed(event, context) : undefined;
+      return installed.get(context.sessionId)?.(event, context);
     },
   };
 }

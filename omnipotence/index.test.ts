@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,14 +7,15 @@ import { join } from "node:path";
 import { blueprintservice } from "./blueprints.ts";
 import activate, { factoryflags, factoryrequestfor, nextsleepdelay, runsentence } from "./index.ts";
 import { orchestrationstore } from "./store.ts";
-import { omnipotenceStop, resetOmnipotenceStop } from "./stop-decision.ts";
+import { omnipotenceStop } from "./stop-decision.ts";
 
 const roots: string[] = [];
+const shutdowns: Array<() => Promise<void>> = [];
 const originaldb = process.env.OMNIPOTENCE_DB;
 const originalblueprints = process.env.OMNIPOTENCE_BLUEPRINTS;
 
-afterEach(() => {
-	resetOmnipotenceStop();
+afterEach(async () => {
+	for (const shutdown of shutdowns.splice(0)) await shutdown();
 	if (originaldb === undefined) delete process.env.OMNIPOTENCE_DB;
 	else process.env.OMNIPOTENCE_DB = originaldb;
 	if (originalblueprints === undefined) delete process.env.OMNIPOTENCE_BLUEPRINTS;
@@ -95,7 +97,7 @@ function fakepi(
 	onentry?: (type: string, data: unknown) => void,
 ) {
 	const handlers = new Map<string, Array<(event: unknown, context: unknown) => unknown>>();
-	const commands = new Map<string, { description: string; handler: (args: unknown, context: unknown) => unknown }>();
+	const commands = new Map<string, { description: string; handler: (args: unknown, context: unknown) => Promise<unknown> }>();
 	const tools = new Map<string, faketool>();
 	const messages: Array<{ message: unknown; options: unknown }> = [];
 	const entries: Array<{ type: string; data: unknown }> = [];
@@ -107,7 +109,7 @@ function fakepi(
 		},
 		registerCommand(
 			name: string,
-			command: { description: string; handler: (args: unknown, context: unknown) => unknown },
+			command: { description: string; handler: (args: unknown, context: unknown) => Promise<unknown> },
 		) {
 			commands.set(name, command);
 		},
@@ -125,8 +127,11 @@ function fakepi(
 		getActiveTools() {
 			return [];
 		},
-		setActiveTools() {},
+		setActiveTools() { },
 	};
+	shutdowns.push(async () => {
+		await fire(handlers, "session_shutdown", { type: "session_shutdown" }, undefined);
+	});
 	return { api, handlers, commands, tools, messages, entries };
 }
 
@@ -152,6 +157,7 @@ function context(
 ) {
 	return {
 		cwd: root,
+		sessionId: sessionid,
 		hasUI: false,
 		sessionManager: {
 			getSessionId() {
@@ -196,10 +202,11 @@ describe("omnipotence omp extension", () => {
 		const fake = fakepi();
 		Reflect.apply(activate, undefined, [fake.api]);
 		const ctx = context("session-command-usage", root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const command = fake.commands.get("omnipotence-forever");
 		if (!command) throw new Error("omnipotence-forever command was not registered");
 		expect(command.description).toBe("start one unbounded native orchestration run");
-		expect(command.handler("", ctx)).rejects.toThrow("usage: /omnipotence-forever <process-id> [json-input]");
+		await rejects(command.handler("", ctx), { message: "usage: /omnipotence-forever <process-id> [json-input]" });
 		await fire(fake.handlers, "session_shutdown", { type: "session_shutdown" }, ctx);
 	});
 	test("registers canonical start commands without a call alias", async () => {
@@ -233,6 +240,7 @@ describe("omnipotence omp extension", () => {
 		Reflect.apply(activate, undefined, [fake.api]);
 		expect(fake.handlers.get("session_stop")).toBeUndefined();
 		const ctx = context("session-inactive", root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const result = await omnipotenceStop({ stop_hook_active: false }, ctx);
 		expect(result).toBeUndefined();
 		expect(fake.messages).toEqual([]);
@@ -252,6 +260,7 @@ describe("omnipotence omp extension", () => {
 		const fake = fakepi();
 		Reflect.apply(activate, undefined, [fake.api]);
 		const ctx = context("session-stop-engine", root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const start = fake.commands.get("omnipotence-forever");
 		const stop = fake.commands.get("omnipotence-stop");
 		if (!start || !stop) throw new Error("omnipotence commands were not registered");
@@ -279,20 +288,22 @@ describe("omnipotence omp extension", () => {
 		const first = fakepi();
 		Reflect.apply(activate, undefined, [first.api]);
 		const owner = context("session-corrupt-controls", root);
+		await fire(first.handlers, "session_start", { type: "session_start" }, owner);
 		const start = first.commands.get("omnipotence");
 		if (!start) throw new Error("omnipotence command was not registered");
 		await start.handler("delivery.extension {}", owner);
 		await fire(first.handlers, "session_shutdown", { type: "session_shutdown" }, owner);
 
-		writeFileSync(
-			join(paths.blueprintroot, "extension-pack", "1.0.0", "processes/extension.ts"),
-			"export default null;\n",
-		);
+		const entrypath = join(paths.blueprintroot, "extension-pack", "1.0.0", "processes/extension.ts");
+		writeFileSync(entrypath, "export default null;\n");
 
 		const second = fakepi();
 		Reflect.apply(activate, undefined, [second.api]);
 		const notifications: unknown[] = [];
 		const context2 = context("session-corrupt-controls", root, notifications);
+		await rejects(fire(second.handlers, "session_start", { type: "session_start" }, context2), {
+			message: "blueprint extension-pack@1.0.0 file processes/extension.ts hash mismatch",
+		});
 		const status = second.commands.get("omnipotence-status");
 		const stop = second.commands.get("omnipotence-stop");
 		const start2 = second.commands.get("omnipotence");
@@ -301,22 +312,25 @@ describe("omnipotence omp extension", () => {
 		const active = store.getsessionrun("session-corrupt-controls");
 		if (!active) throw new Error("expected active corrupt-blueprint run");
 
-		expect(status.handler("", context2)).resolves.toBeUndefined();
+		expect(await status.handler("", context2)).toBeUndefined();
 		expect(String(notifications.at(-1))).toContain("delivery.extension");
 
 		const reason = "operator requested stop";
-		expect(stop.handler(reason, context2)).resolves.toBeUndefined();
+		expect(await stop.handler(reason, context2)).toBeUndefined();
+		const notice = notifications.find((entry) => String(entry).includes("omnipotence blueprint loading failed"));
+		expect(String(notice)).toContain("processes/extension.ts hash mismatch");
+		expect(String(notice)).toContain("run_halted hooks from unloaded blueprints are skipped");
 		expect(store.getrun(active.id)).toMatchObject({
 			status: "halted",
 			blockedreason: reason,
 		});
 
 		notifications.length = 0;
-		expect(status.handler("", context2)).resolves.toBeUndefined();
+		expect(await status.handler("", context2)).toBeUndefined();
 		expect(String(notifications.at(-1))).toBe("no active omnipotence run");
-		expect(start2.handler("delivery.extension {}", context2)).rejects.toThrow(
-			"blueprint extension-pack@1.0.0 file processes/extension.ts hash mismatch",
-		);
+		await rejects(start2.handler("delivery.extension {}", context2), {
+			message: "blueprint extension-pack@1.0.0 file processes/extension.ts hash mismatch",
+		});
 
 		await fire(second.handlers, "session_shutdown", { type: "session_shutdown" }, context2);
 		store.close();
@@ -341,6 +355,7 @@ describe("omnipotence omp extension", () => {
 		});
 		Reflect.apply(activate, undefined, [fake.api]);
 		const ctx = context("session-extension", root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const command = fake.commands.get("omnipotence");
 		if (!command) throw new Error("omnipotence command was not registered");
 		await command.handler("delivery.extension {}", ctx);
@@ -403,6 +418,7 @@ describe("omnipotence omp extension", () => {
 		const fake = fakepi();
 		Reflect.apply(activate, undefined, [fake.api]);
 		const ctx = context("session-forever-chain", root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const command = fake.commands.get("omnipotence-forever");
 		if (!command) throw new Error("omnipotence-forever command was not registered");
 		await command.handler("delivery.forever {}", ctx);
@@ -498,6 +514,7 @@ describe("omnipotence omp extension", () => {
 		const fake = fakepi();
 		Reflect.apply(activate, undefined, [fake.api]);
 		const owner = context("session-result-owner", root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, owner);
 		const command = fake.commands.get("omnipotence");
 		if (!command) throw new Error("omnipotence command was not registered");
 		await command.handler("delivery.extension {}", owner);
@@ -521,12 +538,13 @@ describe("omnipotence omp extension", () => {
 			run: store.getrun(run.id),
 			effect: store.geteffect(run.id, effect.id),
 		};
-		expect(
+		await rejects(
 			tool.execute("call-session-b", post, undefined, undefined, context("session-result-other", root)),
-		).rejects.toThrow("this session has no active omnipotence run");
+			{ message: "this session has no active omnipotence run" },
+		);
 		expect(store.getrun(run.id)).toEqual(before.run);
 		expect(store.geteffect(run.id, effect.id)).toEqual(before.effect);
-		expect(tool.execute("call-session-a", post, undefined, undefined, owner)).resolves.toBeDefined();
+		expect(await tool.execute("call-session-a", post, undefined, undefined, owner)).toBeDefined();
 		expect(store.geteffect(run.id, effect.id)?.status).toBe("resolved_ok");
 		await fire(fake.handlers, "session_shutdown", { type: "session_shutdown" }, owner);
 		store.close();
@@ -543,9 +561,10 @@ describe("omnipotence omp extension", () => {
 		});
 		Reflect.apply(activate, undefined, [fake.api]);
 		const ctx = context("session-send-failure", root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const command = fake.commands.get("omnipotence");
 		if (!command) throw new Error("omnipotence command was not registered");
-		expect(command.handler("delivery.extension {}", ctx)).rejects.toThrow("client rejected hidden turn");
+		await rejects(command.handler("delivery.extension {}", ctx), { message: "client rejected hidden turn" });
 		const store = new orchestrationstore(paths.dbpath);
 		const run = store.getsessionrun("session-send-failure");
 		if (!run) throw new Error("expected failed-schedule run");
@@ -582,9 +601,10 @@ describe("omnipotence omp extension", () => {
 		Reflect.apply(activate, undefined, [fake.api]);
 		const notifications: unknown[] = [];
 		const ctx = context("session-send-terminal-race", root, notifications);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const command = fake.commands.get("omnipotence");
 		if (!command) throw new Error("omnipotence command was not registered");
-		expect(command.handler("delivery.extension {}", ctx)).resolves.toBeUndefined();
+		expect(await command.handler("delivery.extension {}", ctx)).toBeUndefined();
 		expect(fake.messages).toEqual([]);
 		expect(notifications).toEqual([]);
 		const store = new orchestrationstore(paths.dbpath);
@@ -625,6 +645,7 @@ describe("omnipotence omp extension", () => {
 		});
 		Reflect.apply(activate, undefined, [fake.api]);
 		const ctx = context("session-stop-terminal-race", root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const command = fake.commands.get("omnipotence");
 		if (!command) throw new Error("omnipotence command was not registered");
 		await command.handler("delivery.extension {}", ctx);
@@ -682,6 +703,7 @@ describe("omnipotence omp extension", () => {
 		});
 		Reflect.apply(activate, undefined, [fake.api]);
 		const ctx = context("session-sleep", root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const command = fake.commands.get("omnipotence");
 		if (!command) throw new Error("omnipotence command was not registered");
 		const until = new Date(Date.now() + 20).toISOString();
@@ -706,6 +728,7 @@ describe("omnipotence omp extension", () => {
 		const fake = fakepi();
 		Reflect.apply(activate, undefined, [fake.api]);
 		const ctx = context("session-breakpoint-extension", root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const start = fake.commands.get("omnipotence-forever");
 		const resume = fake.commands.get("omnipotence-resume");
 		if (!start || !resume) throw new Error("omnipotence commands were not registered");
@@ -736,6 +759,7 @@ describe("omnipotence omp extension", () => {
 		const first = fakepi();
 		Reflect.apply(activate, undefined, [first.api]);
 		const owner = context("session-restart-safe", root);
+		await fire(first.handlers, "session_start", { type: "session_start" }, owner);
 		const command = first.commands.get("omnipotence-forever");
 		if (!command) throw new Error("omnipotence-forever command was not registered");
 		await command.handler("delivery.forever {}", owner);
@@ -780,6 +804,7 @@ describe("omnipotence omp extension", () => {
 		const first = fakepi();
 		Reflect.apply(activate, undefined, [first.api]);
 		const ctx = context("session-restart", root);
+		await fire(first.handlers, "session_start", { type: "session_start" }, ctx);
 		const command = first.commands.get("omnipotence");
 		if (!command) throw new Error("omnipotence command was not registered");
 		await command.handler("delivery.extension {}", ctx);
@@ -814,6 +839,7 @@ describe("omnipotence omp extension", () => {
 		const first = fakepi();
 		Reflect.apply(activate, undefined, [first.api]);
 		const owner = context("session-restart-concurrent", root);
+		await fire(first.handlers, "session_start", { type: "session_start" }, owner);
 		const start = first.commands.get("omnipotence-forever");
 		if (!start) throw new Error("omnipotence-forever command was not registered");
 		await start.handler("delivery.forever {}", owner);
@@ -836,7 +862,6 @@ describe("omnipotence omp extension", () => {
 		const second = fakepi();
 		const third = fakepi();
 		Reflect.apply(activate, undefined, [second.api]);
-		resetOmnipotenceStop();
 		Reflect.apply(activate, undefined, [third.api]);
 		const restored = context("session-restart-concurrent", root);
 		expect(
@@ -882,6 +907,7 @@ describe("omnipotence omp extension", () => {
 		const first = fakepi();
 		Reflect.apply(activate, undefined, [first.api]);
 		const owner = context("session-sleep-restart", root);
+		await fire(first.handlers, "session_start", { type: "session_start" }, owner);
 		const start = first.commands.get("omnipotence-forever");
 		if (!start) throw new Error("omnipotence-forever command was not registered");
 		const until = new Date(Date.now() + 500).toISOString();
@@ -934,6 +960,7 @@ describe("omnipotence omp extension", () => {
 		const oldsession = "session-sleep-rebind-old";
 		const newsession = "session-sleep-rebind-new";
 		const owner = context(oldsession, root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, owner);
 		const start = fake.commands.get("omnipotence-forever");
 		if (!start) throw new Error("omnipotence-forever command was not registered");
 		const until = new Date(Date.now() + 300).toISOString();
@@ -969,7 +996,10 @@ describe("omnipotence omp extension", () => {
 		const restored = context(newsession, root);
 		await fire(fake.handlers, "session_start", { type: "session_start" }, restored);
 		expect(fake.messages).toEqual([]);
-		await new Promise<void>((resolve) => setTimeout(resolve, 600));
+		// the deadline is 300 ms out; poll so a loaded machine's lease-retry backoff cannot fail the test.
+		for (let waited = 0; completions.length === 0 && waited < 3000; waited += 50) {
+			await new Promise<void>((resolve) => setTimeout(resolve, 50));
+		}
 
 		const after = new orchestrationstore(paths.dbpath);
 		expect(completions).toHaveLength(1);
@@ -1005,6 +1035,7 @@ describe("omnipotence omp extension", () => {
 		Reflect.apply(activate, undefined, [fake.api]);
 		const sessionid = "session-sleep-lease";
 		const ctx = context(sessionid, root);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const start = fake.commands.get("omnipotence-forever");
 		if (!start) throw new Error("omnipotence-forever command was not registered");
 		const until = new Date(Date.now() + 200).toISOString();
@@ -1065,6 +1096,7 @@ describe("omnipotence omp extension", () => {
 		const project = join(root, "my-app");
 		mkdirSync(project, { recursive: true });
 		const ctx = context("session-factory-command", project, notifications);
+		await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
 		const factory = fake.commands.get("factory");
 		const start = fake.commands.get("omnipotence");
 		if (!factory || !start) throw new Error("factory commands were not registered");

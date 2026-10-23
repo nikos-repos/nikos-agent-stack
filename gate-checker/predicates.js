@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 
@@ -262,7 +262,8 @@ export function hashContent(content) {
 }
 export function readSnapshot(path, maxBytes = 2 * 1024 * 1024) {
   try {
-    if (!existsSync(path)) return null;
+    const stat = statSync(path);
+    if (!stat.isFile() || stat.size > maxBytes) return null;
     const content = readFileSync(path, "utf8");
     return content.length > maxBytes ? null : content;
   } catch {

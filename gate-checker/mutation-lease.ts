@@ -38,7 +38,7 @@ type LeaseRecord = {
   error?: string;
 };
 type LeaseScope = { cwd: string; target: string | null };
-type ActiveOperation = { lease: LeaseRecord; toolName: string; target: string | null };
+type ActiveOperation = { lease: LeaseRecord; toolName: string; target: string | null; generation: number };
 type LeaseStatus = { status?: string; stale?: boolean; record?: LeaseRecord | null };
 // a tool call the lease may cover.
 type OperationCall = { toolName: string; toolCallId: string; input: ToolInput; sessionId?: string };
@@ -170,8 +170,11 @@ function resolveLeaseRelation(
  * @cc [label:product] mutation-lease-window
  * edit, write and destructive bash take the worktree lease in tool_call and drop it at their
  * tool_execution_end, which omp emits for every prepared call: finished, backgrounded, denied, blocked or
- * skipped. nothing renews a held lease: it goes stale 30s after the turn's first leased tool_call, approval
- * waits and queued calls included, and the next contender reclaims it. calls of the same turn share the
+ * skipped. a call whose acquisition outlives its tool end or session generation releases it immediately.
+ * a child blocked by an ancestor session's lease proceeds without owning or releasing that lease,
+ * immediately when inspection finds a fresh ancestor holder.
+ * nothing renews a held lease: it goes stale 30s after the turn's first leased tool_call, approval waits
+ * and queued calls included, and the next contender reclaims it. calls of the same generation share the
  * first call's lease without rechecking it, so a turn that runs past 30s can lose exclusivity.
  * deletes: heartbeat timers and async-job polling.
  */
@@ -195,19 +198,27 @@ export function createMutationLease(
       .toLowerCase(),
   );
   const activeOperations = new Map<string, ActiveOperation>();
+  const pendingAcquisitions = new Map<string, { ended: boolean }>();
+  let generation = 0;
+  const releaseRecord = (lease: LeaseRecord, reason: string): boolean => {
+    let released = false;
+    try {
+      released = releaselease(lease);
+      if (!released) released = releaselease(lease);
+    } catch {}
+    ledger.append("lease_released", { ...leasefields(lease), reason, released });
+    return released;
+  };
   const releaseOperation = (toolCallId: string, reason: string): boolean => {
     const operation = activeOperations.get(toolCallId);
     if (!operation) return false;
     activeOperations.delete(toolCallId);
-    if ([...activeOperations.values()].some((other) => other.lease === operation.lease)) return false;
-    let released = false;
-    try {
-      released = releaselease(operation.lease);
-    } catch {}
-    ledger.append("lease_released", { ...leasefields(operation.lease), reason, released });
-    return released;
+    for (const other of activeOperations.values())
+      if (other.lease === operation.lease) return false;
+    return releaseRecord(operation.lease, reason);
   };
   const releaseAllOperations = (reason: string): void => {
+    generation++;
     for (const id of activeOperations.keys()) releaseOperation(id, reason);
   };
   const releaseStaleSessionLease = (
@@ -252,23 +263,49 @@ export function createMutationLease(
       : metadata;
     // every call of one turn reaches tool_call before any of them runs, so a call that overlaps
     // an operation of this turn shares its lease instead of waiting on itself.
-    const shared = activeOperations.values().next().value?.lease;
+    const acquisitionGeneration = generation;
+    let shared: LeaseRecord | undefined;
+    for (const operation of activeOperations.values())
+      if (operation.generation === acquisitionGeneration) {
+        shared = operation.lease;
+        break;
+      }
     let result: LeaseRecord;
     if (shared) result = shared;
     else {
+      try {
+        const status: LeaseStatus = inspectlease({ cwd: scope.cwd });
+        if (
+          status.status === "held" &&
+          status.stale === false &&
+          resolveLeaseRelation(sessionFile, status.record?.session_file) === "parent"
+        )
+          return null;
+      } catch {}
       ledger.append("lease_wait_started", { ...metadata, ts: Date.now() });
+      const pending = { ended: false };
+      pendingAcquisitions.set(event.toolCallId, pending);
       try {
         result = await acquirelease(acquisitionOptions);
       } catch (error) {
         return `mutation lease could not be acquired: ${error instanceof Error ? error.message : String(error)}`;
+      } finally {
+        if (pendingAcquisitions.get(event.toolCallId) === pending) pendingAcquisitions.delete(event.toolCallId);
+      }
+      if (pending.ended || acquisitionGeneration !== generation) {
+        if (result.acquired === true)
+          releaseRecord(result, pending.ended ? "tool_end_before_acquire" : "generation_changed");
+        return null;
       }
       if (result.acquired !== true) {
         const holder = result.record?.session_file ?? null;
+        const relation = resolveLeaseRelation(sessionFile, holder);
+        if (relation === "parent") return null;
         let reason = "";
         try {
           reason = formatleasestatus(result, {
             waited_ms: result.waited_ms ?? 0,
-            relation: resolveLeaseRelation(sessionFile, holder),
+            relation,
             cwd: scope.cwd,
           });
         } catch {}
@@ -277,7 +314,12 @@ export function createMutationLease(
         return reason;
       }
     }
-    activeOperations.set(event.toolCallId, { lease: result, toolName: event.toolName, target: scope.target });
+    activeOperations.set(event.toolCallId, {
+      lease: result,
+      toolName: event.toolName,
+      target: scope.target,
+      generation: acquisitionGeneration,
+    });
     if (shared) return null;
     ledger.append("lease_acquired", { ...leasefields(result), recovered: result.recovered, ts: Date.now() });
     if (result.recovered === true) ledger.append("lease_recovered", { ...leasefields(result), ts: Date.now() });
@@ -361,6 +403,8 @@ export function createMutationLease(
       return scope ? acquireOperation(event, context, scope) : null;
     },
     onToolEnd(event) {
+      const pending = pendingAcquisitions.get(event.toolCallId);
+      if (pending) pending.ended = true;
       releaseOperation(event.toolCallId, event.isError ? "tool_error" : "tool_result");
     },
     releaseAll: releaseAllOperations,

@@ -5,13 +5,14 @@ import { join, resolve as resolvePath } from "node:path";
 import { contentToAdded, diffByLineSet, parseDiffAdditions, isRecord, isText } from "./predicates.js";
 
 const max_buffer = 64 * 1024 * 1024;
-// ponytail: count ceiling on snapshotted baseline dirt; add a byte budget if a few huge dirty files ever matter.
 const max_baseline_paths = 2_000;
+const max_untracked_bytes = 16 * 1024 * 1024;
 const scope_kinds = new Set(["request", "uncommitted", "base", "commit"]);
 
 function git(cwd, args, input) {
   return execFileSync("git", args, {
     cwd, encoding: "utf8", input, timeout: 10_000, maxBuffer: max_buffer,
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
     stdio: ["ignore", "pipe", "pipe"],
   });
 }
@@ -163,6 +164,26 @@ function get_blob(store, hash) {
     throw error;
   }
 }
+
+/**
+ * @cc [label:product] scope-baseline-json-store
+ * Baseline journal payloads share the repository's content-addressed store.
+ */
+export function putbaselineblob(repo_root, json) {
+  const content = JSON.stringify(json);
+  const hash = createHash("sha256").update(content).digest("hex");
+  put_blob(blob_store(repo_root), hash, content);
+  return hash;
+}
+/**
+ * @cc [label:product] scope-baseline-json-load
+ * Invalid hashes, missing blobs and invalid JSON return null for journal recovery.
+ */
+export function getbaselineblob(repo_root, hash) {
+  if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) return null;
+  try { return JSON.parse(get_blob(blob_store(repo_root), hash)); }
+  catch { return null; }
+}
 // what the journal records for one baseline-dirty path: identity, never content.
 function stored(snap) {
   return { exists: snap.exists, hash: snap.hash, binary: snap.binary, untracked: snap.untracked,
@@ -194,8 +215,19 @@ function snapshot(repo_root, path, untracked = false) {
 // baseline dirt is skipped here; the exclusion pass snapshots it once and admits it only when it changed.
 function collect_untracked(repo_root, folder, records, added, baseline_dirty) {
   const raw = git(repo_root, ["ls-files", "--others", "--exclude-standard", "-z", ...path_args(folder)]);
-  for (const path of raw.split("\0").filter(Boolean)) {
-    if (baseline_dirty.has(path)) continue;
+  const paths = raw.split("\0").filter((path) => path && !baseline_dirty.has(path));
+  if (paths.length > max_baseline_paths)
+    throw new Error(`more than ${max_baseline_paths} untracked paths; gitignore generated or scratch trees`);
+  let bytes = 0;
+  for (const path of paths) {
+    try { bytes += lstatSync(resolvePath(repo_root, path)).size; }
+    catch (error) {
+      if (String(error?.code ?? "").toLowerCase() !== "enoent") throw error;
+    }
+    if (bytes > max_untracked_bytes)
+      throw new Error(`more than ${max_untracked_bytes} untracked bytes; gitignore generated or scratch trees`);
+  }
+  for (const path of paths) {
     const current = snapshot(repo_root, path, true);
     const nested = current.directory === true;
     records.set(path, { path, type: nested ? "nested_repo" : "untracked", staged: false, unstaged: true, old_path: null, old_mode: null, new_mode: null, binary: current.binary && !nested, submodule: false });

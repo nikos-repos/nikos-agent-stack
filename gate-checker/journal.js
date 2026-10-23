@@ -5,21 +5,25 @@ export const journal_version = 1;
 /**
  * @typedef {{ status: "idle" | "active" | "terminal" | "recovery_required", reason: string | null,
  *   request_id: string | null, repo_root: string | null, baseline_sha: string | null, baseline_dirty: string[],
- *   baseline_snapshots: object, policy_fingerprint: string | null, continuation: number, failure_hash: string | null,
+ *   baseline_snapshots_hash: string | null, policy_fingerprint: string | null, continuation: number, failure_hash: string | null,
  *   verify_ids: string[], outcome: string | null, release_reason: string | null }} JournalState
  */
 /** @type {JournalState} */
 const idle = {
   status: "idle", reason: null, request_id: null, repo_root: null, baseline_sha: null, baseline_dirty: [],
-  baseline_snapshots: {}, policy_fingerprint: null, continuation: 0, failure_hash: null, verify_ids: [],
+  baseline_snapshots_hash: null, policy_fingerprint: null, continuation: 0, failure_hash: null, verify_ids: [],
   outcome: null, release_reason: null,
 };
 /** @returns {JournalState} */
 const recovery = (reason) => ({ ...idle, status: "recovery_required", reason });
-const objectLike = (value) => isRecord(value) || Array.isArray(value);
 const valid = (event) => isRecord(event) && event.version === journal_version && isText(event.kind) && isText(event.request_id) && event.request_id.length > 0;
 
-/** @returns {JournalState} */
+/**
+ * @cc [label:product] gate.journal-baseline-reference
+ * Active requests require a snapshot-blob hash; legacy inline baselines recover instead of restoring partial evidence.
+ * Completed legacy requests remain terminal under journal version 1.
+ * @returns {JournalState}
+ */
 export function reducejournal(events) {
   let state = idle;
   if (!Array.isArray(events)) return recovery("malformed journal event");
@@ -34,7 +38,7 @@ export function reducejournal(events) {
         status: "active", reason: null, request_id: event.request_id, repo_root: event.repo_root,
         baseline_sha: isText(event.baseline_sha) ? event.baseline_sha : null,
         baseline_dirty: event.baseline_dirty.filter(isText),
-        baseline_snapshots: objectLike(event.baseline_snapshots) ? event.baseline_snapshots : {},
+        baseline_snapshots_hash: isText(event.baseline_snapshots_hash) ? event.baseline_snapshots_hash : null,
         policy_fingerprint: event.policy_fingerprint, continuation: 0, failure_hash: null,
         verify_ids: [], outcome: null, release_reason: null,
       };
@@ -46,10 +50,11 @@ export function reducejournal(events) {
       if (!Number.isInteger(event.continuation) || event.continuation < 1) return recovery("invalid continuation event");
       state = { ...state, continuation: event.continuation, failure_hash: isText(event.failure_hash) ? event.failure_hash : null };
     } else if (event.kind === "repository_bound") {
-      if (!isText(event.repo_root) || !isText(event.baseline_sha) || !Array.isArray(event.baseline_dirty) || !objectLike(event.baseline_snapshots))
+      if (!isText(event.repo_root) || !isText(event.baseline_sha) || !Array.isArray(event.baseline_dirty))
         return recovery("invalid repository binding");
       state = { ...state, repo_root: event.repo_root, baseline_sha: event.baseline_sha,
-        baseline_dirty: event.baseline_dirty.filter(isText), baseline_snapshots: event.baseline_snapshots };
+        baseline_dirty: event.baseline_dirty.filter(isText),
+        baseline_snapshots_hash: isText(event.baseline_snapshots_hash) ? event.baseline_snapshots_hash : null };
     } else if (event.kind === "verify") {
       if (!isText(event.verify_id)) return recovery("invalid verify event");
       state = { ...state, verify_ids: [...state.verify_ids, event.verify_id] };
@@ -59,6 +64,8 @@ export function reducejournal(events) {
         release_reason: isText(event.release_reason) ? event.release_reason : null };
     } else return recovery(`unknown journal event: ${event.kind}`);
   }
+  if (state.status === "active" && !state.baseline_snapshots_hash)
+    return recovery("request baseline snapshot blob is missing; start a fresh request");
   return state;
 }
 

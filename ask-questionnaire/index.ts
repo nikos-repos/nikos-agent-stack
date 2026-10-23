@@ -17,7 +17,7 @@
 // questions the dialog would cut off; answering stays native.
 // ============================================================================
 
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { installQuestionnaireStop } from "./stop-decision.ts";
 import { installFullQuestionReader } from "./full-question.ts";
 
@@ -42,10 +42,20 @@ const QUESTIONNAIRE_READ_TOOLS = new Set([
 
 export default function askQuestionnaire(pi: ExtensionAPI): void {
 	let pending: { owner: string; reason: string } | null = null;
+	let installedSessionId: string | undefined;
+	let releaseStop: (() => void) | undefined;
 	installFullQuestionReader(pi);
 
-	const reset = (): void => {
+	const reset = (_event: unknown, ctx: ExtensionContext): void => {
 		pending = null;
+		const sessionId = ctx.sessionManager.getSessionId();
+		if (sessionId === installedSessionId) return;
+		releaseStop?.();
+		installedSessionId = sessionId;
+		releaseStop = installQuestionnaireStop(sessionId, () => {
+			if (!pending) return undefined;
+			return { continue: true, additionalContext: pending.reason };
+		});
 	};
 
 	pi.registerTool({
@@ -73,11 +83,6 @@ export default function askQuestionnaire(pi: ExtensionAPI): void {
 			pending = { owner, reason: String(params.reason) };
 			return { content: [{ type: "text", text: "questionnaire armed by " + owner }] };
 		},
-	});
-
-	installQuestionnaireStop(() => {
-		if (!pending) return undefined;
-		return { continue: true, additionalContext: pending.reason };
 	});
 
 	// inject the questionnaire guidance before the model call while pending.
@@ -113,4 +118,10 @@ export default function askQuestionnaire(pi: ExtensionAPI): void {
 	pi.on("session_start", reset);
 	pi.on("session_switch", reset);
 	pi.on("session_branch", reset);
+	pi.on("session_shutdown", () => {
+		pending = null;
+		releaseStop?.();
+		releaseStop = undefined;
+		installedSessionId = undefined;
+	});
 }

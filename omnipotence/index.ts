@@ -20,7 +20,8 @@ import { profileservice } from "./profiles.ts";
 import { runlabel, runsentence } from "./status.ts";
 import { orchestrationstore } from "./store.ts";
 import type { effectrecord, runrecord } from "./store.ts";
-import { installOmnipotenceStop, omnipotenceStop, resetOmnipotenceStop } from "./stop-decision.ts";
+import { installOmnipotenceStop, omnipotenceStop } from "./stop-decision.ts";
+import type { StopContext, StopDecision, StopEvent } from "../stop-slot.ts";
 
 // re-exported from the imported bindings, never with a `from` clause: one binding serves both
 // the public surface and this module's own calls, so the two cannot drift apart.
@@ -38,10 +39,6 @@ interface extensioncontext {
 	};
 }
 
-interface sessionstopevent {
-	stop_hook_active: boolean;
-}
-
 interface resultparams {
 	rootrunid: string;
 	runid: string;
@@ -56,7 +53,8 @@ interface resultparams {
 const stateentry = "nikos-agent-stack.omnipotence.state";
 const effectmessage = "nikos-agent-stack.omnipotence.effect";
 const maximumtimerdelay = 2_147_483_647;
-const sleepleaseretrydelay = 25;
+const initialleaseretrydelay = 25;
+const maximumleaseretrydelay = 1_000;
 
 export function nextsleepdelay(deadline: number, current = Date.now()): number {
 	return Math.min(maximumtimerdelay, Math.max(0, deadline - current));
@@ -161,14 +159,51 @@ export default function omnipotence(pi: ExtensionAPI): void {
 		process.env.OMNIPOTENCE_DB ?? join(homedir(), ".omp", "nikos-agent-stack", "omnipotence.sqlite"),
 	);
 	const store = new orchestrationstore(dbpath);
-	const engine = new orchestrationengine(store);
+	try {
+		initialize(pi, store);
+	} catch (error) {
+		store.close();
+		throw error;
+	}
+}
+
+function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
+	let engine = new orchestrationengine(store);
 	const profiles = new profileservice(store);
 	let loaded: Promise<loadsummary> | undefined;
-	const ensureloaded = (): Promise<loadsummary> => (loaded ??= loadactiveblueprints(store, engine));
+	const ensureloaded = (): Promise<loadsummary> => {
+		loaded ??= loadactiveblueprints(store, engine).catch((error) => {
+			loaded = undefined;
+			engine = new orchestrationengine(store);
+			throw error;
+		});
+		return loaded;
+	};
 	let closed = false;
-	const sleeptimers = new Map<string, { timer: Timer; fence: number }>();
+	let activesessionid: string | undefined;
+	let releasestop: (() => void) | undefined;
+	let operations = Promise.resolve();
+	const sleeptimers = new Map<string, { timer: Timer; fence: number; sessionid: string }>();
+	let recoverytimer: Timer | undefined;
+	let recoverygeneration = 0;
+	const logbackground = (error: unknown): void => {
+		console.error("omnipotence background operation failed", error);
+	};
+
+	/**
+	 * @cc [label:architecture] omnipotence-instance-operations
+	 * Engine work, including blueprint registration, must enter through this queue.
+	 * Shutdown rejects new work and drains accepted work before closing the store.
+	 */
+	function serialize<result>(operation: () => result | Promise<result>): Promise<result> {
+		if (closed) return Promise.reject(new Error("omnipotence is shut down"));
+		const pending = operations.then(operation);
+		operations = pending.then(() => { }, () => { });
+		return pending;
+	}
 
 	const appendstate = (result: advanceresult): void => {
+		if (closed || result.run.sessionid !== activesessionid) return;
 		pi.appendEntry(stateentry, {
 			runid: result.run.id,
 			status: result.status,
@@ -176,7 +211,9 @@ export default function omnipotence(pi: ExtensionAPI): void {
 		});
 	};
 	const stale = (result: advanceresult): boolean =>
-		closed || (!isterminal(result.status) && isterminal(store.getrun(result.run.id)?.status));
+		closed ||
+		result.run.sessionid !== activesessionid ||
+		(!isterminal(result.status) && isterminal(store.getrun(result.run.id)?.status));
 	// the one question every dispatch retry path asks: is this effect still worth acting on?
 	const effectstillpending = (rootrunid: string, effect: effectrecord): boolean => {
 		const current = store.geteffect(effect.runid, effect.id);
@@ -198,9 +235,9 @@ export default function omnipotence(pi: ExtensionAPI): void {
 		return run;
 	};
 
-	function schedulesleep(rootrunid: string, effect: effectrecord): boolean {
+	function schedulesleep(rootrunid: string, effect: effectrecord, ownersessionid: string | null): boolean {
 		const existing = sleeptimers.get(effect.id);
-		if (closed || existing?.fence === effect.fence) return false;
+		if (closed || ownersessionid !== activesessionid || existing?.fence === effect.fence) return false;
 		if (existing) clearTimeout(existing.timer);
 		if (!effect.input || typeof effect.input !== "object" || Array.isArray(effect.input)) {
 			throw new Error(`sleep effect ${effect.id} has invalid input`);
@@ -221,22 +258,25 @@ export default function omnipotence(pi: ExtensionAPI): void {
 			}
 		}
 		const deadline = Date.parse(until);
+		let retrydelay = initialleaseretrydelay;
 		const arm = (delay = nextsleepdelay(deadline)): void => {
-			const timer = setTimeout(async () => {
+			if (closed || ownersessionid !== activesessionid) return;
+			const timer = setTimeout(() => {
 				const current = sleeptimers.get(effect.id);
 				if (!current || current.fence !== effect.fence || current.timer !== timer) return;
 				sleeptimers.delete(effect.id);
-				if (closed) return;
+				if (closed || ownersessionid !== activesessionid) return;
 				if (Date.now() < deadline) {
 					arm();
 					return;
 				}
-				await finish();
+				void finish().catch(logbackground);
 			}, delay);
 			timer.unref();
-			sleeptimers.set(effect.id, { timer, fence: effect.fence });
+			sleeptimers.set(effect.id, { timer, fence: effect.fence, sessionid: ownersessionid });
 		};
-		const finish = async (): Promise<void> => {
+		const finish = (): Promise<void> => serialize(async () => {
+			if (closed || ownersessionid !== activesessionid) return;
 			try {
 				const result = await engine.posteffect({
 					rootrunid,
@@ -247,11 +287,10 @@ export default function omnipotence(pi: ExtensionAPI): void {
 					status: "ok",
 					value: null,
 				});
-				if (closed) return;
+				if (closed || result.run.sessionid !== activesessionid) return;
 				schedule(result);
-				if (closed) return;
 			} catch (error) {
-				if (closed) return;
+				if (closed || ownersessionid !== activesessionid) return;
 				const message = errormessage(error);
 				if (/stale .*fence/.test(message)) {
 					const current = store.geteffect(effect.runid, effect.id);
@@ -260,7 +299,8 @@ export default function omnipotence(pi: ExtensionAPI): void {
 				if (message === `run ${rootrunid} is leased by another engine`) {
 					const current = store.geteffect(effect.runid, effect.id);
 					if (current?.fence !== effect.fence) return;
-					arm(sleepleaseretrydelay);
+					arm(retrydelay);
+					retrydelay = Math.min(maximumleaseretrydelay, retrydelay * 2);
 					return;
 				}
 				const blocked = blockrun(rootrunid, message);
@@ -268,14 +308,14 @@ export default function omnipotence(pi: ExtensionAPI): void {
 					pi.appendEntry(stateentry, { runid: blocked.id, status: blocked.status });
 				}
 			}
-		};
+		});
 		arm();
 		if (claimed) store.markeffectdispatched(effect.runid, effect.id, effect.fence);
 		return true;
 	}
 
 	function schedule(result: advanceresult): boolean {
-		if (closed) return false;
+		if (closed || result.run.sessionid !== activesessionid) return false;
 		if (result.status !== "waiting") {
 			appendstate(result);
 			return false;
@@ -283,7 +323,7 @@ export default function omnipotence(pi: ExtensionAPI): void {
 		let scheduled = false;
 		const requested = result.effects.filter((effect) => effect.status === "requested");
 		for (const effect of requested.filter((entry) => entry.kind === "sleep")) {
-			const sleepscheduled = schedulesleep(result.run.id, effect);
+			const sleepscheduled = schedulesleep(result.run.id, effect, result.run.sessionid);
 			scheduled = sleepscheduled || scheduled;
 		}
 		const external = requested.filter((effect) => !iscontrol(effect) && isundispatched(effect));
@@ -375,7 +415,7 @@ export default function omnipotence(pi: ExtensionAPI): void {
 	};
 
 	const startcommand =
-		(command: string, mode: orchestrationmode) => async (args: string, context: extensioncontext) => {
+		(command: string, mode: orchestrationmode) => (args: string, context: extensioncontext) => serialize(async () => {
 			await ensureloaded();
 			const request = commandinput(args, command);
 			const result = await engine.start(
@@ -383,7 +423,7 @@ export default function omnipotence(pi: ExtensionAPI): void {
 			);
 			schedule(result);
 			if (!stale(result)) announce(context, result.run, waiting(result) ? result.effects : undefined);
-		};
+		});
 
 	pi.registerCommand("omnipotence", {
 		description: "start one native orchestration run",
@@ -402,7 +442,7 @@ export default function omnipotence(pi: ExtensionAPI): void {
 	});
 	pi.registerCommand("factory", {
 		description: "start or continue the factory workflow for a project",
-		async handler(args: string, context: extensioncontext) {
+		handler: (args: string, context: extensioncontext) => serialize(async () => {
 			await ensureloaded();
 			const { preview, fresh, target } = factoryflags(args);
 			const request = factoryrequestfor(context.cwd, target);
@@ -443,11 +483,11 @@ export default function omnipotence(pi: ExtensionAPI): void {
 			schedule(result);
 			const opened = `${request.entry.kind} · ${basename(request.projectroot)}`;
 			if (!stale(result)) announce(context, result.run, waiting(result) ? result.effects : undefined, opened);
-		},
+		}),
 	});
 	pi.registerCommand("omnipotence-resume", {
 		description: "resume the active native orchestration run",
-		async handler(args: string, context: extensioncontext) {
+		handler: (args: string, context: extensioncontext) => serialize(async () => {
 			await ensureloaded();
 			const run = store.getsessionrun(sessionid(context));
 			if (!run) throw new Error("this session has no active omnipotence run");
@@ -455,24 +495,32 @@ export default function omnipotence(pi: ExtensionAPI): void {
 			const result = await engine.resume(run.id, text ? commandjson(text, "resume input") : undefined);
 			schedule(result);
 			if (!stale(result)) announce(context, result.run, waiting(result) ? result.effects : undefined);
-		},
+		}),
 	});
 	pi.registerCommand("omnipotence-status", {
 		description: "show the active native orchestration run",
-		async handler(_args: unknown, context: extensioncontext) {
+		handler: (_args: unknown, context: extensioncontext) => serialize(() => {
 			announce(context, store.getsessionrun(sessionid(context)));
-		},
+		}),
 	});
 	pi.registerCommand("omnipotence-stop", {
 		description: "halt the active native orchestration run",
-		async handler(args: string, context: extensioncontext) {
+		handler: (args: string, context: extensioncontext) => serialize(async () => {
+			try {
+				await ensureloaded();
+			} catch (error) {
+				const notice = `omnipotence blueprint loading failed: ${errormessage(error)}; halting anyway; run_halted hooks from unloaded blueprints are skipped`;
+				console.error(notice);
+				say(context, notice);
+			}
 			const run = store.getsessionrun(sessionid(context));
 			if (!run) throw new Error("this session has no active omnipotence run");
 			const reason = args.trim() || "halted by user";
 			const halted = await engine.halt(run.id, reason);
+			if (closed || halted.run.sessionid !== activesessionid) return;
 			pi.appendEntry(stateentry, { runid: halted.run.id, status: halted.run.status });
 			announce(context, halted.run);
-		},
+		}),
 	});
 
 	pi.registerTool({
@@ -480,7 +528,7 @@ export default function omnipotence(pi: ExtensionAPI): void {
 		label: "omnipotence result",
 		description: "post one committed effect result to the active native orchestration run",
 		parameters: resultparameters,
-		async execute(_callid, params, _signal, _onupdate, context) {
+		execute: (_callid, params, _signal, _onupdate, context) => serialize(async () => {
 			await ensureloaded();
 			const post = resultinput(params);
 			const run = store.getsessionrun(sessionid(context));
@@ -491,25 +539,27 @@ export default function omnipotence(pi: ExtensionAPI): void {
 				);
 			}
 			const result = await engine.commiteffect(post);
-			pi.appendEntry(stateentry, {
-				runid: result.run.id,
-				status: `effect_${result.status}`,
-				runstatus: result.run.status,
-			});
+			if (!closed && result.run.sessionid === activesessionid) {
+				pi.appendEntry(stateentry, {
+					runid: result.run.id,
+					status: `effect_${result.status}`,
+					runstatus: result.run.status,
+				});
+			}
 			return {
 				content: [{ type: "text", text: stablejson(jsonvalueof(result)) }],
 				details: result,
 			};
-		},
+		}),
 	});
 
-	installOmnipotenceStop(async (_event: unknown, _context: unknown) => {
-		const event = _event as sessionstopevent;
-		const context = _context as extensioncontext;
-		const run = store.getsessionrun(sessionid(context));
+	const stopdecision = (event: StopEvent, context: StopContext): Promise<StopDecision> => serialize<StopDecision>(async () => {
+		if (closed || context.sessionId !== activesessionid) return;
+		const run = store.getsessionrun(context.sessionId);
 		if (!run) return;
 		await ensureloaded();
 		const result = await engine.advance(run.id);
+		if (closed || result.run.sessionid !== activesessionid) return;
 		if (isterminal(result.status)) {
 			appendstate(result);
 			return;
@@ -550,71 +600,118 @@ export default function omnipotence(pi: ExtensionAPI): void {
 		};
 	});
 
-	const recover = async (_event: unknown, context: extensioncontext): Promise<void> => {
-		const run = store.getsessionrun(sessionid(context));
-		showstatus(context, run);
-		if (!run) return;
-		await ensureloaded();
-		let result: advanceresult;
-		try {
-			result = await engine.advance(run.id);
-		} catch (error) {
-			if (error instanceof Error && error.message === `run ${run.id} is leased by another engine`) return;
-			throw error;
-		}
-		if (result.status !== "waiting") return;
-		let unsafe = false;
-		for (const effect of result.effects) {
-			if (effect.status !== "requested") continue;
-			if (effect.kind === "sleep") {
-				schedulesleep(run.id, effect);
-				continue;
+	const recover = (_event: unknown, context: extensioncontext): Promise<void> => {
+		if (closed) return Promise.resolve();
+		const ownersessionid = sessionid(context);
+		if (activesessionid !== ownersessionid) {
+			releasestop?.();
+			activesessionid = ownersessionid;
+			releasestop = installOmnipotenceStop(ownersessionid, stopdecision);
+			for (const [effectid, entry] of sleeptimers) {
+				if (entry.sessionid === ownersessionid) continue;
+				clearTimeout(entry.timer);
+				sleeptimers.delete(effectid);
 			}
-			if (effect.kind === "breakpoint") continue;
-			if (effect.dispatchingat !== null && effect.dispatchedat === null) {
-				unsafe = true;
-				const reason = `hidden-turn scheduling outcome is unknown for effect ${effect.id}`;
-				await engine.commiteffect({
-					rootrunid: run.id,
-					runid: effect.runid,
-					effectid: effect.id,
-					fence: effect.fence,
-					inputhash: effect.inputhash,
-					status: "uncertain",
-					error: { message: reason },
-				});
-				const current = store.getrun(run.id);
-				const blocked = current?.status === "blocked" ? current : store.transitionrun(run.id, "blocked", null, reason);
-				pi.appendEntry(stateentry, { runid: blocked.id, status: blocked.status });
-				continue;
+		}
+		clearTimeout(recoverytimer);
+		recoverytimer = undefined;
+		const generation = ++recoverygeneration;
+		const iscurrent = (): boolean =>
+			!closed && activesessionid === ownersessionid && recoverygeneration === generation;
+		let retrydelay = initialleaseretrydelay;
+		let unsafeatstart: Set<string> | undefined;
+		const attempt = (): Promise<void> => serialize(async () => {
+			if (!iscurrent()) return;
+			const run = store.getsessionrun(ownersessionid);
+			showstatus(context, run);
+			if (!run) return;
+			if (!unsafeatstart) {
+				unsafeatstart = new Set();
+				for (const ownedrunid of store.ownedrunids(run.id)) {
+					for (const effect of store.listeffects(ownedrunid)) {
+						if (effect.dispatchingat !== null || effect.dispatchedat !== null) unsafeatstart.add(effect.id);
+					}
+				}
 			}
-			if (effect.dispatchedat === null) continue;
-			unsafe = true;
-			await engine.posteffect({
-				rootrunid: run.id,
-				runid: effect.runid,
-				effectid: effect.id,
-				fence: effect.fence,
-				inputhash: effect.inputhash,
-				status: "uncertain",
-				error: { message: "session restarted after effect dispatch" },
-			});
-		}
-		const recovered = store.getrun(run.id);
-		if (!unsafe && recovered && recovered.status !== "blocked" && !isterminal(recovered.status)) {
-			schedule(result);
-		}
-		if (recovered) pi.appendEntry(stateentry, { runid: recovered.id, status: recovered.status });
+			await ensureloaded();
+			if (!iscurrent()) return;
+			try {
+				const result = await engine.advance(run.id);
+				if (!iscurrent() || result.run.sessionid !== activesessionid || result.status !== "waiting") return;
+				let unsafe = false;
+				for (const effect of result.effects) {
+					if (effect.status !== "requested") continue;
+					if (effect.kind === "sleep") {
+						schedulesleep(run.id, effect, result.run.sessionid);
+						continue;
+					}
+					if (effect.kind === "breakpoint") continue;
+					// A competing recovery may have safely dispatched this work while we waited for its lease.
+					if (!unsafeatstart.has(effect.id)) continue;
+					if (effect.dispatchingat !== null && effect.dispatchedat === null) {
+						unsafe = true;
+						const reason = `hidden-turn scheduling outcome is unknown for effect ${effect.id}`;
+						await engine.commiteffect({
+							rootrunid: run.id,
+							runid: effect.runid,
+							effectid: effect.id,
+							fence: effect.fence,
+							inputhash: effect.inputhash,
+							status: "uncertain",
+							error: { message: reason },
+						});
+						if (!iscurrent()) return;
+						const current = store.getrun(run.id);
+						const blocked = current?.status === "blocked" ? current : store.transitionrun(run.id, "blocked", null, reason);
+						pi.appendEntry(stateentry, { runid: blocked.id, status: blocked.status });
+						continue;
+					}
+					if (effect.dispatchedat === null) continue;
+					unsafe = true;
+					await engine.posteffect({
+						rootrunid: run.id,
+						runid: effect.runid,
+						effectid: effect.id,
+						fence: effect.fence,
+						inputhash: effect.inputhash,
+						status: "uncertain",
+						error: { message: "session restarted after effect dispatch" },
+					});
+					if (!iscurrent()) return;
+				}
+				const recovered = store.getrun(run.id);
+				if (!unsafe && recovered && recovered.status !== "blocked" && !isterminal(recovered.status)) {
+					schedule(result);
+				}
+				if (recovered) pi.appendEntry(stateentry, { runid: recovered.id, status: recovered.status });
+			} catch (error) {
+				if (!iscurrent()) return;
+				if (errormessage(error) !== `run ${run.id} is leased by another engine`) throw error;
+				const timer = setTimeout(() => {
+					if (recoverytimer !== timer || !iscurrent()) return;
+					recoverytimer = undefined;
+					void attempt().catch(logbackground);
+				}, retrydelay);
+				timer.unref();
+				recoverytimer = timer;
+				retrydelay = Math.min(maximumleaseretrydelay, retrydelay * 2);
+			}
+		});
+		return attempt();
 	};
 	pi.on("session_start", recover);
 	pi.on("session_switch", recover);
 	pi.on("session_branch", recover);
-	pi.on("session_shutdown", () => {
+	pi.on("session_shutdown", async () => {
 		if (closed) return;
 		closed = true;
+		releasestop?.();
+		releasestop = undefined;
+		clearTimeout(recoverytimer);
+		recoverytimer = undefined;
 		for (const entry of sleeptimers.values()) clearTimeout(entry.timer);
 		sleeptimers.clear();
+		await operations;
 		store.close();
-		resetOmnipotenceStop();
 	});
 }

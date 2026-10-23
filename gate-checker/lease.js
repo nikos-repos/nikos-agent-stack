@@ -203,6 +203,16 @@ function publishInitialization(paths, now) {
     throw error;
   }
 }
+function removeLeaseDirectory(path) {
+  const tombstone = `${path}.${process.pid}.${randomUUID()}.released`;
+  try { renameSync(path, tombstone); }
+  catch (error) {
+    if (String(error?.code ?? "").toLowerCase() === "enoent") return false;
+    throw error;
+  }
+  rmSync(tombstone, { recursive: true, force: true });
+  return true;
+}
 function acquireRecord(options, scope, paths, now, initialization) {
   const claimed = claimInitialization(initialization, paths, options);
   if (!claimed) return null;
@@ -218,15 +228,6 @@ function acquireRecord(options, scope, paths, now, initialization) {
     writeLease(paths.data_path, record, "acquire");
     rmSync(paths.initialization_path, { force: true });
     return record;
-  } catch (error) {
-    const current = readClaim(paths.initialization_path);
-    const stored = readRecord(paths.data_path);
-    if (claimOwned(claimed)
-      && stored.kind === "missing"
-      && sameClaim(current, initialization)) {
-      rmSync(paths.path, { recursive: true, force: true });
-    }
-    throw error;
   } finally {
     releaseClaim(claimed);
   }
@@ -244,8 +245,15 @@ function tryacquirelease(input = {}) {
   mkdirSync(paths.parent, { recursive: true });
   const initialization = publishInitialization(paths, now);
   if (!initialization) return conflictResult(inspectlease({ ...options, scope }), options.cwd);
-  const record = acquireRecord(options, scope, paths, now, initialization);
-  if (record) return { ...record, recovered: false };
+  let record;
+  try {
+    record = acquireRecord(options, scope, paths, now, initialization);
+    if (record) return { ...record, recovered: false };
+  } finally {
+    if (!record
+      && sameClaim(readClaim(paths.initialization_path), initialization)
+      && readRecord(paths.data_path).kind === "missing") removeLeaseDirectory(paths.path);
+  }
   return conflictResult(inspectlease({ ...options, scope }), options.cwd);
 }
 function recoverable(status, scope, options) {
@@ -457,8 +465,7 @@ function reclaimInitialization(expected, scope, options) {
       || !sameClaim(current, claimed.current)
       || age < deadGraceMs(options)
       || processAlive(current.pid)) return false;
-    rmSync(paths.path, { recursive: true, force: true });
-    return true;
+    return removeLeaseDirectory(paths.path);
   } finally {
     releaseClaim(claimed);
   }
@@ -470,8 +477,7 @@ export function releaselease(lease, input = {}) {
   try {
     const current = rereadClaimedLease(claimed, lease);
     if (!current) return false;
-    rmSync(current.path, { recursive: true, force: true });
-    return true;
+    return removeLeaseDirectory(current.path);
   } finally {
     releaseClaim(claimed);
   }
@@ -495,8 +501,7 @@ export function releasestalelease(input = {}, timing = {}) {
     const current = rereadClaimedLease(claimed, lease);
     if (!current) return false;
     if (Math.max(0, nowOf(options) - current.heartbeat_at) < staleMs(options)) return false;
-    rmSync(current.path, { recursive: true, force: true });
-    return true;
+    return removeLeaseDirectory(current.path);
   } finally {
     releaseClaim(claimed);
   }

@@ -213,10 +213,11 @@ pending state is one in-memory `{ owner, reason }` object per loaded extension i
 - `session_start`
 - `session_switch`
 - `session_branch`
+- `session_shutdown`
 
 the value does not persist in a session file, plugin state, or restart. a reload or process restart starts with no pending questionnaire.
 
-the questionnaire module does not register its own `session_stop` handler. it installs one callback in the questionnaire stop slot and exports `questionnaireStop`. `stop-slot.ts` is write-once per owner: a duplicate install throws, `release()` removes the callback, and `decide()` returns `undefined` when no callback is installed.
+the questionnaire module does not register its own `session_stop` handler. it installs a callback for the current session on `session_start`, `session_switch`, and `session_branch`, releases the previous registration when changing sessions, and releases it on `session_shutdown`. it exports `questionnaireStop`. `stop-slot.ts` shares registrations by owner and session id across module copies in one process: a second install replaces that session's callback without throwing. `install()` returns a release function; there is no separate release/reset export, and releasing an old registration cannot remove its replacement. `decide()` returns `undefined` when the requested session has no callback.
 
 gate-checker owns the package `session_stop` handler. at [the current stop chain](../gate-checker/index.ts#L1133), it evaluates completion, then questionnaire, then omnipotence. if completion returns nothing and a questionnaire is pending, the questionnaire decision returns:
 
@@ -229,7 +230,7 @@ gate-checker owns the package `session_stop` handler. at [the current stop chain
 
 omp treats this as one continuation turn. after a successful ask, or when no questionnaire is pending, the questionnaire decision returns nothing. if the completion decision returns a continuation first, the questionnaire decision does not replace it for that stop.
 
-sources: [questionnaire stop installer](../ask-questionnaire/stop-decision.ts#L1-L9), [write-once stop slot](../stop-slot.ts#L1-L29), [questionnaire lifecycle handlers](../ask-questionnaire/index.ts#L140-L143)
+sources: [questionnaire stop installer](../ask-questionnaire/stop-decision.ts), [shared session stop slots](../stop-slot.ts#L10-L40), [questionnaire lifecycle handlers](../ask-questionnaire/index.ts#L49-L59), [shutdown release](../ask-questionnaire/index.ts#L117-L126)
 
 ## configuration
 

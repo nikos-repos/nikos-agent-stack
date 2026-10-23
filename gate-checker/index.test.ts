@@ -33,8 +33,9 @@ process.env.PI_CODING_AGENT_DIR = agentRoot;
 // module-level paths bind at first import, so import only after the isolated env above.
 const gateChecker = (await import("./index.ts")).default;
 const { acquirelease, identity, inspectlease, releaselease, releasestalelease } = await import("./lease.js");
-const { installQuestionnaireStop, resetQuestionnaireStop } = await import("../ask-questionnaire/stop-decision.ts");
-const { installOmnipotenceStop, resetOmnipotenceStop } = await import("../omnipotence/stop-decision.ts");
+const { getbaselineblob } = await import("./scope.js");
+const { installQuestionnaireStop } = await import("../ask-questionnaire/stop-decision.ts");
+const { installOmnipotenceStop } = await import("../omnipotence/stop-decision.ts");
 const boundPaths = [
   (await import("./config.js")).CONFIG_PATH,
   (await import("./ledger.js")).LEDGER_PATH,
@@ -44,9 +45,9 @@ const boundPaths = [
 if (boundPaths.some((path) => !path.startsWith(stateRoot)))
   throw new Error("gate-checker modules were loaded before this file isolated their paths; run it in its own bun test process");
 
+const stopReleases: Array<() => void> = [];
 afterEach(() => {
-  resetQuestionnaireStop();
-  resetOmnipotenceStop();
+  for (const release of stopReleases.splice(0)) release();
 });
 afterAll(() => {
   for (const root of roots.reverse()) rmSync(root, { recursive: true, force: true });
@@ -90,7 +91,7 @@ const harness = (cwd: string, level: string, verifyCmd: string | null = null, le
   const commands: Record<string, (args: string, context: ExtensionContext) => Promise<void> | void> = {};
   const tools: Record<string, RegisteredTool> = {};
   const events: Record<string, EventHandler> = {};
-  type EntryData = Record<string, unknown> & { baseline_snapshots: Record<string, { hash?: string; content?: string }> };
+  type EntryData = Record<string, unknown> & { baseline_snapshots_hash?: string | null };
   const entries: Array<{ customType: string; data: EntryData }> = [];
   const notices: Array<{ message: string; level: string }> = [];
   const statuses: Array<{ key: string; text: string }> = [];
@@ -233,8 +234,10 @@ test("baseline dirt is journaled as hashes and diffed from the blob store", asyn
   writeFileSync(join(cwd, "src/b.ts"), before);
   const probe = harness(cwd, "medium", "true");
   await start(probe);
-  const journaled = probe.entries.find((entry) => entry.data.kind === "request_start")?.data.baseline_snapshots["src/b.ts"];
-  assert(journaled?.hash && !("content" in journaled), "the journal must carry the baseline hash, never the content");
+  const entry = probe.entries.find((entry) => entry.data.kind === "request_start")?.data;
+  assert(entry && typeof entry.baseline_snapshots_hash === "string" && !("baseline_snapshots" in entry), "the journal must carry one baseline blob hash, never the snapshot map");
+  const journaled = getbaselineblob(cwd, entry.baseline_snapshots_hash)?.["src/b.ts"];
+  assert(journaled?.hash && !("content" in journaled), "the baseline blob must carry path hashes, never the content");
   writeFileSync(join(cwd, "src/b.ts"), `${before}// ${"TO" + "DO"}: implement\n`);
   const result = await finish(probe, "updated the file");
   assert(result !== undefined && result.additionalContext.includes("src/b.ts` line 3"), "the line added during the request must be judged");
@@ -483,13 +486,13 @@ test("one turn's destructive calls share the lease from the first tool call to t
 });
 
 test("stop_hook_active reaches the omnipotence stop decision", async () => {
+  const probe = harness(repository(), "off");
   const seen: Array<boolean | undefined> = [];
-  installOmnipotenceStop((event: { stop_hook_active?: boolean }) => {
+  stopReleases.push(installOmnipotenceStop(probe.session.id, (event: { stop_hook_active?: boolean }) => {
     seen.push(event.stop_hook_active);
     if (event.stop_hook_active) return;
     return { decision: "block", reason: "pending effect" };
-  });
-  const probe = harness(repository(), "off");
+  }));
   const active = await probe.handlers.session_stop({ stop_hook_active: true }, probe.context);
   assert(active === undefined && seen[0] === true, "active stop hook must suppress a repeated omnipotence block");
   const inactive = await probe.handlers.session_stop({ stop_hook_active: false }, probe.context);
@@ -499,13 +502,14 @@ test("stop_hook_active reaches the omnipotence stop decision", async () => {
 });
 
 test("the questionnaire stop decision precedes omnipotence", async () => {
-  installQuestionnaireStop(() => ({ continue: true, additionalContext: "questionnaire" }));
-  installOmnipotenceStop(() => ({ continue: true, additionalContext: "omnipotence" }));
   const probe = harness(repository(), "off");
+  const releaseQuestionnaire = installQuestionnaireStop(probe.session.id, () => ({ continue: true, additionalContext: "questionnaire" }));
+  stopReleases.push(releaseQuestionnaire);
+  stopReleases.push(installOmnipotenceStop(probe.session.id, () => ({ continue: true, additionalContext: "omnipotence" })));
   await start(probe);
   const questionnaire = await finish(probe, "waiting");
   assert(questionnaire?.additionalContext === "questionnaire", "questionnaire must precede omnipotence");
-  resetQuestionnaireStop();
+  releaseQuestionnaire();
   const omnipotence = await finish(probe, "waiting");
   assert(omnipotence?.additionalContext === "omnipotence", "omnipotence must run after questionnaire");
 });

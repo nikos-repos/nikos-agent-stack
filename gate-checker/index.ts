@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync, execSync, spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath } from "node:path";
@@ -25,7 +25,7 @@ import {
 } from "./predicates.js";
 import * as ledger from "./ledger.js";
 import { CONFIG_PATH, LEVELS, RULE_FAMILY, describeLevel, loadConfig, policyFor, saveConfig } from "./config.js";
-import { capturebaseline, reporoot, resolvescope } from "./scope.js";
+import { capturebaseline, getbaselineblob, putbaselineblob, reporoot, resolvescope } from "./scope.js";
 import { mergeprovenance, provenancefromdetails, provenancefromevent } from "./provenance.js";
 import { journal_type, journal_version, journalfrombranch } from "./journal.js";
 import { auditscope } from "./risks.js";
@@ -82,7 +82,7 @@ type TurnEvidence = {
   askedUser: boolean;
   wroteFiles: boolean;
   snapshotTags: Set<string>;
-  bashCommands: Array<{ cmd: string; isError: boolean }>;
+  passedTestRunner: boolean;
   subagents: SubagentEvidence[];
   baselineSha: string | null;
   baselineDirty: Set<string>;
@@ -109,7 +109,7 @@ type JournalFields = {
   repo_root?: string | null;
   baseline_sha?: string | null;
   baseline_dirty?: string[];
-  baseline_snapshots?: object;
+  baseline_snapshots_hash?: string | null;
   policy_fingerprint?: string;
   verify_id?: string;
   tree_fingerprint?: string;
@@ -161,7 +161,7 @@ function freshEvidence(): TurnEvidence {
     askedUser: false,
     wroteFiles: false,
     snapshotTags: new Set(),
-    bashCommands: [],
+    passedTestRunner: false,
     subagents: [],
     baselineSha: null,
     baselineDirty: new Set(),
@@ -207,7 +207,7 @@ function claimsTestSuccess(text: string): boolean {
   return TEST_PASS_RE.test(text) || ALL_PASS_RE.test(text);
 }
 function ranTestRunner(ev: TurnEvidence): boolean {
-  return ev.verifyPassed || ev.bashCommands.some((command) => TEST_RUNNER_RE.test(command.cmd) && !command.isError);
+  return ev.verifyPassed || ev.passedTestRunner;
 }
 function reliesOnSubagents(text: string): boolean {
   return SUBAGENT_REFERENCE_RE.test(text);
@@ -371,6 +371,7 @@ function treeStateKey(cwd: string, baselineSha: string | null, touched: Map<stri
         execFileSync("git", args, {
           cwd,
           input,
+          env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
           encoding: "utf-8",
           timeout: 5000,
           maxBuffer: 8 * 1024 * 1024,
@@ -396,29 +397,56 @@ function treeStateKey(cwd: string, baselineSha: string | null, touched: Map<stri
     .map((path) => `${path}:${hashContent(readSnapshot(isAbsolute(path) ? path : resolvePath(cwd, path)) ?? "")}`);
   return parts.length ? hashContent(parts.join("\n")) : unknownState();
 }
-// execSync with an encoding rejects with an Error that carries the child's stdout and stderr as strings.
-function commandOutput(error: unknown): string {
-  const failure = typeof error === "object" && error !== null ? (error as { stdout?: string; stderr?: string; message?: string }) : {};
-  return `${failure.stdout ?? ""}${failure.stderr ?? ""}`.trim() || String(failure.message ?? error);
+const COMMAND_OUTPUT_LIMIT = 64 * 1024;
+function appendCommandTail(previous: Buffer, chunk: Buffer): Buffer {
+  if (chunk.length >= COMMAND_OUTPUT_LIMIT) return Buffer.from(chunk.subarray(-COMMAND_OUTPUT_LIMIT));
+  return Buffer.concat([previous.subarray(Math.max(0, previous.length + chunk.length - COMMAND_OUTPUT_LIMIT)), chunk]);
 }
-function runVerifyGate(cwd: string, command: string): GateFailure | null {
+/**
+ * @cc [label:architecture] gate.command-process-boundary
+ * Gate commands run in POSIX shell process groups; a timed-out group is killed and reaped before a decision returns.
+ * Output capture is capped at 64 KiB per stream, so verbosity cannot turn a successful exit into failure.
+ */
+function runGateCommand(cwd: string, command: string): Promise<{ passed: boolean; stdout: string; output: string }> {
+  const { promise, resolve } = Promise.withResolvers<{ passed: boolean; stdout: string; output: string }>();
+  let child;
   try {
-    execSync(command, {
-      cwd,
-      encoding: "utf-8",
-      timeout: 15 * 60 * 1000,
-      maxBuffer: 32 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return null;
+    child = spawn(command, { cwd, shell: true, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
-    const output = commandOutput(error);
-    return {
-      gate: "verify",
-      rule: "verify_failed",
-      detail: `\`${command}\` exited non-zero. the change is not verified. fix the failure, do not weaken the test.\n   last output:\n   ${output.split("\n").slice(-20).join("\n   ")}`,
-    };
+    resolve({ passed: false, stdout: "", output: String(error) });
+    return promise;
   }
+  let stdout: Buffer = Buffer.alloc(0);
+  let stderr: Buffer = Buffer.alloc(0);
+  let failure: string | null = null;
+  child.stdout.on("data", (chunk: Buffer) => { stdout = appendCommandTail(stdout, chunk); });
+  child.stderr.on("data", (chunk: Buffer) => { stderr = appendCommandTail(stderr, chunk); });
+  child.once("error", (error) => { failure = error.message; });
+  const timer = setTimeout(() => {
+    failure = "command timed out after 15 minutes";
+    if (child.pid)
+      try { process.kill(-child.pid, "SIGKILL"); }
+      catch { child.kill("SIGKILL"); }
+  }, 15 * 60 * 1000);
+  child.once("close", (code, signal) => {
+    clearTimeout(timer);
+    const stdoutText = stdout.toString("utf-8");
+    resolve({
+      passed: code === 0 && failure === null,
+      stdout: stdoutText,
+      output: `${stdoutText}${stderr.toString("utf-8")}`.trim() || failure || `command exited with ${signal ?? code}`,
+    });
+  });
+  return promise;
+}
+async function runVerifyGate(cwd: string, command: string): Promise<GateFailure | null> {
+  const result = await runGateCommand(cwd, command);
+  if (result.passed) return null;
+  return {
+    gate: "verify",
+    rule: "verify_failed",
+    detail: `\`${command}\` exited non-zero. the change is not verified. fix the failure, do not weaken the test.\n   last output:\n   ${result.output.split("\n").slice(-20).join("\n   ")}`,
+  };
 }
 function complexityOutput(output: string): string | null {
   const text = output.trim();
@@ -442,41 +470,32 @@ function complexityOutput(output: string): string | null {
   }
   return text.split("\n").slice(-20).join("\n");
 }
-function runComplexityGate(cwd: string, command: string, changedFiles: Set<string>): GateFailure | null {
+async function runComplexityGate(cwd: string, command: string, changedFiles: Set<string>): Promise<GateFailure | null> {
   const paths = [...changedFiles].sort();
   if (!paths.length) return null;
-  try {
-    const output = execSync(`${command} ${paths.map(shellQuote).join(" ")}`, {
-      cwd,
-      encoding: "utf-8",
-      timeout: 15 * 60 * 1000,
-      maxBuffer: 32 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const detail = complexityOutput(output);
-    return detail
-      ? {
-        gate: "risk",
-        rule: "complexity_failed",
-        severity: "warn",
-        detail: `complexity linter reported findings for changed files:\n   ${detail.replace(/\n/g, "\n   ")}`,
-      }
-      : null;
-  } catch (error) {
-    const output = commandOutput(error);
-    const detail = complexityOutput(output) ?? "linter failed without output";
+  const result = await runGateCommand(cwd, `${command} ${paths.map(shellQuote).join(" ")}`);
+  const detail = complexityOutput(result.passed ? result.stdout : result.output);
+  if (!result.passed)
     return {
       gate: "risk",
       rule: "complexity_failed",
       severity: "warn",
-      detail: `complexity linter could not complete for changed files:\n   ${detail.replace(/\n/g, "\n   ")}`,
+      detail: `complexity linter could not complete for changed files:\n   ${(detail ?? "linter failed without output").replace(/\n/g, "\n   ")}`,
     };
-  }
+  return detail
+    ? {
+      gate: "risk",
+      rule: "complexity_failed",
+      severity: "warn",
+      detail: `complexity linter reported findings for changed files:\n   ${detail.replace(/\n/g, "\n   ")}`,
+    }
+    : null;
 }
 function runCommitGate(cwd: string): GateFailure | null {
   try {
     const dirty = execSync(`${COMMIT_CLEAN_CMD} 2>/dev/null`, {
       cwd,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
       encoding: "utf-8",
       timeout: 5000,
       maxBuffer: 8 * 1024 * 1024,
@@ -509,6 +528,12 @@ const GATE_NUDGE = [
   "",
 ].join("\n");
 
+/**
+ * @cc [label:product] gate.user-prompt-boundary
+ * Only forced continuations share request evidence. A non-slash interactive/RPC prompt submitted while idle supersedes
+ * an open continuation chain before the next agent_start; steering input during a run does not.
+ * Gate subprocess results from superseded requests cannot settle or journal a later request.
+ */
 export default function gateChecker(pi: ExtensionAPI): void {
   let evidence = freshEvidence();
   let continuationCount = 0;
@@ -594,6 +619,10 @@ export default function gateChecker(pi: ExtensionAPI): void {
   });
   const agentEndSchema = pi.zod.object({ willContinue: pi.zod.literal(true).optional() });
   const eventSchema = pi.zod.object({ stop_hook_active: booleanSchema.optional() });
+  const inputSchema = pi.zod.object({
+    text: pi.zod.string(),
+    source: pi.zod.union([pi.zod.literal("interactive"), pi.zod.literal("rpc")]),
+  });
   const policyFingerprint = (): string =>
     hashContent(`${config.level}\n${config.verifyCmd ?? ""}\n${config.complexityCmd ?? ""}`);
   const appendJournal = (kind: string, fields: JournalFields = {}): void => {
@@ -607,6 +636,15 @@ export default function gateChecker(pi: ExtensionAPI): void {
         ts: Date.now(),
       });
     } catch { }
+  };
+  const baselineSnapshotHash = (): string | null => {
+    if (!evidence.repoRoot) return null;
+    try {
+      return putbaselineblob(evidence.repoRoot, evidence.baselineSnapshots);
+    } catch (error) {
+      evidence.baselineError ??= String(error);
+      return null;
+    }
   };
   const bindRepository = (input: ToolInput, context: ExtensionContext): void => {
     if (!requestId || evidence.baselineSha !== null) return;
@@ -622,7 +660,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
         repo_root: baseline.repo_root,
         baseline_sha: baseline.sha,
         baseline_dirty: [...baseline.dirty].sort(),
-        baseline_snapshots: baseline.snapshots,
+        baseline_snapshots_hash: baselineSnapshotHash(),
       });
       try {
         context.ui.setStatus("gate", armingStatus());
@@ -662,10 +700,12 @@ export default function gateChecker(pi: ExtensionAPI): void {
         } catch { }
       return;
     }
+    const snapshots: unknown = state.repo_root ? getbaselineblob(state.repo_root, state.baseline_snapshots_hash) : null;
     if (
       state.policy_fingerprint !== policyFingerprint() ||
       (cwdRoot && cwdRoot !== state.repo_root) ||
-      state.baseline_sha === null
+      state.baseline_sha === null ||
+      snapshots === null || typeof snapshots !== "object" || Array.isArray(snapshots)
     ) {
       forgetRequest("the restored request lacks complete adjudication evidence; start a fresh request");
       try {
@@ -680,7 +720,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
     evidence = freshEvidence();
     for (const [key, answers] of prior) evidence.interrogations.set(key, answers);
     evidence.baselineSha = state.baseline_sha;
-    evidence.baselineSnapshots = state.baseline_snapshots;
+    evidence.baselineSnapshots = snapshots;
     evidence.baselineDirty = new Set(state.baseline_dirty);
     evidence.repoRoot = state.repo_root;
   };
@@ -933,7 +973,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
     };
   };
 
-  const collectDeliveryFailures = (context: ExtensionContext, state: RequestState, failures: GateFailure[]): void => {
+  const collectDeliveryFailures = async (context: ExtensionContext, state: RequestState, failures: GateFailure[]): Promise<void> => {
+    const evaluatedRequestId = requestId;
     if (evidence.ttsrHits.has("no-absolute-home-path")) {
       for (const [path, lines] of state.added) {
         for (const line of lines) {
@@ -969,7 +1010,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
           try {
             context.ui.setStatus("gate", `running verify: ${config.verifyCmd}`);
           } catch { }
-          const failure = runVerifyGate(state.hasGit ? state.gitCwd : state.cwd, config.verifyCmd);
+          const failure = await runVerifyGate(state.hasGit ? state.gitCwd : state.cwd, config.verifyCmd);
+          if (requestId !== evaluatedRequestId) return;
           verifyCache = failure ? null : { key };
           evidence.verifyPassed = !failure;
           if (failure) failures.push(failure);
@@ -998,7 +1040,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
         try {
           context.ui.setStatus("gate", `running complexity: ${config.complexityCmd}`);
         } catch { }
-        const failure = runComplexityGate(state.gitCwd, config.complexityCmd, state.changedFiles);
+        const failure = await runComplexityGate(state.gitCwd, config.complexityCmd, state.changedFiles);
+        if (requestId !== evaluatedRequestId) return;
         if (failure) failures.push(failure);
       }
       if (policy.commit !== "off" && state.hasGit) {
@@ -1129,7 +1172,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
     return { continue: true, additionalContext: formatFailures(blocking) };
   };
 
-  const completionDecision = (context: ExtensionContext): Continuation | void => {
+  const completionDecision = async (context: ExtensionContext): Promise<Continuation | void> => {
+    const evaluatedRequestId = requestId;
     if (!policy.enabled) {
       terminalJournal("skipped_disabled");
       return;
@@ -1146,7 +1190,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
       failures.push({ gate: "journal", rule: "recovery_required", detail: journalRecovery });
     }
     const state = deriveRequestState(context, assistantText, failures);
-    collectDeliveryFailures(context, state, failures);
+    await collectDeliveryFailures(context, state, failures);
+    if (requestId !== evaluatedRequestId) return;
     if (canSkipUserQuestion(evidence.askedUser, state.changedCount, journalRecovery)) {
       terminalJournal("skipped_user_question");
       return;
@@ -1193,6 +1238,13 @@ export default function gateChecker(pi: ExtensionAPI): void {
     const parsed = parseEvent(ttsrSchema, event);
     if (parsed?.rules) for (const rule of parsed.rules) evidence.ttsrHits.add(rule.name);
   });
+  // a new prompt typed while idle replaces a forced-continuation chain omp dropped; steering
+  // messages during a run and slash commands leave the active request alone.
+  pi.on("input", (event, context) => {
+    const parsed = parseEvent(inputSchema, event);
+    if (!parsed || !requestId || continuationCount === 0 || !context.isIdle() || parsed.text.trimStart().startsWith("/")) return;
+    terminalJournal("superseded");
+  });
   pi.on("agent_start", (event, context) => {
     if (!parseEvent(eventSchema, event)) return;
     if (continuationCount > 0) return;
@@ -1209,7 +1261,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       repo_root: baseline.repo_root ?? context.cwd,
       baseline_sha: baseline.sha,
       baseline_dirty: [...baseline.dirty].sort(),
-      baseline_snapshots: baseline.snapshots,
+      baseline_snapshots_hash: baselineSnapshotHash(),
       policy_fingerprint: policyFingerprint(),
     });
     if (baseline.sha === null) {
@@ -1289,8 +1341,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
         }
       }
     }
-    if (parsed.toolName === "bash")
-      evidence.bashCommands.push({ cmd: parsed.input.command ?? "", isError: parsed.isError });
+    if (parsed.toolName === "bash" && !parsed.isError && TEST_RUNNER_RE.test(parsed.input.command ?? ""))
+      evidence.passedTestRunner = true;
     if (parsed.toolName === "task" && !parsed.isError) {
       const records = provenancefromdetails(parsed.details);
       for (const record of records) recordProvenance(record);
@@ -1308,10 +1360,11 @@ export default function gateChecker(pi: ExtensionAPI): void {
   pi.on("session_stop", async (event, context) => {
     const parsed = parseEvent(eventSchema, event);
     if (!parsed) return;
+    const stopContext = { cwd: context.cwd, sessionId: context.sessionManager.getSessionId() };
     return (
-      completionDecision(context) ??
-      (await questionnaireStop(parsed, context)) ??
-      (await omnipotenceStop(parsed, context))
+      (await completionDecision(context)) ??
+      (await questionnaireStop(parsed, stopContext)) ??
+      (await omnipotenceStop(parsed, stopContext))
     );
   });
 }
