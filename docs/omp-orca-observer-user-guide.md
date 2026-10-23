@@ -101,7 +101,7 @@ only granted children appear in the tree. it groups them by root session and par
 
 a child card shows its ID and parent, model role and resolved model, registry status, current-run outcome, lifecycle milestones, sampled activity, live lineage and completeness. a tombstone is marked `hard-killed (tombstone)`. registry states such as `idle`, and sampled activity, are **not proof of a completed or successful run**; use the separate outcome evidence.
 
-`unknown(<reason>)` means omp cannot provide that fact or the evidence is missing, lost or conflicting. it is an explicit uncertainty, not an empty value, success, failure or an inferred workspace. inventory and child completeness separately report `complete`, `partial(<reason>)`, `unknown(<reason>)` or `unavailable(<reason>)`; a missing row in an incomplete inventory is not proof that a child never existed.
+`unknown(<reason>)` means omp cannot provide that fact or the evidence is missing, lost or conflicting. it is an explicit uncertainty, not an empty value, success, failure or an inferred workspace. inventory and child completeness separately report `complete`, `partial(<reason>)`, `unknown(<reason>)` or `unavailable(<reason>)`; a missing row in an incomplete inventory is not proof that a child never existed. when a successful registry listing no longer contains a child, the observer prunes its cached incarnation and outcome evidence.
 
 ### transcripts
 
@@ -137,7 +137,7 @@ source: [routing guidance](../omp-orca-observer/guidance.ts)
 ## accepted limits
 
 - r01 — no in-app child rows or popouts; select children in the viewer tab.
-- r02 — access is tied to the extension lifetime and can end sooner; a restart needs a new grant.
+- r02 — access is tied to the extension lifetime and can end sooner; a restart needs a new grant. the bootstrap `POST /v1/session` body must arrive within a **2 s absolute deadline** or the server returns **408**.
 - r03 — facts omp cannot provide show as `unknown`.
 - r04 — after an omp restart, inventory reads `unknown` until omp restores it.
 - r05 — no replay of missed events, only fresh snapshots.
@@ -151,6 +151,8 @@ source: [routing guidance](../omp-orca-observer/guidance.ts)
 - r14 — an update may disable the observer until it is verified, and loaded sessions keep old code.
 - r15 — no orca panel is built: the viewer tab is the only in-app surface; phone or remote access is only through an operator tunnel approved per use.
 
+source: [session body deadline](../omp-orca-observer/transport.ts#L75-L103), [orca cli timeout](../omp-orca-observer/commands.ts#L12-L16), [registry cache pruning](../omp-orca-observer/stock-source.ts#L291-L297)
+
 ## orca cli topic map — v1.4.217
 
 this map covers all **18 command families** in the tagged reference, separating browser page commands, tabs and capture/diagnostics, and automations, environments and agent hooks. selectors and agent habits are guidance, not additional command families.
@@ -163,7 +165,7 @@ orca-ide tab list --worktree current --json
 orca-ide tab create --url <bootstrap-url> --worktree current --json
 ```
 
-these are extension calls, not extra setup steps. `status` must provide a parseable `result.runtime.appVersion` at or above the floor. on linux, never run bare `orca`: it may be the system screen reader rather than the orca IDE cli.
+these are extension calls, not extra setup steps. each orca cli call has a **15 s timeout** and is killed with `SIGKILL` on expiry. `status` must provide a parseable `result.runtime.appVersion` at or above the floor. on linux, never run bare `orca`: it may be the system screen reader rather than the orca IDE cli.
 
 | command family | observer use | boundary / why other commands are not used |
 |---|---|---|

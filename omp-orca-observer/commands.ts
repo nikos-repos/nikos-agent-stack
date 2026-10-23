@@ -9,9 +9,12 @@ const DEFAULT_TTL_MINUTES = 30;
 async function runOrca(cli: string, args: string[], cwd: string): Promise<unknown> {
   let stdout: string;
   try {
-    ({ stdout } = await execute(cli, args, { cwd, encoding: "utf8" }));
+    ({ stdout } = await execute(cli, args, { cwd, encoding: "utf8", timeout: 15_000, killSignal: "SIGKILL" }));
   } catch (error) {
-    const failure = error as Error & { stderr?: string; stdout?: string };
+    const failure = error as Error & { stderr?: string; stdout?: string; killed?: boolean; signal?: string };
+    if (failure.killed && failure.signal === "SIGKILL") {
+      throw new Error(`orca ${args.slice(0, -1).join(" ")} timed out after 15 s`);
+    }
     const message = failure.stderr?.trim() || failure.stdout?.trim()
       || (error instanceof Error ? error.message : String(error));
     throw new Error(`orca ${args.slice(0, -1).join(" ")} failed: ${message}`);

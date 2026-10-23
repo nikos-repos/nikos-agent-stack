@@ -197,9 +197,10 @@ export function createStockSource(
       const observedAt = new Date().toISOString();
       let inventory: Completeness = { state: "complete" };
       let count = 0;
+      let refs: AgentRef[] | undefined;
       try {
         // Native list copies the full registry before this observer can apply its row cap.
-        const refs = registry.list();
+        refs = registry.list();
         for (const ref of refs) {
           if (ref.kind !== "sub") continue;
           if (!ref.sessionFile) {
@@ -285,6 +286,15 @@ export function createStockSource(
         }
       } catch (error) {
         inventory = { state: "partial", reason: `collection interrupted: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      if (refs) {
+        const present = new Set<string>();
+        for (const ref of refs) present.add(ref.id);
+        for (const id of incarnations.keys()) {
+          if (present.has(id)) continue;
+          incarnations.delete(id);
+          outcomes.forget(id);
+        }
       }
       return { rootSession: { known: true, value: rootSessionFile }, inventory, rows };
     },

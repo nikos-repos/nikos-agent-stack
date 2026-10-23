@@ -16,7 +16,8 @@ import {
  * Snapshot collection and native reads require request-time authorization. The read callback owns its
  * native handle and must close it when the supplied signal aborts.
  * @cc [label:ceiling] transport-request-limit
- * The 16 limit counts concurrent in-flight requests; idle keep-alive sockets are not counted and are closed by Bun.serve's default 10 s idle timeout.
+ * The 16 limit counts concurrent in-flight requests; session bodies have a 2 s absolute deadline.
+ * Idle keep-alive sockets are not counted and are closed by Bun.serve's default 10 s idle timeout.
  * until: Bun.serve exposes an open-connection count or connection hook.
  */
 export async function serve(options: ServeOptions): Promise<Endpoint> {
@@ -77,9 +78,16 @@ export async function serve(options: ServeOptions): Promise<Endpoint> {
       let body = "";
       let bytes = 0;
       const decoder = new TextDecoder();
+      const { promise: expired, resolve: expire } = Promise.withResolvers<null>();
+      const timer = setTimeout(() => expire(null), 2000);
       try {
         while (true) {
-          const { done, value } = await reader.read();
+          const chunk = await Promise.race([reader.read(), expired]);
+          if (chunk === null) {
+            await reader.cancel();
+            return new Response("Request Timeout", { status: 408, headers });
+          }
+          const { done, value } = chunk;
           if (done) break;
           bytes += value.byteLength;
           if (bytes > 1024) {
@@ -90,6 +98,7 @@ export async function serve(options: ServeOptions): Promise<Endpoint> {
         }
         body += decoder.decode();
       } finally {
+        clearTimeout(timer);
         reader.releaseLock();
       }
       let code: unknown;
