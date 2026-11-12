@@ -14,6 +14,7 @@
 - n-code-mode: `ncm` runs off the event loop and honors Esc, contract notices are per session, and the Stop hook no longer passes when a changed file disappears mid-check.
 - observer: a stalled session request body times out with 408 after 2 s instead of holding a request slot, `orca-ide` calls time out after 15 s, and removed subagents no longer accumulate in the viewer cache.
 - advisor install and `token-efficiency/measure.ts` no longer lose or skew data when another omp process writes at the same time.
+- ask: `ask` works again in interactive sessions. omp 18.x replaced the native `questions` schema with one `html` form, but `ask-questionnaire` still re-registered `ask` and read `params.questions`, so every call failed with `undefined is not an object (evaluating 'params.questions.map')` before the dialog opened. the full-question reader is removed: the native html form dialog paginates long content, and the transcript shows the native ask card again.
 
 ## 3.0.0 — 2026-10-04
 
