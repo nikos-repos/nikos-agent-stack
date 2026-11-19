@@ -6,11 +6,11 @@
 // parses a syntax tree and never judges prose; the review skill does the judging.
 
 // @cc [label:architecture] stdlib-only
-// ncm.ts imports node builtins only. a runtime dependency MUST NOT be added to the checker.
+// ncm.ts has no runtime imports other than node builtins. a runtime dependency MUST NOT be added to the checker.
 // deletes: an install step, a lockfile entry, and a supply-chain read for the checker.
 
 // @cc [label:architecture] deep-module
-// ncm.ts is the whole checker. it exports scan, runcli, and version with their result types; every other function stays private. scan and runcli are async and accept an optional AbortSignal; cancellation rejects rather than returning findings or a CLI status. a new check goes inside parsefile or scan, never into a new module or a new export.
+// ncm.ts owns contract discovery, validation, CLI output, and the tool's target rule. scan and runcli accept an optional AbortSignal; cancellation rejects rather than returning findings or a CLI status.
 // deletes: a module split, the imports and re-exports between the pieces, and callers or tests pinned to internals.
 
 import { execFile } from "node:child_process";
@@ -32,6 +32,27 @@ const blockdecoration = /^\s*\*+(?!\/)\s?/u;
 const closers: Record<string, string> = { '"""': '"""', "'''": "'''", "<!--": "-->" };
 const knownlabels = { product: true, security: true, architecture: true, ceiling: true } as const;
 type label = keyof typeof knownlabels;
+
+type command = "check" | "list" | "ledger";
+const targethelp = 'expected a command and one or more non-empty paths: {"command":"check","paths":["src/file.ts"]}; use ["."] for the current directory.';
+
+function iscommand(value: unknown): value is command {
+	return value === "check" || value === "list" || value === "ledger";
+}
+
+/**
+ * @cc [label:product] ncm.target
+ * tool calls must name their scan scope explicitly; only the standalone CLI may default to the current directory.
+ * deletes: the tool's implicit cwd scan.
+ */
+export function admit(args: unknown): { ok: true; command: command; paths: string[] } | { ok: false; reason: string } {
+	const { command, paths } = (args ?? {}) as { command?: unknown; paths?: unknown };
+	if (!iscommand(command) || !Array.isArray(paths) || !paths.length) return { ok: false, reason: targethelp };
+	for (const path of paths) {
+		if (typeof path !== "string" || !path.length) return { ok: false, reason: targethelp };
+	}
+	return { ok: true, command, paths };
+}
 
 export interface contract {
 	file: string;
@@ -137,9 +158,17 @@ function parsefile(file: string, source: string): Pick<scanresult, "contracts" |
 
 const exec = promisify(execFile);
 
+function gitEnv(): NodeJS.ProcessEnv {
+	const env = { ...process.env };
+	for (const key of Object.keys(env)) {
+		if (key.startsWith("GIT_TRACE") || ["GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"].includes(key)) delete env[key];
+	}
+	return env;
+}
+
 async function git(args: string[], cwd: string, signal?: AbortSignal): Promise<string> {
 	signal?.throwIfAborted();
-	const { stdout } = await exec("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, signal, timeout: 10_000 });
+	const { stdout } = await exec("git", args, { cwd, env: gitEnv(), encoding: "utf8", maxBuffer: 64 * 1024 * 1024, signal, timeout: 10_000 });
 	return stdout;
 }
 
@@ -161,10 +190,15 @@ async function repository(target: string, signal?: AbortSignal): Promise<{ start
 // text files under pathspec that mention @cc: tracked plus untracked-and-not-ignored, the way a
 // review sees the tree. git does the sniffing, skips binaries, and never enters a nested repository.
 async function candidates(root: string, pathspec: string, signal?: AbortSignal): Promise<string[]> {
+	signal?.throwIfAborted();
 	try {
-		return (await git(["grep", "-I", "-l", "-z", "--untracked", "-e", "@cc", "--", pathspec], root, signal)).split("\0").filter(Boolean);
+		const { stdout, stderr } = await exec("git", ["grep", "-I", "-l", "-z", "--untracked", "-e", "@cc", "--", pathspec], {
+			cwd: root, env: gitEnv(), encoding: "utf8", maxBuffer: 64 * 1024 * 1024, signal, timeout: 10_000,
+		});
+		if (stderr) throw new Error(stderr.trim());
+		return stdout.split("\0").filter(Boolean);
 	} catch (cause) {
-		if (cause instanceof Error && "code" in cause && cause.code === 1) return [];
+		if (cause instanceof Error && "code" in cause && cause.code === 1 && "stderr" in cause && !cause.stderr) return [];
 		throw cause;
 	}
 }
@@ -177,14 +211,19 @@ async function candidates(root: string, pathspec: string, signal?: AbortSignal):
 // @cc [label:product] scoped-duplicates
 // a scan whose path holds a CONTRACTS file still checks its ids against every CONTRACTS file
 // in the repository, and reports each collision on the in-scope side.
+
+/** scan one git target; a failed scan rejects rather than looking like a clean result. */
 export async function scan(target = ".", signal?: AbortSignal): Promise<scanresult> {
 	signal?.throwIfAborted();
 	const { start, root } = await repository(target, signal);
-	const pathspec = relative(root, start) || ".";
+	return scanpath(root, relative(root, start) || ".", signal);
+}
+
+async function scanpath(root: string, pathspec: string, signal?: AbortSignal): Promise<scanresult> {
 
 	const result: scanresult = { contracts: [], findings: [], files: 0 };
 	const scoped = new Map<string, contract[]>();
-	for (const file of await candidates(root, pathspec, signal)) {
+	for (const file of await candidates(root, `:(literal)${pathspec}`, signal)) {
 		const extension = extname(file).toLowerCase();
 		if (extension === ".md" || extension === ".markdown") continue;
 		const parsed = parsefile(file, await readFile(resolve(root, file), { encoding: "utf8", signal }));
@@ -249,14 +288,15 @@ async function list(targets: readonly string[], signal?: AbortSignal): Promise<c
 }
 
 const usage = `ncm commands:
-  check [path]    validate every @cc block under path (default: the current directory)
-  list <path>...  list contracts governing each path (one or more paths required)
-  ledger [path]   list every ceiling under path with its until: condition
+  check [path...]   validate every @cc block under each path (default: the current directory)
+  list <path>...    list contracts governing each path (one or more paths required)
+  ledger [path...]  list every ceiling under each path with its until: condition
 
 paths print relative to the repository root.
 exit codes: 0 clean, 1 findings, 2 usage or environment error
 global flags: --help --version`;
 
+/** check and ledger visit explicit targets in order; scan errors take precedence over check findings. */
 export async function runcli(args: readonly string[], write: (text: string) => void = console.log, error: (text: string) => void = console.error, signal?: AbortSignal): Promise<number> {
 	signal?.throwIfAborted();
 	if (args.includes("--help")) {
@@ -268,38 +308,69 @@ export async function runcli(args: readonly string[], write: (text: string) => v
 		return 0;
 	}
 	const [command, ...paths] = args;
-	if ((command !== "check" && command !== "list" && command !== "ledger") || (command === "list" ? !paths.length : paths.length > 1)) {
+	if (!iscommand(command) || (command === "list" && !paths.length)) {
 		error(usage);
 		return 2;
 	}
-	let result: scanresult;
-	try {
-		if (command === "list") {
+	if (command === "list") {
+		try {
 			const contracts = await list(paths, signal);
 			for (const item of contracts) write(`${item.file}:${item.line}\t${item.label ?? "-"}\t${item.id}\t${item.prose.filter(Boolean).join(" ")}`);
 			write(`ncm: ${contracts.length} contracts apply to ${paths.length} paths`);
 			return 0;
+		} catch (cause) {
+			signal?.throwIfAborted();
+			error(`ncm: ${cause instanceof Error ? cause.message : String(cause)}`);
+			return 2;
 		}
-		result = await scan(paths[0] ?? ".", signal);
-	} catch (cause) {
-		signal?.throwIfAborted();
-		error(`ncm: ${cause instanceof Error ? cause.message : String(cause)}`);
-		return 2;
 	}
-	if (command === "ledger") {
-		const ceilings = result.contracts.filter((item) => item.label === "ceiling");
-		for (const item of ceilings) write(`${item.file}:${item.line}\t${item.id}\tuntil: ${item.trailer ?? "(missing)"}`);
-		write(`ncm: ${ceilings.length} ceilings in ${new Set(ceilings.map((item) => item.file)).size} files`);
-		return 0;
+
+	let status = 0;
+	const explicit = paths.length > 0;
+	for (const target of explicit ? paths : ["."]) {
+		let scope = target;
+		let result: scanresult;
+		try {
+			const { start, root } = await repository(target, signal);
+			scope = relative(root, start) || ".";
+			result = await scanpath(root, scope, signal);
+		} catch (cause) {
+			signal?.throwIfAborted();
+			const message = cause instanceof Error ? cause.message : String(cause);
+			error(explicit ? `ncm: could not scan ${scope}: ${message}` : `ncm: ${message}`);
+			status = 2;
+			continue;
+		}
+		const prefix = explicit ? `${scope}: ` : "";
+		if (command === "ledger") {
+			const files = new Set<string>();
+			let ceilings = 0;
+			for (const item of result.contracts) {
+				if (item.label !== "ceiling") continue;
+				write(`${item.file}:${item.line}\t${item.id}\tuntil: ${item.trailer ?? "(missing)"}`);
+				files.add(item.file);
+				ceilings++;
+			}
+			write(`ncm: ${prefix}${ceilings} ceilings in ${files.size} files`);
+		} else if (result.findings.length) {
+			let previous: string | undefined;
+			let files = 0;
+			for (const item of result.findings) {
+				write(`${item.file}:${item.line}: ${item.message}`);
+				if (item.file !== previous) {
+					files++;
+					previous = item.file;
+				}
+			}
+			write(`ncm: ${prefix}${result.findings.length} findings in ${files} files`);
+			if (status === 0) status = 1;
+		} else {
+			let ceilings = 0;
+			for (const item of result.contracts) if (item.label === "ceiling") ceilings++;
+			write(`ncm: clean. ${prefix}${result.contracts.length} contracts in ${result.files} files (${ceilings} ceilings)`);
+		}
 	}
-	for (const item of result.findings) write(`${item.file}:${item.line}: ${item.message}`);
-	if (result.findings.length) {
-		write(`ncm: ${result.findings.length} findings in ${new Set(result.findings.map((item) => item.file)).size} files`);
-		return 1;
-	}
-	const ceilings = result.contracts.filter((item) => item.label === "ceiling").length;
-	write(`ncm: clean. ${result.contracts.length} contracts in ${result.files} files (${ceilings} ceilings)`);
-	return 0;
+	return status;
 }
 
 if (import.meta.main) process.exitCode = await runcli(process.argv.slice(2));

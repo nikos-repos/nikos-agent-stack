@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runcli, scan, version } from "./ncm.ts";
+import { admit, runcli, scan, version } from "./ncm.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ncm = resolve(here, "ncm.ts");
@@ -143,16 +143,41 @@ describe("n-code-mode checker", () => {
 		const root = fixture();
 		const plain = mkdtempSync(resolve(tmpdir(), "ncm-plain-"));
 		try {
-			const check = spawnSync("bun", [ncm, "check", root], { encoding: "utf8" });
+			const check = spawnSync("bun", [ncm, "check"], { cwd: root, encoding: "utf8" });
 			expect(check.status).toBe(1);
 			expect(check.stdout).toContain("src/c.cs:1: ceiling single-series");
 			expect(check.stdout.trim().split("\n").pop()).toBe("ncm: 10 findings in 3 files");
 
-			const ledger = spawnSync("bun", [ncm, "ledger", resolve(root, "src")], { encoding: "utf8" });
+			const batch = spawnSync("bun", [ncm, "check", "src/a.py", "src/c.cs"], { cwd: root, encoding: "utf8" });
+			expect(batch.status).toBe(1);
+			expect(batch.stdout.trimEnd().split("\n")).toEqual([
+				"ncm: clean. src/a.py: 1 contracts in 1 files (1 ceilings)",
+				"src/c.cs:1: ceiling single-series: needs a until: trailer as its last line",
+				"ncm: src/c.cs: 1 findings in 1 files",
+			]);
+
+			const missing = spawnSync("bun", [ncm, "check", "src/missing.ts", "src/c.cs"], { cwd: root, encoding: "utf8" });
+			expect(missing.status).toBe(2);
+			expect(missing.stderr).toContain("ncm: could not scan src/missing.ts:");
+			expect(missing.stdout).toContain("ncm: src/c.cs: 1 findings in 1 files");
+
+			for (const args of [{ command: "check" }, { command: "check", path: "x" }]) {
+				const result = admit(args);
+				expect(result.ok).toBe(false);
+				if (!result.ok) {
+					expect(result.reason).toContain('{"command":"check","paths":["src/file.ts"]}');
+					expect(result.reason).toContain('use ["."] for the current directory');
+				}
+			}
+			expect(admit({ command: "check", paths: ["."] })).toEqual({ ok: true, command: "check", paths: ["."] });
+
+			const ledger = spawnSync("bun", [ncm, "ledger", resolve(root, "src/b.ts"), resolve(root, "src")], { encoding: "utf8" });
 			expect(ledger.status).toBe(0);
 			expect(ledger.stdout).toContain("src/a.py:3\tall-pairs\tuntil: more than 5000 blocks; then banded lsh.");
 			expect(ledger.stdout).toContain("src/c.cs:1\tsingle-series\tuntil: (missing)");
-			expect(ledger.stdout.trim().split("\n").pop()).toBe("ncm: 3 ceilings in 3 files");
+			const ledgerLines = ledger.stdout.trimEnd().split("\n");
+			expect(ledgerLines[0]).toBe("ncm: src/b.ts: 0 ceilings in 0 files");
+			expect(ledgerLines.pop()).toBe("ncm: src: 3 ceilings in 3 files");
 
 			const list = spawnSync("bun", [ncm, "list", resolve(root, "src/a.py"), resolve(root, "src/b.ts")], { encoding: "utf8" });
 			expect(list.status).toBe(0);

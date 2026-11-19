@@ -27,7 +27,7 @@ For the published package, install the OMP extension:
 omp plugin install nikos-agent-stack@3.0.0
 ```
 
-Start a new OMP session after installing or updating. `n-code-mode/index.ts` activates automatically at `before_agent_start`; it appends the whole doctrine to OMP's native `systemPrompt: string[]`, registers the `ncm` tool, and appends findings plus governing contracts to successful edit/write results. governing contracts appear once per session per file; each extension factory owns its notice history, including in-process subagents, and session start/switch/branch clears it. there is no separate activation command.
+Start a new OMP session after installing or updating. `n-code-mode/index.ts` activates automatically at `before_agent_start`; it appends the whole doctrine to OMP's native `systemPrompt: string[]`, registers the `ncm` tool, and appends findings plus governing contracts to successful edit/write results. if a check cannot scan an edited file, the notice reports the failed scan instead. governing contracts appear once per session per file; each extension factory owns its notice history, including in-process subagents, and session start/switch/branch clears it. there is no separate activation command.
 
 For a local checkout, from the repository root use `omp plugin link .` instead. the same link makes the extension available to the next OMP session.
 
@@ -130,13 +130,25 @@ until: a backend exists. -->
 
 ## ncm
 
+the standalone cli accepts:
+
 ```text
-ncm check [path]    validate every @cc block under path (default: the current directory)
-ncm list <path>...  list contracts governing each path (one or more paths required)
-ncm ledger [path]   list every ceiling under path with its until: condition
+ncm check [path...]    validate every @cc block under each path (default: the current directory)
+ncm list <path>...     list contracts governing each path (one or more paths required)
+ncm ledger [path...]   list every ceiling under each path with its until: condition (default: the current directory)
 ```
 
-`check` prints each finding as `<file>:<line>: <message>`. when findings exist it then prints `ncm: <N> findings in <F> files` and exits 1; when clean it prints `ncm: clean. <C> contracts in <F> files (<K> ceilings)` and exits 0. `list` prints one `<file>:<line>\t<label or ->\t<id>\t<prose>` line per contract (non-empty prose lines joined with spaces), sorted by file and line and deduplicated across the requested paths. it then prints `ncm: <N> contracts apply to <M> paths` and exits 0; it does not follow calls. `ledger` prints each ceiling as `<file>:<line>\t<id>\tuntil: <condition>` and then prints `ncm: <N> ceilings in <F> files`; it exits 0 and uses `(missing)` when a ceiling has no trailer. exit code 2 means a usage or environment error, including `list` without a path, `list` paths from more than one repository, or more than one path for `check` or `ledger`; `--help` and `--version` exit 0. paths print relative to the repository root.
+the OMP `ncm` tool requires a non-empty `paths` array for every command, including `check` and `ledger`; use `["."]` for the current directory. a missing or invalid scope is refused with an example:
+
+```json
+{"command":"check","paths":["."]}
+{"command":"ledger","paths":["src","tests"]}
+{"command":"list","paths":["src/file.ts"]}
+```
+
+`check` and `ledger` scan each target in order, including targets in different repositories, and print a result line per target when paths are explicit. `check` prints each finding as `<file>:<line>: <message>`, followed by `ncm: <target>: <N> findings in <F> files`, or `ncm: clean. <target>: <C> contracts in <F> files (<K> ceilings)` when clean. `ledger` prints each ceiling as `<file>:<line>\t<id>\tuntil: <condition>`, followed by `ncm: <target>: <N> ceilings in <F> files`; it uses `(missing)` when a ceiling has no trailer. with no cli path, the result line omits the target. `list` prints one `<file>:<line>\t<label or ->\t<id>\t<prose>` line per contract (non-empty prose lines joined with spaces), sorted by file and line and deduplicated across the requested paths. it then prints `ncm: <N> contracts apply to <M> paths`; it does not follow calls. paths print relative to their repository root.
+
+the cli exits 0 on a clean check or successful list or ledger, 1 when a check finds violations, and 2 for a usage or environment error, including any target that could not be scanned; scan errors take precedence over findings and other targets are still visited. `list` without a path or with paths from more than one repository exits 2. `--help` and `--version` exit 0. the tool reports exit 2 as an error.
 
 `check` reports:
 

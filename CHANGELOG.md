@@ -5,6 +5,7 @@
 ### changed
 
 - gates: the worktree mutation lease now covers only `edit`, `write`, and `bash` commands that run `rm`, `rmdir`, `unlink`, or `mv` (including `git rm`, `git mv`, and `sh -c 'rm …'`). other `bash` calls run unleased, which removes the source of nearly every lease timeout between agents in one repo. the lease drops at each call's `tool_execution_end`, so denied, blocked, skipped, and backgrounded calls release it too. nothing renews it: it goes stale 30 s after the turn's first leased call, approval prompts included, so a crashed holder stops blocking after 30 s.
+- n-code-mode (breaking for agents): the `ncm` tool now requires `paths` for every command. `{"command":"check"}` and `{"command":"check","path":"x"}` are refused with a JSON example; use `["."]` for the current directory. before, a missing or misspelled `paths` silently scanned the working directory and reported clean for a target that was never checked. `check` and `ledger` accept several paths and print one result line per target; exit 2 when any target could not be scanned. the standalone `ncm check` cli still defaults to the current directory. caller paths are passed to git as literal pathspecs, an unreadable file is a scan error instead of "no contracts", and the edit notice says `ncm could not scan <file>` instead of staying silent.
 
 ### fixed
 
