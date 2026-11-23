@@ -1,0 +1,44 @@
+{
+	"servers": {
+		"deslop": {
+			"command": "sh",
+			"args": [
+				"-c",
+				"exec deslop-lsp --stdio \"$PWD\""
+			],
+			"fileTypes": [
+				".ts",
+				".tsx",
+				".js",
+				".mjs",
+				".cjs",
+				".jsx",
+				".py",
+				".rs",
+				".go",
+				".cs",
+				".fs",
+				".fsx",
+				".dart",
+				".php",
+				".c",
+				".h",
+				".osp",
+				".ospml"
+			],
+			"rootMarkers": [
+				".git"
+			],
+			"isLinter": true,
+			"warmupTimeoutMs": 30000,
+			"settings": {
+				"deslop": {
+					"diagnostics": {
+						"enabled": true,
+						"scope": "workspace"
+					}
+				}
+			}
+		}
+	}
+}

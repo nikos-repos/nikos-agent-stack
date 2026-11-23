@@ -10,3 +10,6 @@ docs/maintainers/
 
 # stray dir from a botched shell expansion; holds a live sqlite db
 $D/
+
+# deslop-lsp live analysis cache and reports
+.deslop/
