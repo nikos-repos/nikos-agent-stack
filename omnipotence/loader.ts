@@ -1,4 +1,3 @@
-import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertenginecompatibility, hashcontent, hashfiles } from "./blueprints.ts";
@@ -86,32 +85,20 @@ function hookvalue(
 	});
 }
 
-const importedpathskey = Symbol.for("nikos-agent-stack.blueprint-imports");
-const importstate = globalThis as typeof globalThis & { [importedpathskey]?: Map<string, string> };
-const importedpaths = importstate[importedpathskey] ??= new Map<string, string>();
-
 /**
  * @cc [label:product] blueprint-import-identity
- * Once imported, a version directory cannot load different content in this process;
- * relative dependencies remain cached even when the entry URL changes. Restart to reload it.
+ * An install directory only ever holds one content: installs go to a directory named by the content
+ * hash, and an installed version is never rewritten in place. So the process module cache cannot mix
+ * two contents of a blueprint, and a reinstall loads without a restart. Imports that leave the
+ * install directory are outside this guarantee. The registry holds one content per name@version:
+ * install re-reads the record under the registry write lock, refuses different content with
+ * `content changed`, returns an identical concurrent install, and removes the losing directory.
  */
-async function loadentry(
-	installpath: string,
-	contenthash: string,
-	entry: Record<string, unknown>,
-): Promise<unknown> {
-	const canonicalpath = realpathSync(installpath);
-	const previoushash = importedpaths.get(canonicalpath);
-	if (previoushash !== undefined && previoushash !== contenthash) {
-		throw new Error(`blueprint ${installpath} content changed after import; restart required`);
-	}
-	// Retain the identity even after failure: dependencies may already have been imported.
-	importedpaths.set(canonicalpath, contenthash);
+async function loadentry(installpath: string, entry: Record<string, unknown>): Promise<unknown> {
 	const path = stringfield(entry, "entry", "blueprint entry");
 	const exportname = typeof entry.export === "string" ? entry.export : "default";
-	const url = `${pathToFileURL(join(installpath, path)).href}?v=${contenthash}`;
 	// blueprint modules come from the runtime registry, so no static import path exists.
-	const module = objectrecord<unknown>(await import(url), `module ${path}`);
+	const module = objectrecord<unknown>(await import(pathToFileURL(join(installpath, path)).href), `module ${path}`);
 	if (!Object.hasOwn(module, exportname)) throw new Error(`module ${path} has no export ${exportname}`);
 	return module[exportname];
 }
@@ -145,7 +132,7 @@ export async function loadactiveblueprints(
 			const id = stringfield(entry, "id", "blueprint process");
 			engine.register(
 				processvalue(
-					await loadentry(blueprint.installpath, blueprint.contenthash, entry),
+					await loadentry(blueprint.installpath, entry),
 					id,
 					blueprint.name,
 					blueprint.version,
@@ -160,7 +147,7 @@ export async function loadactiveblueprints(
 			const id = stringfield(entry, "id", "blueprint hook");
 			engine.hooks.register(
 				hookvalue(
-					await loadentry(blueprint.installpath, blueprint.contenthash, entry),
+					await loadentry(blueprint.installpath, entry),
 					id,
 					blueprint.name,
 					blueprint.version,

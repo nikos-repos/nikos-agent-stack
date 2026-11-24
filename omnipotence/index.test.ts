@@ -294,8 +294,10 @@ describe("omnipotence omp extension", () => {
 		await start.handler("delivery.extension {}", owner);
 		await fire(first.handlers, "session_shutdown", { type: "session_shutdown" }, owner);
 
-		const entrypath = join(paths.blueprintroot, "extension-pack", "1.0.0", "processes/extension.ts");
-		writeFileSync(entrypath, "export default null;\n");
+		const store = new orchestrationstore(paths.dbpath);
+		const installed = store.getblueprint("extension-pack", "1.0.0");
+		if (!installed) throw new Error("expected installed extension-pack");
+		writeFileSync(join(installed.installpath, "processes/extension.ts"), "export default null;\n");
 
 		const second = fakepi();
 		Reflect.apply(activate, undefined, [second.api]);
@@ -308,7 +310,6 @@ describe("omnipotence omp extension", () => {
 		const stop = second.commands.get("omnipotence-stop");
 		const start2 = second.commands.get("omnipotence");
 		if (!status || !stop || !start2) throw new Error("omnipotence controls were not registered");
-		const store = new orchestrationstore(paths.dbpath);
 		const active = store.getsessionrun("session-corrupt-controls");
 		if (!active) throw new Error("expected active corrupt-blueprint run");
 
@@ -951,9 +952,11 @@ describe("omnipotence omp extension", () => {
 		process.env.OMNIPOTENCE_DB = paths.dbpath;
 		process.env.OMNIPOTENCE_BLUEPRINTS = paths.blueprintroot;
 		const completions: unknown[] = [];
+		const completed = Promise.withResolvers<void>();
 		const fake = fakepi(undefined, (_type, data) => {
 			if (data && typeof data === "object" && "status" in data && data.status === "completed") {
 				completions.push(data);
+				completed.resolve();
 			}
 		});
 		Reflect.apply(activate, undefined, [fake.api]);
@@ -996,10 +999,7 @@ describe("omnipotence omp extension", () => {
 		const restored = context(newsession, root);
 		await fire(fake.handlers, "session_start", { type: "session_start" }, restored);
 		expect(fake.messages).toEqual([]);
-		// the deadline is 300 ms out; poll so a loaded machine's lease-retry backoff cannot fail the test.
-		for (let waited = 0; completions.length === 0 && waited < 3000; waited += 50) {
-			await new Promise<void>((resolve) => setTimeout(resolve, 50));
-		}
+		await completed.promise;
 
 		const after = new orchestrationstore(paths.dbpath);
 		expect(completions).toHaveLength(1);
@@ -1084,7 +1084,7 @@ describe("omnipotence omp extension", () => {
 
 	// drives the registered handler, not the exported helpers: re-exports satisfy importers
 	// while leaving the closure's own bindings missing, so only invocation catches that.
-	test("the factory command asks for an idea and names a stuck run", async () => {
+	test("the factory command refuses a missing target and names a stuck run", async () => {
 		const root = mkdtempSync(join(tmpdir(), "omnipotence-factory-command-"));
 		roots.push(root);
 		const paths = installfixture(root);
@@ -1101,10 +1101,10 @@ describe("omnipotence omp extension", () => {
 		const start = fake.commands.get("omnipotence");
 		if (!factory || !start) throw new Error("factory commands were not registered");
 
-		await factory.handler("--preview", ctx);
-		expect(notifications).toEqual([
-			"nothing to resume here and no plan file found. say what to build: /factory <your idea>",
-		]);
+		await rejects(factory.handler("--preview", ctx), {
+			message:
+				"/factory needs a target. use /factory <plan-file>, /factory <project-folder> to resume it, or /factory --idea <your idea>.",
+		});
 
 		await start.handler(`delivery.extension ${JSON.stringify({ projectRoot: project })}`, ctx);
 		const store = new orchestrationstore(paths.dbpath);
@@ -1116,9 +1116,9 @@ describe("omnipotence omp extension", () => {
 		mkdirSync(join(project, ".factory"), { recursive: true });
 		writeFileSync(join(project, ".factory", "state.json"), "{}\n");
 		notifications.length = 0;
-		await factory.handler("", ctx);
+		await factory.handler(".", ctx);
 		expect(notifications).toEqual([
-			"my-app is stuck: waiting on review. run /factory --fresh to start a new run and retire it.",
+			"my-app is stuck: waiting on review. run /factory --fresh . to start a new run and retire it.",
 		]);
 		await fire(fake.handlers, "session_shutdown", { type: "session_shutdown" }, ctx);
 	});
@@ -1139,67 +1139,68 @@ describe("factory front door", () => {
 		writeFileSync(join(dir, ".factory", "state.json"), "{}\n");
 		writeFileSync(join(dir, "final-plan.md"), "# plan\n");
 
-		expect(factoryrequestfor(dir, "")).toEqual({ projectroot: dir, entry: { kind: "resume" } });
-		expect(factoryrequestfor("/", dir)).toEqual({ projectroot: dir, entry: { kind: "resume" } });
+		expect(factoryrequestfor(dir, ".", false)).toEqual({ projectroot: dir, entry: { kind: "resume" } });
+		expect(factoryrequestfor("/", dir, false)).toEqual({ projectroot: dir, entry: { kind: "resume" } });
 	});
 
-	test("starts from a plan file a path with spaces still resolves", () => {
+	test("starts from a named plan file a path with spaces still resolves", () => {
 		const dir = project("omp-orca bridge");
 		const plan = join(dir, "final-plan.md");
 		writeFileSync(plan, "# plan\n");
 
-		expect(factoryrequestfor(dir, "")).toEqual({ projectroot: dir, entry: { kind: "spec", value: plan } });
-		expect(factoryrequestfor("/", plan)).toEqual({ projectroot: dir, entry: { kind: "spec", value: plan } });
-		expect(factoryrequestfor("/", dir)).toEqual({ projectroot: dir, entry: { kind: "spec", value: plan } });
+		expect(factoryrequestfor("/", plan, false)).toEqual({ projectroot: dir, entry: { kind: "spec", value: plan } });
+		expect(() => factoryrequestfor("/", dir, false)).toThrow(`${dir} has no .factory/state.json to resume`);
 	});
 
-	test("falls back to the only markdown file, then to a typed idea", () => {
-		const dir = project("solo");
-		const only = join(dir, "notes.md");
-		writeFileSync(only, "# notes\n");
-		expect(factoryrequestfor(dir, "")).toEqual({ projectroot: dir, entry: { kind: "spec", value: only } });
-
+	test("starts from an idea only when it is named with --idea", () => {
 		const empty = project("empty");
-		expect(factoryrequestfor(empty, "build a bridge")).toEqual({
+		expect(factoryrequestfor(empty, "build a bridge", true)).toEqual({
 			projectroot: empty,
 			entry: { kind: "rough-idea", value: "build a bridge" },
 		});
 	});
 
-	test("asks for an idea rather than failing when there is nothing to go on", () => {
-		expect(factoryrequestfor(project("bare"), "")).toBeNull();
+	test("refuses a missing target and names the fix", () => {
+		expect(() => factoryrequestfor(project("bare"), "", false)).toThrow(
+			"/factory needs a target. use /factory <plan-file>, /factory <project-folder> to resume it, or /factory --idea <your idea>.",
+		);
 	});
 
 	test("strips flags without eating the target", () => {
-		expect(factoryflags("")).toEqual({ preview: false, fresh: false, target: "" });
-		expect(factoryflags("--preview")).toEqual({ preview: true, fresh: false, target: "" });
+		expect(factoryflags("")).toEqual({ preview: false, fresh: false, idea: false, target: "" });
+		expect(factoryflags("--preview")).toEqual({ preview: true, fresh: false, idea: false, target: "" });
 		expect(factoryflags("--fresh ~/omp-orca bridge")).toEqual({
 			preview: false,
 			fresh: true,
+			idea: false,
 			target: "~/omp-orca bridge",
 		});
 		expect(factoryflags("~/omp-orca bridge --preview --fresh")).toEqual({
 			preview: true,
 			fresh: true,
+			idea: false,
 			target: "~/omp-orca bridge",
+		});
+		expect(factoryflags("--idea build a bridge --preview")).toEqual({
+			preview: true,
+			fresh: false,
+			idea: true,
+			target: "build a bridge",
 		});
 	});
 
 	test("names a missing path instead of starting a run from a typo", () => {
 		const bare = project("bare");
-		expect(() => factoryrequestfor(bare, "/no/such/place")).toThrow("no such path");
-		expect(factoryrequestfor(bare, "build a ci/cd bridge")).toEqual({
-			projectroot: bare,
-			entry: { kind: "rough-idea", value: "build a ci/cd bridge" },
-		});
+		expect(() => factoryrequestfor(bare, "/no/such/place", false)).toThrow("no such path");
+		expect(() => factoryrequestfor(bare, "build a ci/cd bridge", false)).toThrow("no such path");
 
 		// the typo must still surface when cwd holds a resumable project, or the bad path is
 		// silently swallowed and the user resumes something they never asked for.
 		const active = project("active");
 		mkdirSync(join(active, ".factory"), { recursive: true });
 		writeFileSync(join(active, ".factory", "state.json"), "{}\n");
-		expect(() => factoryrequestfor(active, "/no/such/place")).toThrow("no such path");
-		expect(factoryrequestfor(active, "")).toEqual({ projectroot: active, entry: { kind: "resume" } });
+		expect(() => factoryrequestfor(active, "/no/such/place", false)).toThrow("no such path");
+		expect(factoryrequestfor(active, ".", false)).toEqual({ projectroot: active, entry: { kind: "resume" } });
 	});
 });
 
