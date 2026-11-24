@@ -210,6 +210,26 @@ describe("n-code-mode checker", () => {
 			const notGit = spawnSync("bun", [stopHook], { encoding: "utf8", input: JSON.stringify({ cwd: plain }) });
 			expect(notGit.status).toBe(0);
 
+			const commit = [
+				"-c", "user.name=ncm test", "-c", "user.email=ncm@example.invalid",
+				"-c", "core.hooksPath=.git/no-hooks", "-c", "commit.gpgSign=false",
+				"commit", "-q", "-m", "test(ncm): set up turn baseline fixture",
+			];
+			execFileSync("git", [...commit, "--allow-empty"], { cwd: root });
+			const turn = { cwd: root, session_id: "ncm-test" };
+			const env = { ...process.env, TMPDIR: plain, TMP: plain, TEMP: plain };
+			const started = spawnSync("bun", [resolve(here, "hooks/turn-start.ts")], {
+				env, encoding: "utf8", input: JSON.stringify({ ...turn, hook_event_name: "UserPromptSubmit" }),
+			});
+			expect(started.status).toBe(0);
+			execFileSync("git", ["add", "--", "src/c.cs"], { cwd: root });
+			execFileSync("git", commit, { cwd: root });
+			const committed = spawnSync("bun", [stopHook], {
+				env, encoding: "utf8", input: JSON.stringify({ ...turn, hook_event_name: "Stop" }),
+			});
+			expect(committed.status).toBe(2);
+			expect(committed.stderr).toContain("src/c.cs:1: ceiling single-series");
+
 			const lines: string[] = [];
 			expect(await runcli(["--version"], (text) => lines.push(text))).toBe(0);
 			expect(lines).toEqual([`ncm ${version}`]);

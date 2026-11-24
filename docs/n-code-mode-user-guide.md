@@ -11,11 +11,11 @@ it ships six parts:
 | OMP extension | `n-code-mode/index.ts` | appends the whole doctrine at `before_agent_start`, registers a read-only `ncm` tool, and appends findings plus governing contracts to successful edit/write results |
 | doctrine | `n-code-mode/doctrine.md` | the Lazy Ladder and the Contracts rules; OMP injects it, Claude Code wires it manually |
 | checker | `n-code-mode/ncm.ts` | `ncm check` validates `@cc` blocks; `ncm list` shows governing contracts; `ncm ledger` lists ceilings |
-| Claude Code Stop hook | `n-code-mode/hooks/hooks.json` and `n-code-mode/hooks/stop.ts` | blocks a stop when changed files contain contract findings |
+| Claude Code hooks | `n-code-mode/hooks/hooks.json`, `turn-start.ts`, and `stop.ts` | record the turn's starting commit and block a stop when changed files contain contract findings |
 | review skill | `n-code-mode/skills/review/SKILL.md` | separate Claude Code pass over a diff or path: deletions, contract violations, contracts to kill, and the ledger |
 | contracts | `n-code-mode/ncm.ts`, `ncm.test.ts`, `index.ts`, `hooks/stop.ts` | the plugin's own `@cc` contracts, checked by its own test |
 
-The OMP extension injects doctrine, offers a read-only `ncm` tool, and appends edit/write notices; the Claude Code plugin registers one Stop hook instead. Claude Code loads the same doctrine from manually wired user memory. both hosts carry the same text. the review skill is Claude Code only.
+The OMP extension injects doctrine, offers a read-only `ncm` tool, and appends edit/write notices; the Claude Code plugin registers `UserPromptSubmit` and `Stop` hooks instead. Claude Code loads the same doctrine from manually wired user memory. both hosts carry the same text. the review skill is Claude Code only.
 
 ## install
 
@@ -60,7 +60,11 @@ claude --plugin-dir ./n-code-mode
 
 `claude plugin validate n-code-mode` checks the marketplace manifest; `claude plugin validate n-code-mode/.claude-plugin/plugin.json` checks the plugin manifest.
 
-the plugin's Stop hook checks changed tracked and untracked, unignored files for contract findings, also before a repository's first commit. findings, a failed git listing, or file inspection/scan failures make it exit 2 so Claude keeps working; only files that vanished are skipped on inspection failure. input it cannot read as JSON makes it exit 1, which Claude Code shows as a non-blocking hook error. it blocks at most once per stop cycle. `bun` must be on PATH.
+the plugin's `UserPromptSubmit` hook records the repository's current commit for this session in the OS temp directory before Claude processes the prompt. if there is no commit yet, it records that instead. it does nothing outside git and reports other failures without blocking the prompt.
+
+the `Stop` hook checks tracked files that differ from that starting commit, including changes committed during the turn, plus untracked, unignored files. if the turn started before the first commit, it compares against an empty tree. if no baseline is recorded, it falls back to checking staged and unstaged changes against HEAD and untracked, unignored files, excluding commits already in HEAD.
+
+findings, a failed git listing (including an unavailable starting commit), or file inspection/scan failures make `Stop` exit 2 so Claude keeps working; only files that vanished are skipped on inspection failure. input it cannot read as JSON makes it exit 1, which Claude Code shows as a non-blocking hook error. it blocks at most once per stop cycle. `bun` must be on PATH.
 
 ## Claude Code doctrine wiring
 
@@ -160,7 +164,7 @@ the cli exits 0 on a clean check or successful list or ledger, 1 when a check fi
 
 `check` scans the text files in which `git grep --untracked` finds `@cc`, tracked and untracked but not ignored, so it needs a git repository. git skips binaries and never enters a nested repository. `check` skips markdown examples; `list` includes directory-wide `CONTRACTS` but skips a markdown file's own examples. `ncm` does not judge prose or verify that code complies; the review skill does that. the exported `scan` and `runcli` functions are async and accept an optional `AbortSignal`; cancellation rejects rather than returning findings or a CLI status. the OMP `ncm` tool forwards its abort signal, and each checker git call has a 10 s timeout.
 
-source: [async checker and git deadline](../n-code-mode/ncm.ts#L138-L142), [scan](../n-code-mode/ncm.ts#L180-L190), [cli cancellation](../n-code-mode/ncm.ts#L260-L287), [tool and notice lifecycle](../n-code-mode/index.ts#L8-L40), [stop gate](../n-code-mode/hooks/stop.ts#L46-L63)
+source: [async checker and git deadline](../n-code-mode/ncm.ts#L138-L142), [scan](../n-code-mode/ncm.ts#L180-L190), [cli cancellation](../n-code-mode/ncm.ts#L260-L287), [tool and notice lifecycle](../n-code-mode/index.ts#L8-L40), [turn-start hook](../n-code-mode/hooks/turn-start.ts), [stop gate](../n-code-mode/hooks/stop.ts)
 
 ## review
 
@@ -189,7 +193,6 @@ it closes with `net: -<N> lines. <V> violations. <K> to kill, <E> expired, <C> c
 
 - `ncm` validates form, not truth. a contract can be well-formed and wrong.
 - `owner` is review metadata for changed or removed contracts; `notify` is accepted metadata but has no behavior.
-- the Claude Code Stop hook checks files differing from HEAD, so files committed during the turn escape it.
 - scan time follows the size of the untracked tree, because `--untracked` walks it. a repository carrying hundreds of thousands of unignored scratch files takes about a minute; ignore the scratch tree or pass the directory you are reviewing as the path. a path that holds a `CONTRACTS` file walks the tree a second time to find every other `CONTRACTS` file, so its ids stay unique repository-wide. the Claude Code Stop hook lists changed files on every stop, which walks the untracked tree once, then checks each changed file on its own; a changed `CONTRACTS` file adds that second walk, so a collision it causes is reported on it even when the other file is unchanged.
 - `list` works per file and directory, not per declaration, and does not follow calls.
 - ceiling comments must be a comment block on their own: the directive line and its prose, ending at the first non-comment or blank comment line.
