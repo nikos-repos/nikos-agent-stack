@@ -1,6 +1,6 @@
 import { Database as database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { linkSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import {
 	asserteffectkey,
@@ -680,32 +680,61 @@ export interface storeoptions {
 	readonly?: boolean;
 }
 
+// a new store is put in wal mode under a private name, then hard-linked into place. a link never
+// replaces an existing file, so concurrent creators all open the first database published.
+function publishdatabase(path: string): void {
+	const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+	try {
+		const data = new database(temporary, { create: true, strict: true });
+		try {
+			data.run("pragma journal_mode = wal");
+		} finally {
+			data.close();
+		}
+		try {
+			linkSync(temporary, path);
+		} catch (error) {
+			if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+		}
+	} finally {
+		rmSync(temporary, { force: true });
+	}
+}
+
+/**
+ * @cc [label:ceiling] store-uncached-iteration
+ * Every iterated query runs on its own `prepare`d statement disposed with `using`, never on one from
+ * `Database.query`'s cache: an iteration that stops early leaves a cached statement's cursor mid-result,
+ * and the next `iterate()` of that cached statement resumes there instead of at the first row.
+ * until: bun:sqlite resets a statement when its iterator returns early or when `iterate()` starts.
+ */
 export class orchestrationstore {
 	readonly path: string;
 	private readonly data: database;
 
 	constructor(path: string, options: storeoptions = {}) {
 		this.path = path;
-		if (!options.readonly) mkdirSync(dirname(path), { recursive: true });
+		// sqlite holds ":memory:" in memory: there is no file to publish and no wal journal.
+		const ondisk = path !== ":memory:";
+		if (!options.readonly && ondisk) {
+			mkdirSync(dirname(path), { recursive: true });
+			if (!statSync(path, { throwIfNoEntry: false })) publishdatabase(path);
+		}
+		// only publishdatabase creates a file; `readwrite` is explicit because bun:sqlite falls back
+		// to read-write-create when no open flag is set.
 		this.data = new database(path, {
-			create: !options.readonly,
 			readonly: options.readonly,
+			readwrite: !options.readonly,
+			create: !options.readonly && !ondisk,
 			strict: true,
 		});
 		this.data.run("pragma busy_timeout = 5000");
 		this.data.run("pragma foreign_keys = on");
 		if (options.readonly) return;
-		const deadline = Date.now() + 5000;
-		for (; ;) {
-			try {
-				this.data.run("pragma journal_mode = wal");
-				break;
-			} catch (error) {
-				// Concurrent WAL transitions can return SQLITE_BUSY without honoring busy_timeout.
-				if (!(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") || Date.now() >= deadline) {
-					throw error;
-				}
-				Bun.sleepSync(10);
+		if (ondisk) {
+			const mode = this.data.query("pragma journal_mode").get() as { journal_mode: string };
+			if (mode.journal_mode !== "wal") {
+				throw new Error(`database ${path} journal mode is ${mode.journal_mode}; expected wal`);
 			}
 		}
 		this.data.run("pragma synchronous = full");
@@ -716,8 +745,15 @@ export class orchestrationstore {
 		this.data.close();
 	}
 
-	// the one fold over the event log. doctor compares its projections against the tables;
-	// repair refuses to rebuild while any event-level issue stands.
+	/**
+	 * The one fold over the event log. doctor compares its projections against the tables;
+	 * repair refuses to rebuild while any event-level issue stands.
+	 * @cc [label:ceiling] store-legacy-lease-epoch-floor
+	 * A run's epoch is its greatest `lease_claimed` epoch. Runs claimed before `lease_claimed` events
+	 * existed have none, because the schema 7 to 8 migration did not backfill them: for those runs the
+	 * greatest run projection epoch is a floor, and repair keeps a higher row epoch, so no epoch is lowered.
+	 * until: a schema migration appends a `lease_claimed` event for every run whose epoch exists only in projections.
+	 */
 	private replayevents(): eventreplay {
 		const replay: eventreplay = {
 			issues: [],
@@ -729,7 +765,6 @@ export class orchestrationstore {
 		};
 		const claimepochs = new Map<string, number>();
 		try {
-			// Interrupted Bun iterators finalize their statement; never place one in Database.query's cache.
 			using events = this.data.prepare<eventrow, []>(
 				"select id, run_id, seq, type, payload_json, previous_hash, hash, created_at from events order by run_id, seq",
 			);
@@ -781,7 +816,6 @@ export class orchestrationstore {
 		} catch (error) {
 			replay.issues.push(`event verification failed: ${errormessage(error)}`);
 		}
-		// a lease claim is the durable epoch; projection payloads only set a floor for unclaimed runs.
 		for (const [runid, epoch] of claimepochs) replay.leaseepochs.set(runid, epoch);
 		return replay;
 	}
@@ -789,7 +823,6 @@ export class orchestrationstore {
 	private migrate(): void {
 		this.transact(() => {
 			const versionrow = this.data.query("pragma user_version").get() as { user_version: number };
-			// ponytail: no upgrade ladder; every known store is already at 8. an older one is recreated, not migrated.
 			if (versionrow.user_version !== 0 && versionrow.user_version !== 8) {
 				throw new Error(`database schema ${versionrow.user_version} is unsupported; expected 8`);
 			}
