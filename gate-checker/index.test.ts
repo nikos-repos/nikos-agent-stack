@@ -1,6 +1,6 @@
 import { afterAll, afterEach, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
@@ -20,10 +20,9 @@ const temp = (prefix: string): string => {
 };
 const stateRoot = temp("gates-test-state-");
 const agentRoot = temp("gates test agent-");
-const commitScript = join(agentRoot, "skills/git-commit/scripts/smart_commit.sh");
-mkdirSync(join(commitScript, ".."), { recursive: true });
-writeFileSync(commitScript, "#!/bin/sh\nexit 0\n");
-chmodSync(commitScript, 0o755);
+const commitSkill = join(agentRoot, "skills/git-commit/SKILL.md");
+mkdirSync(join(commitSkill, ".."), { recursive: true });
+writeFileSync(commitSkill, "---\nname: git-commit\n---\n");
 process.env.OMP_GATE_CONFIG = join(stateRoot, "config.json");
 process.env.OMP_GATE_LEDGER = join(stateRoot, "ledger.jsonl");
 process.env.OMP_GATE_FRUSTRATIONS = join(stateRoot, "frustrations.jsonl");
@@ -342,12 +341,12 @@ test("no-git first-touch snapshots catch added markers", async () => {
   assert(probe.statuses.some((status) => status.text.includes("low: no git")), "no-git mode must be visible");
 });
 
-test("raw git commit is blocked with the exact smart_commit command", async () => {
+test("raw git commit is blocked and routed to the eval commit namespace", async () => {
   const probe = harness(repository(), "medium", "true");
   await start(probe);
   for (const command of ["git diff --cached --quiet || git commit -am 'msg'", "git -C . commit -m msg", "git -c user.name=x commit -m msg", "command git commit -m msg"]) {
     const routed = await probe.handlers.tool_call({ toolName: "bash", toolCallId: "bash-1", input: { command } }, probe.context);
-    assert(routed?.block === true && routed.reason.includes(commitScript), `raw git commit must be blocked with the exact smart_commit command: ${command}`);
+    assert(routed?.block === true && routed.reason.includes("commit.draft()"), `raw git commit must be routed to the eval commit namespace: ${command}`);
   }
 });
 

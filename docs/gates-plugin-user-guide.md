@@ -518,19 +518,20 @@ source: [complexity execution and output parsing](../gate-checker/index.ts), [le
 ## commit routing
 
 the canonical agent directory is `PI_CODING_AGENT_DIR` when set, otherwise
-`~/.omp/agent`. when this script exists:
+`~/.omp/agent`. when the git-commit skill exists:
 
 ```text
-<agent-dir>/skills/git-commit/scripts/smart_commit.sh
+<agent-dir>/skills/git-commit/SKILL.md
 ```
 
-the extension resolves this script path once at module load. while gates are enabled, a bash call that runs a non-amend `git commit` at a shell command boundary is blocked before execution, including forms with `command`, `VAR=value` prefixes, or git global options such as `-C <dir>` and `-c <key>=<value>`. the block reason names the exact replacement:
+the extension resolves this path once at module load. while gates are enabled, a bash call that runs a non-amend `git commit` at a shell command boundary is blocked before execution, including forms with `command`, `VAR=value` prefixes, or git global options such as `-C <dir>` and `-c <key>=<value>`. the block reason names the replacement, the eval `commit` namespace:
 
 ```text
-bash '<agent-dir>/skills/git-commit/scripts/smart_commit.sh' '<type(scope): message>'
+d = await commit.draft()
+await d.commit('<type(scope): message>')
 ```
 
-the agent stages the changes for the commit and reruns with that command. the extension never rewrites the shell command, so operators such as `||` and flags such as `-a` or `-F` cannot silently change meaning. `git commit --amend` and direct `smart_commit.sh` invocations pass through unchanged. the script owns push behavior; the block grants no publication authority.
+the draft selects only the lines the agent and its subagents wrote, and commits them through a private index. the extension never rewrites the shell command, so operators such as `||` and flags such as `-a` or `-F` cannot silently change meaning. `git commit --amend` passes through unchanged. the block grants no publication authority; a push still needs niko's express permission.
 
 source: [commit routing implementation](../gate-checker/index.ts)
 
@@ -900,7 +901,7 @@ source: [commit policy](../gate-checker/config.js), [clean-tree predicate](../ga
 
 ### raw git commit is not blocked
 
-confirm that `smart_commit.sh` exists under `PI_CODING_AGENT_DIR` when set, otherwise under `~/.omp/agent/skills/git-commit/scripts/`. routing is disabled when the script is absent, and when the active level is off. amend commits are intentionally never blocked.
+confirm that the git-commit skill exists at `skills/git-commit/SKILL.md` under `PI_CODING_AGENT_DIR` when set, otherwise under `~/.omp/agent/`. routing is disabled when the skill is absent, and when the active level is off. amend commits are intentionally never blocked.
 
 source: [commit routing activation](../gate-checker/index.ts)
 

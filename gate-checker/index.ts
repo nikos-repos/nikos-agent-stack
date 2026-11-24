@@ -135,11 +135,11 @@ type RequestState = {
   changedCount: number;
 };
 
-const COMMIT_SCRIPT_PATH = resolvePath(
+const COMMIT_SKILL_PATH = resolvePath(
   process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"),
-  "skills/git-commit/scripts/smart_commit.sh",
+  "skills/git-commit/SKILL.md",
 );
-const commitRoutingEnabled = existsSync(COMMIT_SCRIPT_PATH);
+const commitRoutingEnabled = existsSync(COMMIT_SKILL_PATH);
 const SNAPSHOT_TAG_RE = /\[([^\]]+?)#([0-9A-Fa-f]{4})\]/g;
 const TEST_PASS_RE = /\b(?:tests?|specs?|suite)\s+(?:pass(?:ed|es)?|succeed(?:ed|s)?|are\s+(?:green|passing))\b/i;
 const ALL_PASS_RE = /\b(?:all|every)\s+(?:tests?|specs?)\s+pass\b/i;
@@ -1305,7 +1305,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
     )
       return {
         block: true,
-        reason: `raw git commit bypasses the git-commit skill. stage the changes for this commit, then run: bash ${shellQuote(COMMIT_SCRIPT_PATH)} '<type(scope): message>'`,
+        reason: "raw git commit bypasses the git-commit skill. commit through the eval `commit` namespace instead: `d = await commit.draft()`, then `await d.commit('<type(scope): message>')`.",
       };
     const leaseBlock = await mutationLease.onToolCall(parsed, context);
     if (leaseBlock) return { block: true, reason: leaseBlock };
