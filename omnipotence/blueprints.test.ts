@@ -108,6 +108,7 @@ describe("local blueprint lifecycle", () => {
 		expect(first.active).toBe(true);
 		expect(first.config).toEqual({ feature: false, legacy: true });
 		expect(existsSync(join(first.installpath, "processes/review.ts"))).toBe(true);
+		expect(first.installpath).toBe(join(installroot, "delivery-pack", "1.0.0", first.contenthash));
 
 		const second = blueprints.install(fixture(root, "2.0.0", true));
 		expect(second.active).toBe(true);
