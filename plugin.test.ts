@@ -191,7 +191,7 @@ test("the package exposes only the declared public surface", async () => {
 		expect(existsSync(resolve(root, entry))).toBe(true);
 	}
 
-	// imports manifest-selected entries because static imports cannot exercise runtime loading.
+	// load each manifest extension entry the way omp does: by path, at runtime.
 	for (const entry of pkg.omp.extensions) {
 		const extension = await import(new URL(entry, import.meta.url).href);
 		expect(typeof extension.default).toBe("function");
