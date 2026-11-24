@@ -188,7 +188,7 @@ source: [command registration and live policy updates](../gate-checker/index.ts)
 | telemetry | off | on | on | on |
 | stalemate release and continuation cap | not applicable | on | on | on |
 
-medium and high emit blocking `no_test_run` when files changed, no verification command is configured, and no passing test runner was observed. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a destructive operation, not at session stop: a live lease conflict blocks that operation at every enabled level, except when the holder is an ancestor session, independent of this warning and block matrix.
+medium and high emit blocking `no_test_run` when files changed and no verification command is configured. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a destructive operation, not at session stop: a live lease conflict blocks that operation at every enabled level, except when the holder is an ancestor session, independent of this warning and block matrix.
 
 `auto` means:
 
@@ -265,13 +265,15 @@ final checks do not run when:
 
 a `write` or `edit`, or any failed tool call, keeps the final checks running even with no final assistant text.
 
-verification and commit checks also require at least one observed changed file. read-only work is not required to run tests or create a commit.
+commit checks require at least one observed changed file. read-only work does not require verification unless the assistant or a subagent claims tests passed.
 
 source: [session-stop early returns and change gate](../gate-checker/index.ts)
 
 ### request journal
 
-the extension writes `omp.gate-checker.journal` custom session entries for request start, repository binding, verification, continuation, and terminal outcome. it reconstructs active request state after session start, branch, and tree navigation by reading every entry in order. each `request_start` opens a fresh request, so neither a request left open by a crash nor a malformed earlier request affects later requests. a malformed, stale, or policy-incompatible latest request closes as `recovery_required` instead of guessing the request state. the journal stores a baseline snapshot blob hash, not the snapshot map. the map and baseline-dirty text live in the content-addressed store under `<git common dir>/omp-gates/blobs`, and a restored request diffs against that store. a missing snapshot blob, a blob that is not valid json, or an active request without a blob hash requires journal recovery; a blob or repository that exists but cannot be read requires journal recovery with that read error as the reason. finished requests read as terminal whatever baseline they carry. if a journal entry cannot be written, the next session stop reports `recovery_required` with the write error. blobs are not pruned.
+the extension writes `omp.gate-checker.journal` custom session entries for request start, repository binding, verification, continuation, and terminal outcome. it reconstructs active request state after session start, branch, and tree navigation by reading every entry in order. each `request_start` opens a fresh request, so neither a request left open by a crash nor a malformed earlier request affects later requests. a malformed, stale, or policy-incompatible latest request closes as `recovery_required` instead of guessing the request state. the journal stores a baseline snapshot blob hash, not the snapshot map. a missing snapshot blob, a blob that is not valid json, or an active request without a blob hash requires journal recovery; a blob or repository that exists but cannot be read requires journal recovery with that read error as the reason. finished requests read as terminal whatever baseline they carry. if a journal entry cannot be written, the next session stop reports `recovery_required` with the write error.
+
+the snapshot map and baseline-dirty text are stored by content hash under `<git common dir>/omp-gates/blobs/<request id>/`. a resumed request uses that same directory until the gate records its terminal event. the gate removes the directory on a terminal event or when it abandons an unrestorable request; cleanup errors are logged without blocking the stop. a session that crashes and is never resumed leaves its request directory behind. older flat blobs under `omp-gates/blobs/` are not read, migrated or removed.
 
 terminal outcomes include `passed`, `passed_with_warnings`, `released_with_failures`, and `superseded`. a non-slash prompt submitted while idle closes an open forced-continuation chain as `superseded` before the next agent start; slash commands and steering input during a run leave it open. a request that is still open without a forced continuation when the next agent start arrives, for example after an aborted run, also closes as `superseded` before the new request starts. an unresolved release carries `stalemate` or `continuation_cap`; disabled and non-work-bearing requests carry an explicit skip reason. a release with unresolved findings is never reported as a pass. request start and terminal bookkeeping still close the request when the engagement level is off, although delivery checks and gate telemetry are disabled.
 
@@ -285,14 +287,14 @@ source: [journal reducer](../gate-checker/journal.js), [journal lifecycle and pr
 | `no-absolute-home-path` | an added line still carries an absolute home path after an interruption, or a home-path condition from the rule file does not compile | remove the absolute home path from the added line; fix the condition |
 | `missing_interrogation` | the changed generation has no interrogate call | call `interrogate` for this generation |
 | `fabricated_modification` | the final response claims a backticked file changed, but the observed diff does not contain it | change the file or remove the claim |
-| `fabricated_test_result` | the final response claims tests passed without a successful recognized test-runner call or configured verification run | run the tests or remove the claim |
+| `unverified_test_claim` | the final response claims tests passed but the gate did not verify the current tree | configure a verify command or remove the claim |
 | `ungrounded_snapshot_tag` | the response cites a four-hex read or edit snapshot tag that this request did not receive | use a current tool result or remove the tag |
 | `subagent_missing_manifest` | a referenced subagent report has no literal or json changed-file manifest | add the manifest or verify the work without relying on the report |
 | `subagent_manifest_mismatch` | a manifest lists a file outside the observed diff | correct the manifest or the work |
 | `subagent_fabricated_modification` | subagent prose claims a file changed outside the observed diff | verify and correct the report |
-| `subagent_unverified_test` | a subagent claims tests passed without parent-session test evidence | run the tests in the parent session |
-| `verify_failed` | the configured verification command exits nonzero or times out | fix the failure; do not weaken the check |
-| `no_test_run` | medium or high changed files with no configured verifier and no observed passing test runner | run the project test command or set a verify command |
+| `subagent_unverified_test` | a referenced subagent claims tests passed but the parent gate did not verify the current tree | configure a verify command or do not repeat the claim |
+| `verify_failed` | the configured verification command exits nonzero, times out, or does not verify an unchanged tree | fix the failure; do not weaken the check or let it change the tree |
+| `no_test_run` | medium or high sees changed files without a configured verifier | configure a verify command |
 | `complexity_failed` | the configured complexity command failed on the changed paths | warning only |
 | `uncommitted_changes` | high mode finds tracked unstaged or staged changes | commit the logical unit or lower the engagement level |
 | `recovery_required` | the request journal is malformed, stale, policy-incompatible, or lacks a readable baseline snapshot blob | start a fresh request |
@@ -300,7 +302,7 @@ source: [journal reducer](../gate-checker/journal.js), [journal lifecycle and pr
 
 advisory `risk.*` ids — `risk.auth_permissions`, `risk.dependencies`, `risk.migration`, `risk.public_contract`, `risk.file_deletion`, `risk.rename`, `risk.mode_change`, `risk.binary`, `risk.submodule`, `risk.nested_repo`, `risk.destructive_operation` — are listed under [advisory risk rules](#advisory-risk-rules).
 
-file-claim detection targets modification verbs followed by a backticked path that contains a slash and file extension. test-claim detection recognizes common statements such as “tests passed” and common runners for node, python, rust, go, ruby, java, and deno.
+file-claim detection targets modification verbs followed by a backticked path that contains a slash and file extension. test-claim detection recognizes common statements such as “tests passed”.
 
 sources: [rule mapping](../gate-checker/config.js), [claim and snapshot checks](../gate-checker/index.ts), [marker predicate](../gate-checker/predicates.js)
 
@@ -489,7 +491,7 @@ source: [no-git diff and repository binding](../gate-checker/index.ts), [snapsho
 
 ## verification command behavior
 
-when changed files exist and a verification command is configured, the extension runs it in the repository root, or the current working directory in no-git mode.
+when verification is enabled and a command is configured, the extension runs it if it observes changed files or an assistant or subagent report claims tests passed. it runs in the repository root, or the current working directory in no-git mode.
 
 behavior:
 
@@ -497,13 +499,13 @@ behavior:
 - timeout: 15 minutes; kills the whole process group and waits for it to close.
 - output capture: the last 64 kib per stream; large successful output does not fail verification.
 - standard input: closed.
-- nonzero exit or timeout produces `verify_failed` with the last 20 output lines.
-- only passing results are cached.
+- nonzero exit or timeout produces `verify_failed` with the last 20 output lines. a successful exit does not count if the tree fingerprint differs before and after the run.
+- only passing results at an unchanged tree are cached, within the same request.
 - the cache key changes with the git tree state, including untracked status, or with watched-file content in no-git mode.
 - failed results always run again after a continuation.
-- a passing configured run counts as evidence for a final “tests passed” claim.
+- only a passing gate-run verification at the current tree backs a “tests passed” claim. a manual test run does not count.
 
-the plugin does not guess a default extension-level test command. when medium or high has changed files and no `verifyCmd`, the extension emits blocking `no_test_run` unless the parent session already observed a passing recognized test runner.
+the plugin does not guess a default test command. when medium or high sees changed files and no `verifyCmd` (or `OMP_VERIFY_CMD`), it emits blocking `no_test_run`.
 
 source: [verification execution and cache](../gate-checker/index.ts), [level display](../gate-checker/config.js)
 
@@ -854,7 +856,7 @@ source: [configuration precedence](../gate-checker/config.js)
 
 ### high says verification is off
 
-high does not invent a test command. with changed files and no `verifyCmd`, medium and high emit blocking `no_test_run` unless the parent session already observed a passing recognized test runner. set `OMP_VERIFY_CMD` before starting omp when the persisted config has no verifier, or edit `verifyCmd` in the persisted configuration, restart omp, then run:
+high does not invent a test command. with changed files and no configured verify command, medium and high emit blocking `no_test_run`. set `OMP_VERIFY_CMD` before starting omp when the persisted config has no verifier, or edit `verifyCmd` in the persisted configuration, restart omp, then run:
 
 ```text
 /gates-engage high
@@ -863,7 +865,7 @@ source: [high-level description](../gate-checker/config.js), [no-test-run check]
 
 ### a test-success statement is rejected
 
-run a recognized test runner through the parent `bash` tool, or configure the verification command. a test run reported only by a subagent is not parent-session evidence.
+configure a verification command with `verifyCmd` or `OMP_VERIFY_CMD`, or remove the claim. only the gate's own passing verification for the current tree counts; a manual run or a subagent report is not gate verification.
 
 source: [test evidence checks](../gate-checker/index.ts)
 
@@ -874,7 +876,7 @@ check all of these conditions:
 - the report ends with a complete `<changed-files>` block or uses a supported json key.
 - every listed path exists in the request diff.
 - a read-only report uses an empty manifest.
-- the parent independently runs tests before repeating test-success claims.
+- the parent gate verified the current tree before the parent repeated a test-success claim.
 
 source: [manifest and subagent claim checks](../gate-checker/index.ts), [manifest parser](../gate-checker/predicates.js)
 

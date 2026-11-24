@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import { contentToAdded, diffByLineSet, parseDiffAdditions, isRecord, isText } from "./predicates.js";
 
@@ -8,6 +8,7 @@ const max_buffer = 64 * 1024 * 1024;
 const max_baseline_paths = 2_000;
 const max_untracked_bytes = 16 * 1024 * 1024;
 const scope_kinds = new Set(["request", "uncommitted", "base", "commit"]);
+const blob_hash = /^[a-f0-9]{64}$/;
 
 function git(cwd, args, input) {
   return execFileSync("git", args, {
@@ -143,25 +144,23 @@ function hash_file(absolute) {
   } finally { closeSync(fd); }
   return { hash: hash.digest("hex"), binary };
 }
-/**
- * @cc [label:ceiling] scope-baseline-blob-retention
- * Baseline text lives in a content-addressed store under the git common dir, so the request journal carries
- * only hashes. Blobs are never pruned: the store grows with every distinct baseline-dirty text and snapshot map.
- * until: blobs live in a per-request directory deleted at the journal's terminal event.
- */
-function blob_store(repo_root) {
+function blob_store(repo_root, request_id) {
+  // Journal IDs come from randomUUID; this also keeps them disjoint from the old flat blob filenames.
+  if (typeof request_id !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(request_id))
+    throw new Error("invalid request ID for baseline blob store");
   const common = git(repo_root, ["rev-parse", "--git-common-dir"]).trim();
-  return join(resolvePath(repo_root, common), "omp-gates", "blobs");
+  return join(resolvePath(repo_root, common), "omp-gates", "blobs", request_id);
 }
 function put_blob(store, hash, content) {
   const path = join(store, hash);
-  if (existsSync(path)) return;
+  if (lstatSync(path, { throwIfNoEntry: false })) return;
   mkdirSync(store, { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
   writeFileSync(temporary, content, "utf8");
   renameSync(temporary, path);
 }
 function get_blob(store, hash) {
+  if (typeof hash !== "string" || !blob_hash.test(hash)) throw new Error("invalid baseline content hash");
   try { return readFileSync(join(store, hash), "utf8"); }
   catch (error) {
     if (String(error?.code ?? "").toLowerCase() === "enoent") throw new Error(`baseline content ${hash} is missing from ${store}`);
@@ -171,21 +170,24 @@ function get_blob(store, hash) {
 
 /**
  * @cc [label:product] scope-baseline-json-store
- * Baseline journal payloads share the repository's content-addressed store.
+ * The journal carries only hashes; baseline text and the snapshot map share a content-addressed store for that
+ * request under the git common dir. A restored request keeps its blobs until it closes or recovery abandons it.
+ * A session that crashes and is never resumed leaves its request directory behind.
  */
-export function putbaselineblob(repo_root, json) {
+export function putbaselineblob(repo_root, request_id, json) {
   const content = JSON.stringify(json);
   const hash = createHash("sha256").update(content).digest("hex");
-  put_blob(blob_store(repo_root), hash, content);
+  put_blob(blob_store(repo_root, request_id), hash, content);
   return hash;
 }
 /**
  * @cc [label:product] scope-baseline-json-load
- * Invalid hashes, missing blobs and invalid JSON return null for journal recovery; any other read failure throws.
+ * Read only this request's snapshot map. Invalid hashes, missing blobs and invalid JSON return null for journal
+ * recovery; any other read failure throws.
  */
-export function getbaselineblob(repo_root, hash) {
-  if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) return null;
-  const path = join(blob_store(repo_root), hash);
+export function getbaselineblob(repo_root, request_id, hash) {
+  if (typeof hash !== "string" || !blob_hash.test(hash)) return null;
+  const path = join(blob_store(repo_root, request_id), hash);
   let source;
   try {
     source = readFileSync(path, "utf8");
@@ -200,6 +202,11 @@ export function getbaselineblob(repo_root, hash) {
     throw error;
   }
 }
+
+export function removebaselineblobs(repo_root, request_id) {
+  rmSync(blob_store(repo_root, request_id), { recursive: true, force: true });
+}
+
 // what the journal records for one baseline-dirty path: identity, never content.
 function stored(snap) {
   return {
@@ -285,7 +292,7 @@ export function reporoot(cwd = ".") {
 }
 
 /** @returns {{ sha: string | null, dirty: Set<string>, snapshots: object, repo_root: string | null, error: string | null }} */
-export function capturebaseline(cwd = ".") {
+export function capturebaseline(cwd, request_id) {
   const none = { sha: null, dirty: new Set(), snapshots: {}, repo_root: null, error: null };
   let repo_root = null;
   let sha = null;
@@ -302,7 +309,7 @@ export function capturebaseline(cwd = ".") {
     const fields = git(repo_root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).split("\0");
     const dirty = new Set();
     const snapshots = {};
-    const store = blob_store(repo_root);
+    const store = blob_store(repo_root, request_id);
     const record = (path, untracked) => {
       const snap = snapshot(repo_root, path, untracked);
       if (snap.content !== null) put_blob(store, snap.hash, snap.content);
@@ -370,7 +377,8 @@ export function resolvescope(options) {
       new_mode: observed?.new_mode ?? null, binary: after.binary, submodule: observed?.submodule ?? false,
     });
     if (!after.exists || after.content === null) continue;
-    const before_content = before.exists && !before.binary ? get_blob(store ??= blob_store(repo_root), before.hash) : null;
+    const before_content = before.exists && !before.binary
+      ? get_blob(store ??= blob_store(repo_root, options.request_id), before.hash) : null;
     const additions = before_content !== null
       ? diffByLineSet(path, before_content, after.content) : contentToAdded(path, after.content);
     for (const [key, lines] of additions) added.set(key, lines);
