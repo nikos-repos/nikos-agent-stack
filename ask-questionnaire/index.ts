@@ -37,7 +37,7 @@ const QUESTIONNAIRE_READ_TOOLS = new Set([
 
 // --- extension factory ------------------------------------------------------
 
-export default function askQuestionnaire(pi: ExtensionAPI): void {
+export default function askQuestionnaire(pi: Pick<ExtensionAPI, "on" | "registerTool" | "zod">): void {
 	let pending: { owner: string; reason: string } | null = null;
 	let installedSessionId: string | undefined;
 	let releaseStop: (() => void) | undefined;

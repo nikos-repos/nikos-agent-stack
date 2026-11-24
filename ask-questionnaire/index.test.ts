@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import * as zod from "@oh-my-pi/omptype/zod";
 import askQuestionnaire, { questionnaireStop } from "./index.ts";
 
 // --- fake extension api -----------------------------------------------------
@@ -21,12 +21,6 @@ type QuestionnaireResult = {
 	isError?: boolean;
 };
 
-const zodSchema: { describe: () => unknown } = {
-	describe() {
-		return zodSchema;
-	},
-};
-
 function isRegisteredTool(value: unknown): value is RegisteredTool {
 	if (value === null || typeof value !== "object") return false;
 	if (!("name" in value) || !("execute" in value)) return false;
@@ -43,14 +37,11 @@ class FakeApi {
 		sessionManager: { getSessionId: () => this.sessionId },
 	};
 
-	readonly zod = {
-		object: (_shape: unknown) => zodSchema,
-		string: () => zodSchema,
-	};
+	readonly zod = zod;
 
-	on(event: string, handler: Handler): void {
+	on(event: string, handler: (event: never, ctx: never) => unknown): void {
 		const list = this.handlers.get(event) ?? [];
-		list.push(handler);
+		list.push(handler as Handler);
 		this.handlers.set(event, list);
 	}
 
@@ -83,8 +74,7 @@ const apis: FakeApi[] = [];
 
 async function harness() {
 	const api = new FakeApi();
-	// The fake implements only the methods exercised by this extension.
-	askQuestionnaire(api as unknown as ExtensionAPI);
+	askQuestionnaire(api);
 	apis.push(api);
 	await api.run("session_start", { type: "session_start" });
 	return api;
