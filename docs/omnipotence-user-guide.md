@@ -164,7 +164,7 @@ omnipotence blueprint remove delivery-pack 1.0.0
 
 `inspect` and `--dry-run` validate and return an install plan without copying or changing state. `update` uses the same content checks and install path as `install`; it reads the latest active config, merges it, applies a matching `migrations` patch, and writes the new registry entry in one transaction. versions install side by side. rollback activates the previous semantic version. removing an active version activates the highest remaining version after compatibility checks. removal refuses a version pinned by a non-terminal run, checking pins inside the registry-delete transaction. if that transaction fails before commit, removal restores the staged directory; cleanup failures after commit do not restore it.
 
-the loader verifies installed file hashes and the registry content hash before loading. it loads active versions and versions pinned by non-terminal runs. the cli loads blueprint modules only for `process`, `hook`, `run start`, `run resume`, `effect post`, and `effect resolve-uncertain`. status, event, halt, list, session, profile, blueprint, doctor, and repair commands do not load modules. an omp extension instance caches a successful load; a failed load is retried on the next call that needs blueprints. restart omp after install, update, rollback, or removal. once a version path has been imported in this process, the loader refuses different content at that path; reinstalling changed content at the same version requires a restart.
+the loader verifies installed file hashes and the registry content hash before loading. it loads active versions and versions pinned by non-terminal runs. the cli loads blueprint modules only for `process`, `hook`, `run start`, `run resume`, `effect post`, and `effect resolve-uncertain`. status, event, halt, list, session, profile, blueprint, doctor, and repair commands do not load modules. an omp extension instance caches a successful load; a failed load is retried on the next call that needs blueprints. restart omp after install, update, rollback, or removal. each install goes to `<name>/<version>/<content hash>` under the blueprint root and is never rewritten in place, so one process never loads two contents from the same module path.
 
 source: [blueprints.ts](../omnipotence/blueprints.ts), [loader.ts](../omnipotence/loader.ts), [index.ts](../omnipotence/index.ts), and [cli.ts](../omnipotence/cli.ts).
 
@@ -193,7 +193,8 @@ the extension requires an omp session id. command input is one process id follow
 /omnipotence-plan <process-id> [json-input]
 /omnipotence-yolo <process-id> [json-input]
 /omnipotence-forever <process-id> [json-input]
-/factory [--preview] [--fresh] [target-or-idea]
+/factory [--preview] [--fresh] <plan-file | project-folder>
+/factory [--preview] [--fresh] --idea <your idea>
 /omnipotence-resume [json-response]
 /omnipotence-status
 /omnipotence-stop [reason]
@@ -228,17 +229,15 @@ source: [processes.ts](../omnipotence/processes.ts), [engine.ts](../omnipotence/
 
 `/factory` starts or continues the `factory.new-project` process. that process must be supplied by an active blueprint.
 
-target resolution uses the current omp working directory and follows this order:
+the command requires an explicit target. a relative path resolves against the current omp working directory, and `~` expands to your home directory:
 
-1. an existing file becomes a `spec` entry and uses its parent directory.
-2. an existing directory becomes the project root. `.factory/state.json` selects `resume`.
-3. otherwise the first existing file from `final-plan.md`, `plan.md`, `spec.md`, or `requirements.md` becomes a `spec` entry.
-4. one markdown file becomes a `spec` entry.
-5. a non-path argument becomes a `rough-idea` entry.
+1. a plan file becomes a `spec` entry and uses its parent directory as the project root.
+2. a project folder becomes the project root and selects `resume`. it must contain `.factory/state.json`.
+3. `--idea <your idea>` becomes a `rough-idea` entry with the current working directory as the project root.
 
-an explicit path beginning with `~`, `/`, `./`, or `../` must exist. a missing explicit path reports an error instead of falling back to the current directory. with no target and no plan or state file, the command asks for an idea.
+without `--idea`, the target must be an existing file or folder. no target, a missing path, or a folder without `.factory/state.json` is refused with an error that names these three forms. the command does not search a folder for a plan file.
 
-`--preview` starts a plan-mode run. without it, the factory uses babysit mode. `--fresh` skips the newest non-terminal root run whose input `projectRoot` matches the selected root and starts a new run. the old run remains stored. without `--fresh`, a blocked matching run is not resumed; the command reports its reason and tells you to use `--fresh`. an active matching run is resumed and can be rebound to the current session.
+`--preview` starts a plan-mode run. without it, the factory uses babysit mode. `--fresh` skips the newest non-terminal root run whose input `projectRoot` matches the selected root and starts a new run. the old run remains stored. without `--fresh`, a blocked matching run is not resumed; the command reports its reason and tells you to rerun the same target with `--fresh`. an active matching run is resumed and can be rebound to the current session.
 
 source: [factory.ts](../omnipotence/factory.ts), [index.ts](../omnipotence/index.ts), and [store.ts](../omnipotence/store.ts).
 
@@ -365,13 +364,13 @@ source: [profiles.ts](../omnipotence/profiles.ts), [store.ts](../omnipotence/sto
 
 ## persistence, sessions, and ownership
 
-the state database uses sqlite schema version `8`. writable opens use wal journaling, full synchronous mode, a 5000 ms busy timeout, and recursive parent-directory creation. schema creation is serialized in a write transaction. tables store runs, sessions, append-only events, effects, profiles, saved profile versions, and blueprints.
+the state database uses sqlite schema version `8`. a new database is created in wal mode under a temporary name in the same directory and hard-linked into place; a link never replaces an existing file, so concurrent first opens share one database. the database directory's filesystem must support hard links. a writable open refuses an existing database that is not in wal mode, naming its path. writable opens use full synchronous mode, a 5000 ms busy timeout, and recursive parent-directory creation. schema creation is serialized in a write transaction. tables store runs, sessions, append-only events, effects, profiles, saved profile versions, and blueprints.
 
 each run has one session binding at most. terminal runs auto-unbind. `session bind` refuses a terminal target; an occupied session requires `--force`. force binding fences the occupied run, detaches and halts it, then binds the target. `session unbind` detaches the active run. ownership changes fence the owned root and child runs and clear dispatch markers only for requested effects that have not been dispatched.
 
 session binding changes and unbinding refuse while an affected root has a live lease, including with `--force`. they also fail closed when an owned run has an uncertain effect or a requested effect with a dispatch intent or dispatch timestamp. this prevents a second session from guessing whether external work ran. ownership validation follows only the connected run tree, so a corrupt subprocess edge does not block unrelated trees.
 
-engine run operations claim the root run with a lease. the default lease ttl is `300000` milliseconds and the allowed range is `1` through `3600000` milliseconds. another owner conflicts while its lease is unexpired or its owner pid is alive. an expired lease is reclaimable only when the owner pid is dead. session ownership changes and repair use the same liveness rule. the lease epoch and run fence are checked on effect operations. stale posts are rejected.
+engine run operations claim the root run with a lease. the default lease ttl is `300000` milliseconds and the allowed range is `1` through `3600000` milliseconds. another owner conflicts while its lease is unexpired or its owner pid is alive. an expired lease is reclaimable only when the owner pid is dead. session ownership changes and repair use the same liveness rule. the lease epoch and run fence are checked on effect operations. stale posts are rejected. the root lease is released once when the operation settles, waiting out lock conflicts through the busy timeout. a failed release is reported as an error; when the operation also failed, the error reports both.
 
 source: [store.ts](../omnipotence/store.ts) and [engine.ts](../omnipotence/engine.ts).
 
