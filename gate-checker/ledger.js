@@ -4,8 +4,9 @@ import { dirname, resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { isRecord, parseJsonObject } from "./predicates.js";
 
-export const LEDGER_PATH = process.env.OMP_GATE_LEDGER ||
-  resolvePath(homedir(), ".omp/gate-checker/ledger.jsonl");
+export function ledgerPath() {
+  return process.env.OMP_GATE_LEDGER || resolvePath(homedir(), ".omp/gate-checker/ledger.jsonl");
+}
 
 /**
  * @cc [label:product] gate-ledger-retention
@@ -32,6 +33,11 @@ export function* readJsonLines(path) {
     let fd;
     try {
       fd = openSync(source, "r");
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw error;
+    }
+    try {
       const decoder = new StringDecoder("utf8");
       let pending = "";
       for (let size; (size = readSync(fd, buffer, 0, buffer.length, null)) > 0;) {
@@ -47,21 +53,17 @@ export function* readJsonLines(path) {
       }
       const record = parseJsonObject(pending + decoder.end());
       if (isRecord(record)) yield record;
-    } catch {
-      // A missing or unreadable generation does not discard records already read.
     } finally {
-      if (fd !== undefined) closeSync(fd);
+      closeSync(fd);
     }
   }
 }
 
-export function append(event, fields, path = LEDGER_PATH, options = {}) {
-  try {
-    appendJsonLine({ ts: new Date().toISOString(), event, ...fields }, path, options);
-  } catch {}
+export function append(event, fields, path = ledgerPath(), options = {}) {
+  appendJsonLine({ ts: new Date().toISOString(), event, ...fields }, path, options);
 }
 
-export function read(path = LEDGER_PATH) {
+export function read(path = ledgerPath()) {
   return Array.from(readJsonLines(path));
 }
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 
@@ -50,41 +50,32 @@ function yamlConditionValue(value) {
 
 function homePathPatterns() {
   const root = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent");
+  let raw;
   try {
-    const raw = readFileSync(join(root, "rules", "no-absolute-home-path.md"), "utf8");
-    const frontMatter = raw.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-    if (!frontMatter) return DEFAULT_HOME_PATH_CONDITIONS;
-    const lines = frontMatter[1].split(/\r?\n/);
-    const start = lines.findIndex((line) => /^\s*condition:\s*$/.test(line));
-    if (start < 0) return DEFAULT_HOME_PATH_CONDITIONS;
-    const patterns = [];
-    for (let i = start + 1; i < lines.length; i++) {
-      const match = lines[i].match(/^\s*-\s+(.+?)\s*$/);
-      if (!lines[i].trim()) continue;
-      if (!match) break;
-      const value = yamlConditionValue(match[1]);
-      if (value === null) return DEFAULT_HOME_PATH_CONDITIONS;
-      patterns.push(value);
-    }
-    return patterns.length ? patterns : DEFAULT_HOME_PATH_CONDITIONS;
-  } catch {
-    return DEFAULT_HOME_PATH_CONDITIONS;
+    raw = readFileSync(join(root, "rules", "no-absolute-home-path.md"), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return DEFAULT_HOME_PATH_CONDITIONS;
+    throw error;
   }
-}
-
-function compileHomePathConditions(patterns) {
-  const compiled = [];
-  for (const pattern of patterns) {
-    try { compiled.push(new RegExp(pattern)); } catch {}
+  const frontMatter = raw.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!frontMatter) return DEFAULT_HOME_PATH_CONDITIONS;
+  const lines = frontMatter[1].split(/\r?\n/);
+  const start = lines.findIndex((line) => /^\s*condition:\s*$/.test(line));
+  if (start < 0) return DEFAULT_HOME_PATH_CONDITIONS;
+  const patterns = [];
+  for (let i = start + 1; i < lines.length; i++) {
+    const match = lines[i].match(/^\s*-\s+(.+?)\s*$/);
+    if (!lines[i].trim()) continue;
+    if (!match) break;
+    const value = yamlConditionValue(match[1]);
+    if (value === null) return DEFAULT_HOME_PATH_CONDITIONS;
+    patterns.push(value);
   }
-  return compiled;
+  return patterns.length ? patterns : DEFAULT_HOME_PATH_CONDITIONS;
 }
 
 export function homePathConditions() {
-  if (cachedHomePathConditions) return cachedHomePathConditions;
-  cachedHomePathConditions = compileHomePathConditions(homePathPatterns());
-  if (!cachedHomePathConditions.length)
-    cachedHomePathConditions = compileHomePathConditions(DEFAULT_HOME_PATH_CONDITIONS);
+  cachedHomePathConditions ??= homePathPatterns().map((pattern) => new RegExp(pattern));
   return cachedHomePathConditions;
 }
 
@@ -92,16 +83,18 @@ export function loadForbiddenMarkers(dir, explicitPath = null) {
   const markerPath = isText(explicitPath) && explicitPath.trim()
     ? resolvePath(explicitPath)
     : resolvePath(dir, ".omp/gates-markers.txt");
-  if (!existsSync(markerPath)) return DEFAULT_FORBIDDEN_MARKERS;
+  let source;
   try {
-    const extra = readFileSync(markerPath, "utf8")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith("#"));
-    return DEFAULT_FORBIDDEN_MARKERS.concat(extra);
-  } catch {
-    return DEFAULT_FORBIDDEN_MARKERS;
+    source = readFileSync(markerPath, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return DEFAULT_FORBIDDEN_MARKERS;
+    throw error;
   }
+  const extra = source
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+  return DEFAULT_FORBIDDEN_MARKERS.concat(extra);
 }
 
 /**
