@@ -12,7 +12,7 @@ const scope_kinds = new Set(["request", "uncommitted", "base", "commit"]);
 function git(cwd, args, input) {
   return execFileSync("git", args, {
     cwd, encoding: "utf8", input, timeout: 10_000, maxBuffer: max_buffer,
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" },
     stdio: ["ignore", "pipe", "pipe"],
   });
 }
@@ -143,8 +143,12 @@ function hash_file(absolute) {
   } finally { closeSync(fd); }
   return { hash: hash.digest("hex"), binary };
 }
-// baseline text lives in a content-addressed store under the git common dir, so the request journal carries
-// only hashes. ponytail: blobs are never pruned; prune by age if the store ever grows large.
+/**
+ * @cc [label:ceiling] scope-baseline-blob-retention
+ * Baseline text lives in a content-addressed store under the git common dir, so the request journal carries
+ * only hashes. Blobs are never pruned: the store grows with every distinct baseline-dirty text and snapshot map.
+ * until: blobs live in a per-request directory deleted at the journal's terminal event.
+ */
 function blob_store(repo_root) {
   const common = git(repo_root, ["rev-parse", "--git-common-dir"]).trim();
   return join(resolvePath(repo_root, common), "omp-gates", "blobs");
@@ -177,17 +181,31 @@ export function putbaselineblob(repo_root, json) {
 }
 /**
  * @cc [label:product] scope-baseline-json-load
- * Invalid hashes, missing blobs and invalid JSON return null for journal recovery.
+ * Invalid hashes, missing blobs and invalid JSON return null for journal recovery; any other read failure throws.
  */
 export function getbaselineblob(repo_root, hash) {
   if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) return null;
-  try { return JSON.parse(get_blob(blob_store(repo_root), hash)); }
-  catch { return null; }
+  const path = join(blob_store(repo_root), hash);
+  let source;
+  try {
+    source = readFileSync(path, "utf8");
+  } catch (error) {
+    if (String(error?.code ?? "").toLowerCase() === "enoent") return null;
+    throw error;
+  }
+  try {
+    return JSON.parse(source);
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
 }
 // what the journal records for one baseline-dirty path: identity, never content.
 function stored(snap) {
-  return { exists: snap.exists, hash: snap.hash, binary: snap.binary, untracked: snap.untracked,
-    large: snap.exists && !snap.binary && snap.content === null };
+  return {
+    exists: snap.exists, hash: snap.hash, binary: snap.binary, untracked: snap.untracked,
+    large: snap.exists && !snap.binary && snap.content === null
+  };
 }
 function snapshot(repo_root, path, untracked = false) {
   const absolute = resolvePath(repo_root, path);
@@ -248,20 +266,39 @@ function matches_folder(path, folder) {
   return path === normalized || path.startsWith(`${normalized}/`);
 }
 
+/**
+ * @cc [label:product] scope-git-absence
+ * reporoot returns null only when git answers that the path lies outside every work tree ("not a git repository",
+ * or "this operation must be run in a work tree" for a bare repository or a path inside a .git directory), or when
+ * the directory or the git binary is missing; any other git failure throws. capturebaseline also treats a
+ * repository without a first commit as no git and reports every other failure as `error` while keeping git mode.
+ */
 export function reporoot(cwd = ".") {
-  try { return git(cwd, ["rev-parse", "--show-toplevel"]).trim() || null; }
-  catch { return null; }
+  try {
+    return git(cwd, ["rev-parse", "--show-toplevel"]).trim() || null;
+  } catch (error) {
+    // LC_ALL=C in git() keeps these messages untranslated; a missing directory or git binary is ENOENT.
+    const outside = /^fatal: (?:not a git repository|this operation must be run in a work tree)/m.test(String(error?.stderr ?? ""));
+    if (outside || String(error?.code ?? "").toLowerCase() === "enoent") return null;
+    throw error;
+  }
 }
 
-// only a missing repository or commit means no git; any later failure keeps git mode and reports `error`.
 /** @returns {{ sha: string | null, dirty: Set<string>, snapshots: object, repo_root: string | null, error: string | null }} */
 export function capturebaseline(cwd = ".") {
   const none = { sha: null, dirty: new Set(), snapshots: {}, repo_root: null, error: null };
-  const repo_root = reporoot(cwd);
-  if (!repo_root) return none;
-  let sha;
-  try { sha = resolve_ref(repo_root, "HEAD"); } catch { return none; }
+  let repo_root = null;
+  let sha = null;
   try {
+    repo_root = reporoot(cwd);
+    if (!repo_root) return none;
+    try {
+      sha = git(repo_root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).trim();
+    } catch (error) {
+      // `--quiet` reports an unborn HEAD as exit status 1 with no message; every other failure exits 128.
+      if (error?.status === 1) return none;
+      throw error;
+    }
     const fields = git(repo_root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).split("\0");
     const dirty = new Set();
     const snapshots = {};

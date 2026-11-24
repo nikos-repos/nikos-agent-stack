@@ -2,8 +2,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { loadForbiddenMarkers, checkAddedLines, isText, nonempty } from "./predicates.js";
-import { append as appendledger, read, summarize, LEDGER_PATH } from "./ledger.js";
-import { FRUSTRATION_PATH, readRecords } from "./frustrations.js";
+import { append as appendledger, read, summarize, ledgerPath } from "./ledger.js";
+import { frustrationPath, readRecords } from "./frustrations.js";
 import { resolvescope } from "./scope.js";
 import { auditscope } from "./risks.js";
 import { formatleasestatus, inspectlease, leasefields, releaselease, releasestalelease } from "./lease.js";
@@ -29,11 +29,12 @@ function cutover(args) {
   let base = String(args.base ?? "HEAD~1");
   if (!git(["rev-parse", "--verify", `${base}^{commit}`], cwd).trim()) base = git(["rev-list", "--max-parents=0", "HEAD"], cwd).trim().split("\n")[0];
   if (!base) { console.error("cutover gate: no git baseline is available"); return 2; }
-  let scope;
-  try { scope = resolvescope({ kind: "request", cwd, baseline_sha: base, baseline_dirty: new Set() }); }
-  catch (error) { console.error(`cutover gate: ${String(error)}`); return 2; }
   const markerPath = isText(args.markers) && existsSync(args.markers) ? args.markers : null;
-  const failures = checkAddedLines(new Map(Object.entries(scope.added)), loadForbiddenMarkers(cwd, markerPath));
+  let failures;
+  try {
+    const scope = resolvescope({ kind: "request", cwd, baseline_sha: base, baseline_dirty: new Set() });
+    failures = checkAddedLines(new Map(Object.entries(scope.added)), loadForbiddenMarkers(cwd, markerPath));
+  } catch (error) { console.error(`cutover gate: ${String(error)}`); return 2; }
   if (!failures.length) { console.log("cutover gate: clean (no forbidden markers in added lines)"); return 0; }
   console.log(`cutover gate: ${failures.length} forbidden marker(s) added`);
   for (const failure of failures) console.log(`  ${failure.detail}`);
@@ -70,10 +71,14 @@ function audit(args) {
   } catch (error) { console.error(`audit: ${String(error)}`); return 2; }
 }
 function stats(args) {
-  const path = isText(args.ledger) ? args.ledger : LEDGER_PATH;
-  const records = read(path);
+  const path = isText(args.ledger) ? args.ledger : ledgerPath();
+  let records;
+  let scratch;
+  try {
+    records = read(path);
+    scratch = readRecords(frustrationPath());
+  } catch (error) { console.error(`stats: ${String(error)}`); return 2; }
   const summary = summarize(records);
-  const scratch = readRecords(FRUSTRATION_PATH);
   const bytype = Object.create(null);
   const bysource = { agent: 0, auto: 0, legacy: 0 };
   for (const record of scratch) {
@@ -91,8 +96,10 @@ function stats(args) {
     }
   };
   if (args.json) {
-    console.log(JSON.stringify({ ledger: path, records: records.length, ...summary, clean_under_errors: cleanundererrors,
-      frustrations: { records: scratch.length, byType: bytype, bySource: bysource } }, null, 2));
+    console.log(JSON.stringify({
+      ledger: path, records: records.length, ...summary, clean_under_errors: cleanundererrors,
+      frustrations: { records: scratch.length, byType: bytype, bySource: bysource }
+    }, null, 2));
     return 0;
   }
   console.log(`gate-checker ledger: ${path}`);
@@ -126,7 +133,11 @@ function leasecwd(args) {
   if (hasarg(args, "cwd") && !isText(args.cwd)) throw new Error("lease: --cwd requires a path");
   return String(args.cwd ?? ".");
 }
-function appendmanualrelease(record, mode, reason) { appendledger("lease_manual_release", { ...leasefields(record), mode, reason }); }
+// the lease is already released here: a failed ledger entry is reported without turning the release into a failure.
+function appendmanualrelease(record, mode, reason) {
+  try { appendledger("lease_manual_release", { ...leasefields(record), mode, reason }); }
+  catch (error) { console.error(`lease release: ledger entry failed: ${String(error)}`); }
+}
 function leaseusage() {
   console.error("usage: nikos-gates lease status [--cwd <path>] [--json]");
   console.error("       nikos-gates lease release [--cwd <path>] --stale-only");

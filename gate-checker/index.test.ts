@@ -1,11 +1,17 @@
 import { afterAll, afterEach, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 // the same zod omp hands extensions as pi.zod: it strips unknown keys and rejects shapes the schemas do not allow.
 import * as zod from "@oh-my-pi/omptype/zod";
+import { installQuestionnaireStop } from "../ask-questionnaire/stop-decision.ts";
+import { installOmnipotenceStop } from "../omnipotence/stop-decision.ts";
+import gateChecker from "./index.ts";
+import { acquirelease, identity, inspectlease, releaselease, releasestalelease } from "./lease.js";
+import { auditscope } from "./risks.js";
+import { getbaselineblob, resolvescope } from "./scope.js";
 
 // end-to-end probes: each test drives the extension's registered handlers the way omp does and checks the
 // observable decision, journal, ledger, or lease state.
@@ -29,21 +35,6 @@ process.env.OMP_GATE_FRUSTRATIONS = join(stateRoot, "frustrations.jsonl");
 process.env.OMP_GATE_MUTATION_LEASE = "off";
 process.env.PI_CODING_AGENT_DIR = agentRoot;
 
-// module-level paths bind at first import, so import only after the isolated env above.
-const gateChecker = (await import("./index.ts")).default;
-const { acquirelease, identity, inspectlease, releaselease, releasestalelease } = await import("./lease.js");
-const { getbaselineblob } = await import("./scope.js");
-const { installQuestionnaireStop } = await import("../ask-questionnaire/stop-decision.ts");
-const { installOmnipotenceStop } = await import("../omnipotence/stop-decision.ts");
-const boundPaths = [
-  (await import("./config.js")).CONFIG_PATH,
-  (await import("./ledger.js")).LEDGER_PATH,
-  (await import("./frustrations.js")).FRUSTRATION_PATH,
-];
-// another test file that imported these modules first would make this file write to the real ~/.omp state.
-if (boundPaths.some((path) => !path.startsWith(stateRoot)))
-  throw new Error("gate-checker modules were loaded before this file isolated their paths; run it in its own bun test process");
-
 const stopReleases: Array<() => void> = [];
 afterEach(() => {
   for (const release of stopReleases.splice(0)) release();
@@ -58,7 +49,9 @@ afterAll(() => {
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
-const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+// fixture repositories ignore the machine's global and system git config, such as a global commit-msg hook.
+const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
+const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf-8", env: gitEnv, stdio: ["ignore", "pipe", "pipe"] }).trim();
 const repository = () => {
   const cwd = temp("gates-test-repo-");
   git(cwd, "init", "-q");
@@ -177,6 +170,8 @@ test("a request left open by a crash does not poison later restores", async () =
   const entry = (data: Record<string, unknown>) => ({ type: "custom", customType: "omp.gate-checker.journal", data: { version: 1, repo_root: probe.cwd, baseline_sha: null, baseline_dirty: [], policy_fingerprint: "old", ...data } });
   probe.session.branch = [entry({ kind: "request_start", request_id: "crashed" }), entry({ kind: "request_start", request_id: "later" }), entry({ kind: "terminal", request_id: "later", outcome: "passed" })];
   await start(probe);
+  await probe.handlers.agent_start({}, probe.context);
+  assert(probe.entries.some((entry) => entry.data.kind === "terminal" && entry.data.outcome === "superseded"), "a request still open at the next agent start must close as superseded");
   await probe.handlers.tool_call({ toolName: "read", toolCallId: "read-restored", input: { path: "src/a.txt" } }, probe.context);
   assert(await finish(probe, "looked again") === undefined, "a request left open by a crash must not force recovery once a later request closed");
 });
@@ -243,9 +238,7 @@ test("baseline dirt is journaled as hashes and diffed from the blob store", asyn
   assert(!result.additionalContext.includes("src/b.ts` line 2"), "baseline dirt must stay out of the request");
 });
 
-test("audit reports an untracked nested repository as nested_repo, not binary content", async () => {
-  const { resolvescope } = await import("./scope.js");
-  const { auditscope } = await import("./risks.js");
+test("audit reports an untracked nested repository as nested_repo, not binary content", () => {
   const cwd = repository();
   mkdirSync(join(cwd, "nested"));
   git(join(cwd, "nested"), "init", "-q");

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, resolve as resolvePath } from "node:path";
@@ -6,8 +6,9 @@ import { isText, parseJsonObject } from "./predicates.js";
 
 export const LEVELS = ["off", "low", "medium", "high"];
 export const DEFAULT_LEVEL = "medium";
-export const CONFIG_PATH = process.env.OMP_GATE_CONFIG ||
-  resolvePath(homedir(), ".omp/gate-checker/config.json");
+export function configPath(env = process.env) {
+  return env.OMP_GATE_CONFIG || resolvePath(homedir(), ".omp/gate-checker/config.json");
+}
 
 /** @typedef {"off" | "warn" | "block" | "auto"} Mode */
 /**
@@ -68,29 +69,42 @@ function environmentCommand(env, key) {
   return value || null;
 }
 
-export function loadConfig(env = process.env, configPath = CONFIG_PATH) {
-  const verifyFromEnv = environmentCommand(env, "OMP_VERIFY_CMD");
-  const complexityFromEnv = environmentCommand(env, "OMP_COMPLEXITY_CMD");
-  if (existsSync(configPath)) {
-    try {
-      const raw = parseJsonObject(readFileSync(configPath, "utf8"));
-      if (raw) {
-        const level = LEVELS.includes(raw.level) ? raw.level : DEFAULT_LEVEL;
-        const verifyCmd = isText(raw.verifyCmd) && raw.verifyCmd.trim()
-          ? raw.verifyCmd.trim() : verifyFromEnv;
-        const complexityCmd = isText(raw.complexityCmd) && raw.complexityCmd.trim()
-          ? raw.complexityCmd.trim() : complexityFromEnv;
-        return { level, verifyCmd, complexityCmd, source: "config" };
-      }
-    } catch {}
-  }
+/** @typedef {{ level: string, verifyCmd: string | null, complexityCmd: string | null, source: string }} GateConfig */
+/**
+ * The level and commands the environment selects when no persisted config takes precedence.
+ * @returns {GateConfig}
+ */
+export function environmentConfig(env = process.env) {
+  const verifyCmd = environmentCommand(env, "OMP_VERIFY_CMD");
+  const complexityCmd = environmentCommand(env, "OMP_COMPLEXITY_CMD");
   const envLevel = String(env.OMP_GATES_LEVEL ?? "").trim().toLowerCase();
-  if (LEVELS.includes(envLevel))
-    return { level: envLevel, verifyCmd: verifyFromEnv, complexityCmd: complexityFromEnv, source: "OMP_GATES_LEVEL" };
+  if (LEVELS.includes(envLevel)) return { level: envLevel, verifyCmd, complexityCmd, source: "OMP_GATES_LEVEL" };
   const legacy = String(env.OMP_DELIVERY_GATES ?? "").trim().toLowerCase();
   if (legacy && !["0", "false", "off"].includes(legacy))
-    return { level: "high", verifyCmd: verifyFromEnv, complexityCmd: complexityFromEnv, source: "OMP_DELIVERY_GATES" };
-  return { level: DEFAULT_LEVEL, verifyCmd: verifyFromEnv, complexityCmd: complexityFromEnv, source: "default" };
+    return { level: "high", verifyCmd, complexityCmd, source: "OMP_DELIVERY_GATES" };
+  return { level: DEFAULT_LEVEL, verifyCmd, complexityCmd, source: "default" };
+}
+
+/**
+ * An absent config file falls back to environmentConfig; any other read error throws.
+ * @returns {GateConfig}
+ */
+export function loadConfig(env = process.env, path = configPath(env)) {
+  const fallback = environmentConfig(env);
+  let source = null;
+  try {
+    source = readFileSync(path, "utf8");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  const raw = source === null ? null : parseJsonObject(source);
+  if (!raw) return fallback;
+  const level = LEVELS.includes(raw.level) ? raw.level : DEFAULT_LEVEL;
+  const verifyCmd = isText(raw.verifyCmd) && raw.verifyCmd.trim()
+    ? raw.verifyCmd.trim() : fallback.verifyCmd;
+  const complexityCmd = isText(raw.complexityCmd) && raw.complexityCmd.trim()
+    ? raw.complexityCmd.trim() : fallback.complexityCmd;
+  return { level, verifyCmd, complexityCmd, source: "config" };
 }
 
 /**
@@ -98,18 +112,18 @@ export function loadConfig(env = process.env, configPath = CONFIG_PATH) {
  * Concurrent readers see either the previous complete config or the new one;
  * failed writes leave the previous config intact.
  */
-export function saveConfig(level, verifyCmd, complexityCmd, configPath = CONFIG_PATH) {
-  const temporary = `${configPath}.${process.pid}.${randomUUID()}.tmp`;
+export function saveConfig(level, verifyCmd, complexityCmd, path = configPath()) {
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    mkdirSync(dirname(configPath), { recursive: true });
+    mkdirSync(dirname(path), { recursive: true });
     const body = { level };
     if (isText(verifyCmd) && verifyCmd) body.verifyCmd = verifyCmd;
     if (isText(complexityCmd) && complexityCmd) body.complexityCmd = complexityCmd;
     writeFileSync(temporary, `${JSON.stringify(body, null, 2)}\n`, "utf8");
-    renameSync(temporary, configPath);
+    renameSync(temporary, path);
     return { ok: true };
   } catch (error) {
-    try { rmSync(temporary, { force: true }); } catch {}
+    rmSync(temporary, { force: true });
     return { ok: false, error: String(error) };
   }
 }
@@ -133,7 +147,7 @@ export function describeLevel(level, verifyCmd, complexityCmd) {
     `  snapshot tag references         ${modeText(policy.snapshot)}`,
     `  test suite must pass            ${verifyCmd ? modeText(policy.verify)
       : policy.verify === "block" ? "blocks without an observed passing test run (no verify command set)"
-      : "off (no verify command set)"}`,
+        : "off (no verify command set)"}`,
     `  complexity linter               ${complexityCmd ? `warn (${complexityCmd})` : "unmeasured (no complexity command set)"}`,
     `  work must be committed          ${modeText(policy.commit)}`,
     `  gate integrity failures         ${modeText(policy.runtime)}`,

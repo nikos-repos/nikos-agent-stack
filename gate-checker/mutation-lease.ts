@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve as resolvePath } from "node:path";
 import type { ToolInput } from "./index.ts";
-import * as ledger from "./ledger.js";
 import {
   acquirelease,
   formatleasestatus,
@@ -167,16 +166,19 @@ function resolveLeaseRelation(
 }
 
 /**
- * @cc [label:product] mutation-lease-window
+ * @cc [label:product] mutation-lease-tool-span
  * edit, write and destructive bash take the worktree lease in tool_call and drop it at their
  * tool_execution_end, which omp emits for every prepared call: finished, backgrounded, denied, blocked or
  * skipped. a call whose acquisition outlives its tool end or session generation releases it immediately.
- * a child blocked by an ancestor session's lease proceeds without owning or releasing that lease,
- * immediately when inspection finds a fresh ancestor holder.
- * nothing renews a held lease: it goes stale 30s after the turn's first leased tool_call, approval waits
- * and queued calls included, and the next contender reclaims it. calls of the same generation share the
- * first call's lease without rechecking it, so a turn that runs past 30s can lose exclusivity.
+ * @cc [label:ceiling] mutation-lease-window
+ * the lease is a cooperative timestamp that omp does not enforce. nothing renews a held lease: it goes stale 30s
+ * after the turn's first leased tool_call, approval waits and queued calls included, and the next contender
+ * reclaims it. every call of one turn reaches tool_call before any of them runs, so calls of the same generation
+ * share the first call's lease without rechecking it instead of waiting on themselves, and a turn that runs past
+ * 30s can lose exclusivity. a child blocked by an ancestor session's lease proceeds without owning or releasing
+ * that lease, immediately when inspection finds a fresh ancestor holder.
  * deletes: heartbeat timers and async-job polling.
+ * until: omp reports which paths a bash call touched or offers one central lock for mutations.
  */
 export type MutationLease = {
   // returns the block reason when a lease conflict stops the call, or null when it may run.
@@ -186,10 +188,15 @@ export type MutationLease = {
   releaseStaleSession(repoRoot: string | null, sessionFile: string | null | undefined, reason: string): void;
 };
 
-// the gate supplies only whether it is enabled, the active request, and the bound repository.
+// the gate supplies whether it is enabled, the active request, the bound repository and its ledger writer.
 export function createMutationLease(
   pi: ExtensionAPI,
-  gate: { enabled(): boolean; requestId(): string | null; repoRoot(): string | null },
+  gate: {
+    enabled(): boolean;
+    requestId(): string | null;
+    repoRoot(): string | null;
+    record(event: string, fields: Record<string, unknown>): void;
+  },
 ): MutationLease {
   const leaseOwnerId = randomUUID();
   let leaseEnabled = !["0", "false", "off"].includes(
@@ -202,11 +209,14 @@ export function createMutationLease(
   let generation = 0;
   const releaseRecord = (lease: LeaseRecord, reason: string): boolean => {
     let released = false;
+    let failure: string | undefined;
     try {
       released = releaselease(lease);
       if (!released) released = releaselease(lease);
-    } catch {}
-    ledger.append("lease_released", { ...leasefields(lease), reason, released });
+    } catch (error) {
+      failure = String(error);
+    }
+    gate.record("lease_released", { ...leasefields(lease), reason, released, error: failure });
     return released;
   };
   const releaseOperation = (toolCallId: string, reason: string): boolean => {
@@ -231,11 +241,13 @@ export function createMutationLease(
       const status: LeaseStatus = inspectlease({ cwd: repoRoot });
       const record = status.record;
       if (status.status !== "held" || status.stale !== true || !record || record.session_file !== sessionFile) return;
-      ledger.append("lease_heartbeat_stale", { ...leasefields(record), reason, ts: Date.now() });
+      gate.record("lease_heartbeat_stale", { ...leasefields(record), reason, ts: Date.now() });
       const released = releasestalelease(record, { cwd: repoRoot });
-      ledger.append("lease_released", { ...leasefields(record), reason, released });
-      if (released) ledger.append("lease_recovered", { ...leasefields(record), reason, ts: Date.now() });
-    } catch {}
+      gate.record("lease_released", { ...leasefields(record), reason, released });
+      if (released) gate.record("lease_recovered", { ...leasefields(record), reason, ts: Date.now() });
+    } catch (error) {
+      gate.record("lease_released", { reason, session_file: sessionFile, released: false, error: String(error) });
+    }
   };
   const acquireOperation = async (
     event: OperationCall,
@@ -261,8 +273,7 @@ export function createMutationLease(
     const acquisitionOptions = Number.isFinite(waitMs)
       ? { ...metadata, acquisition_wait_ms: Math.max(0, waitMs) }
       : metadata;
-    // every call of one turn reaches tool_call before any of them runs, so a call that overlaps
-    // an operation of this turn shares its lease instead of waiting on itself.
+    // a call of the current generation shares that generation's lease.
     const acquisitionGeneration = generation;
     let shared: LeaseRecord | undefined;
     for (const operation of activeOperations.values())
@@ -273,16 +284,19 @@ export function createMutationLease(
     let result: LeaseRecord;
     if (shared) result = shared;
     else {
+      let status: LeaseStatus;
       try {
-        const status: LeaseStatus = inspectlease({ cwd: scope.cwd });
-        if (
-          status.status === "held" &&
-          status.stale === false &&
-          resolveLeaseRelation(sessionFile, status.record?.session_file) === "parent"
-        )
-          return null;
-      } catch {}
-      ledger.append("lease_wait_started", { ...metadata, ts: Date.now() });
+        status = inspectlease({ cwd: scope.cwd });
+      } catch (error) {
+        return `mutation lease could not be inspected: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      if (
+        status.status === "held" &&
+        status.stale === false &&
+        resolveLeaseRelation(sessionFile, status.record?.session_file) === "parent"
+      )
+        return null;
+      gate.record("lease_wait_started", { ...metadata, ts: Date.now() });
       const pending = { ended: false };
       pendingAcquisitions.set(event.toolCallId, pending);
       try {
@@ -301,16 +315,12 @@ export function createMutationLease(
         const holder = result.record?.session_file ?? null;
         const relation = resolveLeaseRelation(sessionFile, holder);
         if (relation === "parent") return null;
-        let reason = "";
-        try {
-          reason = formatleasestatus(result, {
-            waited_ms: result.waited_ms ?? 0,
-            relation,
-            cwd: scope.cwd,
-          });
-        } catch {}
-        if (!reason) reason = result.error ?? "mutation lease is unavailable";
-        if (result.timed_out === true) ledger.append("lease_wait_timed_out", { ...metadata, reason, ts: Date.now() });
+        const reason = formatleasestatus(result, {
+          waited_ms: result.waited_ms ?? 0,
+          relation,
+          cwd: scope.cwd,
+        });
+        if (result.timed_out === true) gate.record("lease_wait_timed_out", { ...metadata, reason, ts: Date.now() });
         return reason;
       }
     }
@@ -321,8 +331,8 @@ export function createMutationLease(
       generation: acquisitionGeneration,
     });
     if (shared) return null;
-    ledger.append("lease_acquired", { ...leasefields(result), recovered: result.recovered, ts: Date.now() });
-    if (result.recovered === true) ledger.append("lease_recovered", { ...leasefields(result), ts: Date.now() });
+    gate.record("lease_acquired", { ...leasefields(result), recovered: result.recovered, ts: Date.now() });
+    if (result.recovered === true) gate.record("lease_recovered", { ...leasefields(result), ts: Date.now() });
     return null;
   };
   const leaseStatusReport = (context: ExtensionContext): string => {
@@ -333,20 +343,17 @@ export function createMutationLease(
     ];
     for (const [id, operation] of activeOperations)
       lines.push(`  tool call: ${id} · tool name: ${operation.toolName} · target: ${operation.target ?? "unknown"}`);
-    let status: LeaseStatus | null = null;
+    let status: LeaseStatus;
     try {
       status = inspectlease({ cwd });
-    } catch {}
-    if (!status) return `${lines.join("\n")}\ncurrent holder: unknown`;
-    const record = status.record;
-    let formatted = "";
-    try {
-      formatted = formatleasestatus(status, {
-        relation: resolveLeaseRelation(context.sessionManager.getSessionFile(), record?.session_file),
-        cwd,
-      });
-    } catch {}
-    lines.push(`current holder: ${formatted || "unknown"}`);
+    } catch (error) {
+      return `${lines.join("\n")}\ncurrent holder: unknown (${error instanceof Error ? error.message : String(error)})`;
+    }
+    const formatted = formatleasestatus(status, {
+      relation: resolveLeaseRelation(context.sessionManager.getSessionFile(), status.record?.session_file),
+      cwd,
+    });
+    lines.push(`current holder: ${formatted}`);
     return lines.join("\n");
   };
   pi.registerCommand("gates-lease", {
@@ -384,7 +391,7 @@ export function createMutationLease(
             context.ui.notify("cannot disable mutation lease: current lease could not be released", "error");
             return;
           }
-          ledger.append("lease_manual_release", { ...leasefields(record), mode: "off", ts: Date.now() });
+          gate.record("lease_manual_release", { ...leasefields(record), mode: "off", ts: Date.now() });
         }
         leaseEnabled = false;
         context.ui.notify(leaseStatusReport(context), "info");

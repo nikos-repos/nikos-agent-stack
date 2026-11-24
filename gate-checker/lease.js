@@ -2,8 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   linkSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync,
-  rmSync, statSync, writeFileSync,
+  rmSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { join, resolve } from "node:path";
 import { isRecord, isText, nonempty, parseJsonObject, shellQuote } from "./predicates.js";
 
@@ -179,13 +180,13 @@ function nextFence(parent, key, token) {
   if (!Number.isSafeInteger(fence)) throw new Error("lease fence exhausted");
   const temporary = `${path}.${token}.tmp`;
   try { writeFileSync(temporary, `${fence}\n`, "utf8"); renameSync(temporary, path); }
-  catch (error) { try { rmSync(temporary, { force: true }); } catch {} throw error; }
+  catch (error) { rmSync(temporary, { force: true }); throw error; }
   return fence;
 }
 function writeLease(path, record, suffix) {
   const temporary = `${path}.${suffix}.${process.pid}.${randomUUID()}.tmp`;
   try { writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, "utf8"); renameSync(temporary, path); }
-  catch (error) { try { rmSync(temporary, { force: true }); } catch {} throw error; }
+  catch (error) { rmSync(temporary, { force: true }); throw error; }
 }
 function publishInitialization(paths, now) {
   const token = randomUUID();
@@ -197,7 +198,7 @@ function publishInitialization(paths, now) {
     renameSync(temporary, paths.path);
     return { pid, claimed_at: now, token };
   } catch (error) {
-    try { rmSync(temporary, { recursive: true, force: true }); } catch {}
+    rmSync(temporary, { recursive: true, force: true });
     const code = String(error?.code ?? "").toLowerCase();
     if (code === "eexist" || code === "enotempty") return null;
     throw error;
@@ -265,25 +266,27 @@ function recoverable(status, scope, options) {
 export async function acquirelease(input = {}) {
   const options = optionsOf(input);
   const scope = options.scope || identity(options.cwd || ".");
-  const wait_ms = waitMs(options);
-  let waited_ms = 0;
+  // the wait runs on the monotonic clock, so a wall-clock step neither cuts it short nor stretches it.
+  const started = performance.now();
+  const deadline = started + waitMs(options);
+  const waited = () => Math.round(performance.now() - started);
   let recovered = false;
-  for (;;) {
+  for (; ;) {
     const result = tryacquirelease({ ...options, scope });
     if (result.acquired) return { ...result, recovered: recovered || result.recovered };
-    if (result.status === "malformed") return { ...result, waited_ms };
+    if (result.status === "malformed") return { ...result, waited_ms: waited() };
     if (recoverable(result, scope, options)) { recovered = true; continue; }
-    if (waited_ms >= wait_ms) return conflictResult(result, options.cwd, waited_ms, true);
-    const delay = Math.min(nextDelay(), wait_ms - waited_ms);
-    if (delay <= 0) return conflictResult(result, options.cwd, waited_ms, true);
-    await new Promise((done) => setTimeout(done, delay));
-    waited_ms += delay;
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return conflictResult(result, options.cwd, waited(), true);
+    await sleep(Math.min(nextDelay(), remaining));
   }
 }
 function publishClaim(claimsPath, token, claimedAt) {
   const claimPath = join(claimsPath, token);
   const temporary = join(claimsPath, `.${token}.${process.pid}.${randomUUID()}.tmp`);
   const record = { token, pid: process.pid, claimed_at: claimedAt };
+  let published;
+  let failure = null;
   try {
     try {
       mkdirSync(claimsPath);
@@ -292,15 +295,23 @@ function publishClaim(claimsPath, token, claimedAt) {
     }
     writeFileSync(temporary, `${JSON.stringify(record)}\n`, "utf8");
     linkSync(temporary, claimPath);
-    return { claimPath, record };
+    published = { claimPath, record };
   } catch (error) {
     const code = String(error?.code ?? "").toLowerCase();
-    if (code === "eexist") return null;
-    if (["enoent", "enotdir"].includes(code)) return false;
-    throw error;
-  } finally {
-    try { rmSync(temporary, { force: true }); } catch {}
+    if (code === "eexist") published = null;
+    else if (["enoent", "enotdir"].includes(code)) published = false;
+    else failure = error;
   }
+  // the claims directory may already be gone with its lease; a publication error outranks a cleanup error.
+  let cleanup = null;
+  try {
+    unlinkSync(temporary);
+  } catch (error) {
+    if (!["enoent", "enotdir"].includes(String(error?.code ?? "").toLowerCase())) cleanup = error;
+  }
+  if (failure) throw failure;
+  if (cleanup) throw cleanup;
+  return published;
 }
 
 function candidateFiles(claimsPath) {
@@ -388,7 +399,7 @@ function cleanDeadCandidates(claim, now, options) {
 
 function electClaim(claim, now, options) {
   claim.winnerPath = join(claim.claimsPath, ".winner");
-  for (;;) {
+  for (; ;) {
     try {
       linkSync(claim.claimPath, claim.winnerPath);
       claim.won = true;
@@ -418,7 +429,7 @@ function rereadClaimedLease(claim, expected) {
 // publish a claim, win the election, then verify the guarded state; the verified value rides on the claim.
 function claimWith(dataPath, options, verify) {
   const claimsPath = `${dataPath}.claims`;
-  for (;;) {
+  for (; ;) {
     const claimedAt = nowOf(options);
     const published = publishClaim(claimsPath, randomUUID(), claimedAt);
     if (published === false) return null;
