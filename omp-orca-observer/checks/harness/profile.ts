@@ -26,7 +26,14 @@ export type HarnessProfile = {
   teardown(): Promise<void>;
 };
 
-/** Creates a disposable profile; Orca terminals inherit only the CLI routing variables. */
+/**
+ * Creates a disposable profile; Orca terminals inherit only the CLI routing variables.
+ * @cc [label:ceiling] harness-provider-denylist
+ * Keyless discovery can expose cloud-billed models through a local endpoint, and omp gates it only with
+ * disabledProviders. The profile therefore denies every implicit provider omp discovers (local, web, ollama,
+ * llama.cpp, apple, lm-studio); a provider added upstream is discovered until it joins this list.
+ * until: omp offers an allowlist for model provider discovery.
+ */
 export async function create(name: string, options: { orcaTerminal?: boolean } = {}): Promise<HarnessProfile> {
   if (!/^[A-Za-z0-9_-]+$/.test(name) || active.has(name)) throw new Error("Invalid or active harness profile name");
   const root = await mkdtemp(join(tmpdir(), "omp-orca-harness-"));
@@ -59,7 +66,6 @@ export async function create(name: string, options: { orcaTerminal?: boolean } =
         advisor: "stub/advisor"
       },
       enabledModels: ["stub/scripted", "stub/aux", "stub/advisor"],
-      // Keyless local discovery can expose cloud-billed models through a local endpoint.
       disabledProviders: ["local", "web", "ollama", "llama.cpp", "apple", "lm-studio"],
       providers: { cacheWarming: "off" },
       task: { batch: true, ...(scenario.settings.task as Record<string, unknown> | undefined) },

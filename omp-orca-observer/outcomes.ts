@@ -17,6 +17,11 @@ type ChildState = {
  * recency; global loss preserves relative recency. At most 4,096 live records and 4,096
  * eviction ids are retained. Older eviction ids become indistinguishable from ids with
  * no lifecycle evidence.
+ * @cc [label:ceiling] outcome-without-run-id
+ * Lifecycle events carry no run id, so every terminal is attributed to the child's latest observed start:
+ * a late terminal from an earlier run cannot be told apart from the current run's terminal, and a second,
+ * different terminal makes the outcome unknown instead of naming the run it belongs to.
+ * until: omp puts a run id on every task:subagent:lifecycle event.
  */
 export function createOutcomeTracker(): OutcomeTracker {
   let globalLossReason: string | undefined;

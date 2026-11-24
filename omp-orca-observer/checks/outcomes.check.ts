@@ -35,7 +35,7 @@ assert.deepEqual(tracker.outcome("child"), {
   spawnCallId: { known: true, value: "shared-call" }, at: "2026-09-30T00:00:00.000Z",
 });
 
-// Native frames cannot distinguish a late terminal from the new run's terminal.
+// After a second start, a second, different terminal makes the outcome unknown until the next start (outcome-without-run-id).
 for (const order of [["failed", "completed"], ["completed", "failed"]] as const) {
   const ambiguous = createOutcomeTracker();
   ambiguous.record(fact("child", "started"));

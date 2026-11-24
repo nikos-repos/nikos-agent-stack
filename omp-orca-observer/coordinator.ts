@@ -27,7 +27,18 @@ export function processCoordinator(): Coordinator | null {
   return active;
 }
 
-/** One publisher owns a coordinator per process until disposal; callbacks only enqueue work. */
+/**
+ * One publisher owns a coordinator per process until disposal; callbacks only enqueue work. A failed tick
+ * stops the coordinator, makes it unavailable with the error as its reason, and invalidates its listeners.
+ * @cc [label:ceiling] coordinator-fact-retry
+ * A lifecycle fact names only a child id and a session file, so it is attributed by asking the source, when the
+ * fact is dequeued, for the child's admitted session file, which needs the child's whole ancestry admitted in
+ * the registry at that moment. A fact for the admitted file is recorded; one for a different admitted file is
+ * dropped as an older incarnation's; one with no admitted file is retried on the next tick, then becomes
+ * child-specific evidence loss ("unattributed lifecycle fact"). Registration order alone would not end this:
+ * a one-shot child can be unregistered before its terminal frame and later restored from its persisted ref.
+ * until: each task:subagent:lifecycle event carries authoritative incarnation and admission evidence that holds when it is consumed.
+ */
 export function startCoordinator(options: Options): Coordinator {
   if (active) return active;
 
@@ -96,7 +107,6 @@ export function startCoordinator(options: Options): Coordinator {
         overflowed = false;
         options.outcomes?.evidenceLost("fact queue overflow");
       }
-      // The queue is bounded, so every pending fact gets one attempt per tick.
       const work = length;
       for (let i = 0; i < work; i++) {
         const pending = queue[head]!;
@@ -119,9 +129,8 @@ export function startCoordinator(options: Options): Coordinator {
       }
       const now = Date.now();
       if (dirty || now - lastBuild >= FORCE_REBUILD_MS) rebuild(now);
-    } catch {
-      // An observer failure must not escape the timer into native execution.
-      state = { state: "unavailable", reason: "coordinator source failed" };
+    } catch (error) {
+      state = { state: "unavailable", reason: `coordinator source failed: ${error instanceof Error ? error.message : String(error)}` };
       snapshot = null;
       clearInterval(timer);
       invalidate();

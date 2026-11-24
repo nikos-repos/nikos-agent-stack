@@ -114,7 +114,7 @@ selecting a child starts a bounded, paged read of its native transcript. text en
 - **Connecting…** / **Waiting for snapshot**: the viewer has not received a usable snapshot yet.
 - **Last snapshot received … s ago**: age of the last compatible response, not proof that every fact is fresh. snapshot polling is every 2 s.
 - **stale (no response within 10 s)**: a request timed out or no compatible snapshot has arrived for 10 s. retained observations are not current; a later usable response can clear the banner.
-- **unavailable(<reason>)**: observation cannot currently be used; the previous view is dimmed where retained. reasons include an unreachable publisher, invalid snapshot, incompatible schema or incomplete new-epoch inventory. a new epoch is not admitted until its inventory is complete.
+- **unavailable(<reason>)**: observation cannot currently be used; the previous view is dimmed where retained. reasons include an unreachable publisher, invalid snapshot (including one whose parent links form a cycle), incompatible schema or incomplete new-epoch inventory. a new epoch is not admitted until its inventory is complete.
 - **unavailable(access not granted)**: the page has no usable bootstrap code or the exchange failed. issue a fresh URL rather than reloading an old history entry.
 - **unavailable(access ended)**: access has ended. the viewer stops polling and clears the tree and transcript rather than leaving them looking live.
 

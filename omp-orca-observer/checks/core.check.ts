@@ -219,7 +219,7 @@ try {
   const rootTooLarge = startCoordinator({ source: rootTooLargeSource, outcomes: null, limit: 1 });
   tick();
   assert.equal(rootTooLarge.snapshot(), null);
-  assert.equal(rootTooLarge.state().state, "unavailable");
+  assert.deepEqual(rootTooLarge.state(), { state: "unavailable", reason: "coordinator source failed: snapshot exceeds byte cap" });
   rootTooLarge.dispose();
   assert.equal(periodicInvalidations, 1);
 
