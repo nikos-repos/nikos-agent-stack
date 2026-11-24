@@ -709,8 +709,9 @@ export class orchestrationengine {
 
 	/**
 	 * @cc [label:architecture] engine-context-lifetime
-	 * Context calls are valid only while process.run is unsettled. Already-started calls settle under
-	 * the caller's root lease; their rejections stay handled without replacing the process outcome.
+	 * Context calls are valid only while process.run is unsettled. Calls still in flight at settlement
+	 * are drained under the caller's root lease. Rejections other than effectpending or planpending
+	 * fail the run, keeping a real process.run error first when combining errors.
 	 */
 	private async runprocess(
 		process: Readonly<processdefinition>,
@@ -735,12 +736,29 @@ export class orchestrationengine {
 			return promise;
 		};
 		const context = execute ? this.context(run, track) : this.plancontext(run, track);
+		let output: unknown;
+		let failed = false;
+		let failure: unknown;
 		try {
-			return await process.run(context, run.input);
-		} finally {
-			active = false;
-			await Promise.allSettled(pending);
+			output = await process.run(context, run.input);
+		} catch (error) {
+			failed = true;
+			failure = error;
 		}
+		active = false;
+		const hasprimary = failed && !(failure instanceof effectpending || failure instanceof planpending);
+		let errors: unknown[] | undefined;
+		for (const result of await Promise.allSettled(pending)) {
+			if (result.status !== "rejected") continue;
+			const reason: unknown = result.reason;
+			if (reason instanceof effectpending || reason instanceof planpending) continue;
+			if (hasprimary && Object.is(reason, failure)) continue;
+			errors ??= hasprimary ? [failure] : [];
+			errors.push(reason);
+		}
+		if (errors) throw new AggregateError(errors, `run ${run.id} context calls failed after the process settled`);
+		if (failed) throw failure;
+		return output;
 	}
 
 	private async block(runid: string, reason: string): Promise<advanceresult> {

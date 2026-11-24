@@ -435,6 +435,35 @@ describe("deterministic process engine", () => {
 		expect(hookcalls).toBe(0);
 		store.close();
 	});
+	test("an unawaited context rejection fails an otherwise completed process", async () => {
+		const { store, engine } = openengine();
+		engine.hooks.register(
+			definehook({
+				id: "audit.unawaited",
+				version: "1.0.0",
+				phase: "recovery",
+				timeoutms: 100,
+				async run() {
+					throw new Error("context call rejected");
+				},
+			}),
+		);
+		const process = defineprocess({
+			id: "delivery.unawaited-hook",
+			version: "1.0.0",
+			input: objectinput,
+			output: objectoutput,
+			async run(ctx) {
+				void ctx.hook("audit", "audit.unawaited", {});
+				return {};
+			},
+		});
+		engine.register(process);
+
+		const result = await engine.start({ processid: process.id, sessionid: null, mode: "babysit", input: {} });
+		expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("context call rejected") });
+		store.close();
+	});
 	test("one start advances two effect turns into one validated output", async () => {
 		const { store, engine } = openengine();
 		let resolvedhooks = 0;

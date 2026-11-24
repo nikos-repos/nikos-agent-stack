@@ -41,6 +41,10 @@ export function errormessage(error: unknown): string {
 	if (error instanceof SuppressedError) {
 		return `${errormessage(error.error)} (while handling: ${errormessage(error.suppressed)})`;
 	}
+	if (error instanceof AggregateError && error.errors.length > 0) {
+		const members = error.errors.map(errormessage).join("; ");
+		return error.message ? `${error.message}: ${members}` : members;
+	}
 	return error instanceof Error ? error.message : String(error);
 }
 
