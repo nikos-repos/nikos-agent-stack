@@ -3,6 +3,7 @@ import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { networkInterfaces, tmpdir } from "node:os";
 import { createConnection } from "node:net";
 import { join } from "node:path";
+import { parseSessionContent as parse } from "@oh-my-pi/pi-coding-agent";
 import {
   ROUTES,
   SCHEMA_HEADER,
@@ -281,10 +282,6 @@ async function checkGrants(directory: string): Promise<void> {
     held.set(childId, read);
     return read;
   }
-  const parse = (content: string) => ({
-    entries: content.trimEnd().split("\n").map(line => JSON.parse(line)),
-    malformedRecords: 0,
-  });
   const securedEndpoint = await serve({
     epoch: snapshot.epoch,
     port: 0,

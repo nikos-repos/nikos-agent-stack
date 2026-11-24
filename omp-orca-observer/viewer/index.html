@@ -276,7 +276,7 @@
       const transcriptStatus = document.getElementById("transcript-status");
       const entries = document.getElementById("entries");
       const loadMore = document.getElementById("load-more");
-      const controllers = new Set();
+      const lifetime = new AbortController();
       const selectionButtons = new Map();
       let credential = null;
       let accepted = null;
@@ -319,6 +319,22 @@
           && count(child.outcome.generation) && known(child.outcome.spawnCallId) && typeof child.outcome.at === "string";
       }
 
+      /** Child ids are unique and no parent chain returns to a row it already passed. */
+      function forest(rows) {
+        const parents = new Map(rows.map(child => [child.childId, child.parentId]));
+        if (parents.size !== rows.length) return false;
+        const rooted = new Set();
+        for (const child of rows) {
+          const chain = new Set();
+          for (let id = child.childId; parents.has(id) && !rooted.has(id); id = parents.get(id)) {
+            if (chain.has(id)) return false;
+            chain.add(id);
+          }
+          for (const id of chain) rooted.add(id);
+        }
+        return true;
+      }
+
       /**
        * @cc [label:product] viewer-epoch-replacement
        * A new epoch is admitted only as a complete schema-v1 inventory; malformed bodies cannot replace the last view.
@@ -327,7 +343,7 @@
         return record(snapshot) && snapshot.schema === Number(SCHEMA_VERSION) && typeof snapshot.epoch === "string"
           && count(snapshot.generation) && typeof snapshot.observedAt === "string" && known(snapshot.rootSession)
           && completeness(snapshot.inventory) && Array.isArray(snapshot.children) && snapshot.children.every(validChild)
-          && new Set(snapshot.children.map(child => child.childId)).size === snapshot.children.length;
+          && forest(snapshot.children);
       }
 
       function element(tag, text) {
@@ -387,7 +403,7 @@
         credential = null;
         clearInterval(pollTimer);
         clearInterval(ageTimer);
-        for (const controller of controllers) controller.abort();
+        lifetime.abort();
         accepted = null;
         receivedAt = null;
         awaitingEpoch = null;
@@ -404,22 +420,11 @@
        * Both fetch and body consumption are bounded by this page's clock, so a hung request cannot block later polls.
        */
       async function withDeadline(task, parentSignal) {
-        const controller = new AbortController();
-        const abort = () => controller.abort();
-        if (parentSignal?.aborted) controller.abort();
-        else parentSignal?.addEventListener("abort", abort, {once: true});
-        controllers.add(controller);
-        const timeout = Promise.withResolvers();
-        const timer = setTimeout(() => {
-          timeout.reject(TIMEOUT);
-          controller.abort();
-        }, 10000);
+        const timeout = AbortSignal.timeout(10000);
         try {
-          return await Promise.race([task(controller.signal), timeout.promise]);
-        } finally {
-          clearTimeout(timer);
-          parentSignal?.removeEventListener("abort", abort);
-          controllers.delete(controller);
+          return await task(AbortSignal.any([lifetime.signal, timeout, ...(parentSignal ? [parentSignal] : [])]));
+        } catch (error) {
+          throw timeout.aborted ? TIMEOUT : error;
         }
       }
 
@@ -511,10 +516,7 @@
               if (!descendants.has(child.parentId)) descendants.set(child.parentId, []);
               descendants.get(child.parentId).push(child);
             }
-            const seen = new Set();
             const branch = (child, target) => {
-              if (seen.has(child.childId)) return;
-              seen.add(child.childId);
               const item = renderChild(child);
               const nested = element("ul");
               nested.className = "branch";
@@ -523,8 +525,6 @@
               target.append(item);
             };
             for (const child of rows) if (!ids.has(child.parentId)) branch(child, list);
-            // Retain every granted row even when parent evidence contains a cycle.
-            for (const child of rows) branch(child, list);
             group.append(list);
             section.append(group);
           }

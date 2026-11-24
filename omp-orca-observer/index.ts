@@ -89,7 +89,15 @@ function stopRuntime(): Promise<void> {
 
 /**
  * Registration never starts observer work; only the elected main session can publish.
- * Loaded hooks survive /new; disabling or uninstalling takes effect on the next process launch.
+ * @cc [label:ceiling] observer-hooks-outlive-teardown
+ * api.on appends each hook to this bound extension instance's handlers, and a live runner offers no way to
+ * remove them: they stay registered while that runner runs, through /new and the publisher's runtime
+ * teardown (stopRuntime), and disabling or uninstalling the extension does not unbind an instance that is
+ * already bound. A session that is disposed and later revived binds a new instance. Runtime teardown is
+ * therefore separate from hook lifetime and leaves these hooks registered but inert: guidance injects only
+ * while a runtime is active, and the session handlers start or stop a runtime only for the compatible
+ * publisher instance. The api.events subscription is removed on session_shutdown.
+ * until: omp lets an extension remove its api.on hooks from a live runner.
  */
 export default function orcaObserver(api: ExtensionAPI): void {
   const instance = Symbol("observer session");

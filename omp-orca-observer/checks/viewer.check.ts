@@ -196,6 +196,9 @@ class FakeClock {
 class FakeResponse {
   readonly ok: boolean;
   jsonReads = 0;
+  signal: AbortSignal | undefined;
+  /** A received body was read to its end before any abort; only its settlement is late, so an abort cannot fail it. */
+  received = false;
   readonly headers: { get: (name: string) => string | null };
 
   constructor(readonly status: number, private readonly body: unknown, schema: string | null = String(SNAPSHOT_SCHEMA_VERSION)) {
@@ -203,9 +206,18 @@ class FakeResponse {
     this.headers = { get: name => name.toLowerCase() === SCHEMA_HEADER ? schema : null };
   }
 
+  /** Like fetch, aborting the request signal fails a body read that is still streaming. */
   async json(): Promise<unknown> {
     this.jsonReads++;
-    return typeof this.body === "function" ? this.body() : this.body;
+    const body = Promise.resolve(typeof this.body === "function" ? this.body() : this.body);
+    const signal = this.signal;
+    if (this.received || !signal) return body;
+    if (signal.aborted) throw signal.reason;
+    const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    void body.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    return promise;
   }
 }
 
@@ -253,6 +265,7 @@ class Harness {
     const abort = () => reject(new Error("request aborted"));
     const done = (response: FakeResponse) => {
       options.signal?.removeEventListener("abort", abort);
+      response.signal = options.signal;
       resolve(response);
     };
     const failed = (error: unknown) => {
@@ -285,8 +298,14 @@ class Harness {
       },
       fetch: this.fetch,
       performance: { now: () => this.clock.now },
-      setTimeout: this.clock.setTimeout,
-      clearTimeout: this.clock.clear,
+      AbortSignal: {
+        timeout: (delay: number) => {
+          const controller = new AbortController();
+          this.clock.setTimeout(() => controller.abort(new DOMException("The operation timed out.", "TimeoutError")), delay);
+          return controller.signal;
+        },
+        any: (signals: AbortSignal[]) => AbortSignal.any(signals),
+      },
       setInterval: this.clock.setInterval,
       clearInterval: this.clock.clear,
       URLSearchParams,
@@ -382,7 +401,7 @@ async function assertStopped(harness: Harness, banner: string): Promise<void> {
   assert.equal(harness.node("children").textContent, "");
   assert.equal(harness.node("entries").textContent, "");
   assert.equal(harness.node("load-more").hidden, true);
-  assert.equal(harness.clock.timers.size, 0, "terminal states stop polling and age timers");
+  assert.equal([...harness.clock.timers.values()].filter(timer => timer.interval !== null).length, 0, "terminal states stop polling and age timers");
   const requests = harness.calls.length;
   await harness.clock.advance(30000);
   assert.equal(harness.calls.length, requests, "terminal states cannot issue later requests");
@@ -557,6 +576,7 @@ async function checkStates(): Promise<void> {
     [new FakeResponse(503, { state: { state: "unavailable", reason: "root session ended" } }), "root session ended"],
     [new Error("connection refused"), "unreachable"],
     [new Error("connection reset"), "unreachable"],
+    [response(snapshot([child("cycle-a", { parentId: "cycle-b" }), child("cycle-b", { parentId: "cycle-a" })], { generation: 5 })), "invalid snapshot"],
   ] as const) {
     const harness = new Harness({ snapshots: [response(snapshot()), reply, response(snapshot([child("recovered")], { generation: 5 }))] });
     await harness.boot();
@@ -684,7 +704,7 @@ async function checkOrderingAndSelection(): Promise<void> {
       response(snapshot([child("first")], { generation: 5 })),
     ],
     pages: [
-      new FakeResponse(503, () => lateUnavailable.promise),
+      Object.assign(new FakeResponse(503, () => lateUnavailable.promise), { received: true }),
       pendingPageB,
       pendingPageC,
     ],

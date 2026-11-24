@@ -44,7 +44,7 @@ export type ObserverState = { state: "ready" } | { state: "unavailable"; reason:
 /** Registry status alone never proves a run outcome. */
 export type RegistryStatus = "running" | "idle" | "parked" | "aborted";
 
-/** This epoch's generation is the observer's started-fact count, not a native run id; missing, lost, or conflicting evidence is unknown, never success. */
+/** A generation counts this epoch's observed starts for the child (outcome-without-run-id); missing, lost, or conflicting evidence is unknown, never success. */
 export type RunOutcome =
   | { state: "unknown"; reason: string }
   | {
@@ -138,12 +138,6 @@ export type OutcomeTracker = {
 /** Callers select their desired page representation before requesting data. */
 export type PageMode = "entries" | "bytes";
 
-/** The host's api.pi.parseSessionContent supplies the malformed-record count. */
-export type ParseSessionContent = (content: string) => {
-  entries: unknown[];
-  malformedRecords: number;
-};
-
 /** A token issued for another child or epoch is a mismatch. */
 export type ReadRequest = {
   childId: string;
@@ -223,19 +217,3 @@ export type ObserverRuntime = {
   endpoint: Endpoint | null;
   serve(): Promise<Endpoint>;
 };
-
-/**
- * Module entry points implemented by other slices:
- *
- * | module | export |
- * |---|---|
- * | `compat.ts` | `checkCompat(pi: ExtensionAPI, agent: ExtensionAgentIdentity | undefined): ObserverState` |
- * | `coordinator.ts` | `processCoordinator(): Coordinator | null` and `startCoordinator(options: { source: SnapshotSource | null; outcomes: OutcomeTracker | null; limit: number }): Coordinator` |
- * | `reader.ts` | `readPage(request: ReadRequest, parse: ParseSessionContent): Promise<ReadResult>` |
- * | `transport.ts` | `serve(options: ServeOptions): Promise<Endpoint>` |
- * | `outcomes.ts` | `createOutcomeTracker(): OutcomeTracker` |
- * | `stock-source.ts` | `createStockSource(pi: ExtensionAPI, rootSessionFile: string | null, outcomes: OutcomeTracker): StockSource` (`SnapshotSource & { resolveHeaders(): void }`) — `collect` never reads transcripts; `resolveHeaders()` reads pending child session headers and is called only inside an authorized `snapshot()` request (nfr-8). |
- * | `auth.ts` | `createGrants(now: () => number, epoch: string): Grants` |
- * | `commands.ts` | `registerCommands(pi: ExtensionAPI, runtime: () => ObserverRuntime | null): void` |
- * | `guidance.ts` | `registerGuidance(pi: ExtensionAPI, active: () => boolean): void` — injects nothing while `active()` is false (host hooks cannot be unregistered, so teardown flips `active`). |
- */

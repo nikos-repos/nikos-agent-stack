@@ -6,6 +6,9 @@ import { processCoordinator } from "./coordinator.ts";
 
 const WALK_ENTRY_LIMIT = 8192;
 
+/** A cwd read from a session header; only a definite one is cached for its incarnation. */
+type HeaderCwd = { cwd: Known<string>; definite: boolean };
+
 function recorded(value: string | undefined, reason: string): Known<string> {
   return value === undefined ? { known: false, reason } : { known: true, value };
 }
@@ -47,7 +50,6 @@ function transcriptInventory(artifactRoot: string, admittedFiles: Set<string>): 
           directories.push(file);
           continue;
         }
-        // Native predicate: advisor/transcript-recorder.ts:30-34; it is not an SDK export.
         const advisor = entry.name.startsWith("__advisor.") && entry.name.endsWith(".jsonl");
         if (!entry.isFile() || !entry.name.endsWith(".jsonl") || entry.name.includes(".bak") || advisor) continue;
         transcripts++;
@@ -75,7 +77,9 @@ function transcriptInventory(artifactRoot: string, admittedFiles: Set<string>): 
  * The row limit does not bound AgentRegistry.list(), which copies every ref. A bounded fake-ref
  * probe (10,000 calls per size) measured mean copy costs of 0.08 / 1.20 / 1.88 / 5.26 microseconds
  * for 0 / 33 / 135 / 1,000 refs, excluding row construction and disk I/O. Transcript discovery
- * stops after 8,192 entries and reports partial rather than assuming restoration is complete.
+ * stops after 8,192 entries and reports partial rather than assuming restoration is complete. It
+ * skips advisor transcripts with a copy of omp's isAdvisorTranscriptName (advisor/transcript-recorder),
+ * which api.pi does not export; call it instead of the copy once api.pi does.
  * until: omp exposes bounded inventory enumeration and an authoritative restoration completion signal.
  */
 export type StockSource = SnapshotSource & { resolveHeaders(): void };
@@ -90,34 +94,66 @@ export function createStockSource(
   const rootPath = rootSessionFile === null ? null : resolve(rootSessionFile);
   const artifactRoot = rootPath === null ? null : rootPath.replace(/\.jsonl$/, "");
   const artifactPrefix = artifactRoot === null ? null : `${artifactRoot}${sep}`;
-  const incarnations = new Map<string, { createdAt: number; sessionFile: string; cwd?: Known<string> }>();
+  const incarnations = new Map<string, { createdAt: number; sessionFile: string; header?: HeaderCwd }>();
   const pending = new Set<string>();
-  function readHeaderCwd(sessionFile: string): Known<string> | undefined {
+  /**
+   * Reads the session header, after an optional title line, from the first 4,096 bytes. Undefined means
+   * nothing to report yet: no file, or an unterminated last line that does not parse (a write in progress).
+   * Results derived from the bytes read are definite and cached. Undefined and filesystem failures are not:
+   * each collection queues the child again, and the first authorized snapshot after it reads once more.
+   */
+  function readHeaderCwd(sessionFile: string): HeaderCwd | undefined {
+    const buffer = Buffer.alloc(4096);
+    let bytesRead = 0;
     let fd: number | undefined;
+    let readFailure: unknown = null;
+    let closeFailure: unknown = null;
     try {
       fd = fs.openSync(sessionFile, "r");
-      const buffer = Buffer.alloc(4096);
-      const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, 0);
-      const firstNewline = buffer.indexOf(10, 0);
-      const firstEnd = firstNewline < 0 ? bytesRead : firstNewline;
-      const first = JSON.parse(buffer.toString("utf8", 0, firstEnd));
-      const headerStart = first?.type === "title" ? firstNewline + 1 : 0;
-      const newline = buffer.indexOf(10, headerStart);
+      bytesRead = fs.readSync(fd, buffer, 0, buffer.length, 0);
+    } catch (error) {
+      readFailure = error;
+    }
+    try {
+      if (fd !== undefined) fs.closeSync(fd);
+    } catch (error) {
+      closeFailure = error;
+    }
+    const failure = readFailure ?? closeFailure;
+    if (failure !== null) {
+      const code = (failure as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return undefined;
+      if (code === undefined) throw failure;
+      const close = readFailure !== null && closeFailure !== null
+        ? ` (close: ${(closeFailure as NodeJS.ErrnoException).code ?? "no code"})`
+        : "";
+      return { cwd: { known: false, reason: `session header unreadable: ${code}${close}` }, definite: false };
+    }
+    let start = 0;
+    while (true) {
+      const newline = buffer.indexOf(10, start);
       if (newline < 0 && bytesRead === buffer.length) {
-        return { known: false, reason: "session header too large" };
+        return { cwd: { known: false, reason: "session header too large" }, definite: true };
       }
-      const header = JSON.parse(buffer.toString("utf8", headerStart, newline < 0 ? bytesRead : newline));
-      return header?.type === "session" && typeof header.cwd === "string" && header.cwd.length > 0
-        ? { known: true, value: header.cwd }
-        : { known: false, reason: "cwd not recorded" };
-    } catch {
-      return undefined;
-    } finally {
-      if (fd !== undefined) {
-        try {
-          fs.closeSync(fd);
-        } catch { }
+      let record: unknown;
+      try {
+        record = JSON.parse(buffer.toString("utf8", start, newline < 0 ? bytesRead : newline));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        return newline < 0 ? undefined : { cwd: { known: false, reason: "session header malformed" }, definite: true };
       }
+      const fields = (record ?? {}) as { type?: unknown; cwd?: unknown };
+      if (start === 0 && fields.type === "title") {
+        if (newline < 0) return undefined;
+        start = newline + 1;
+        continue;
+      }
+      return {
+        cwd: fields.type === "session" && typeof fields.cwd === "string" && fields.cwd.length > 0
+          ? { known: true, value: fields.cwd }
+          : { known: false, reason: "cwd not recorded" },
+        definite: true,
+      };
     }
   }
   const unsubscribe = registry.onChange(() => {
@@ -163,7 +199,7 @@ export function createStockSource(
       const memo = new Map<string, boolean>();
       for (const id of pending) {
         const incarnation = incarnations.get(id);
-        if (!incarnation || incarnation.cwd !== undefined) continue;
+        if (!incarnation || incarnation.header?.definite) continue;
         const ref = registry.get(id);
         if (
           !ref ||
@@ -174,9 +210,9 @@ export function createStockSource(
           !inTree(ref.sessionFile) ||
           !admitted(ref, memo)
         ) continue;
-        const cwd = readHeaderCwd(incarnation.sessionFile);
-        if (cwd === undefined) continue;
-        incarnation.cwd = cwd;
+        const header = readHeaderCwd(incarnation.sessionFile);
+        if (JSON.stringify(header) === JSON.stringify(incarnation.header)) continue;
+        incarnation.header = header;
         changed = true;
       }
       pending.clear();
@@ -199,7 +235,6 @@ export function createStockSource(
       let count = 0;
       let refs: AgentRef[] | undefined;
       try {
-        // Native list copies the full registry before this observer can apply its row cap.
         refs = registry.list();
         for (const ref of refs) {
           if (ref.kind !== "sub") continue;
@@ -224,12 +259,8 @@ export function createStockSource(
           const liveCwd = ref.session?.sessionManager.getCwd();
           let cwd = recorded(liveCwd, "cwd not recorded");
           if (liveCwd === undefined) {
-            if (incarnation.cwd !== undefined) {
-              cwd = incarnation.cwd;
-            } else {
-              pending.add(ref.id);
-              cwd = { known: false, reason: "cwd not recorded" };
-            }
+            cwd = incarnation.header?.cwd ?? cwd;
+            if (!incarnation.header?.definite) pending.add(ref.id);
           }
           if (cwd.known) {
             try {
