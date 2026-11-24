@@ -18,6 +18,12 @@
 - gates: failures that used to pass silently now show. a git failure other than "no repository" or "no first commit" is a `scope_unavailable` finding, and so is a failed commit check. an unreadable marker file or home-path rule file is a finding. a lease that cannot be inspected blocks the tool call. ledger and status-line failures go to the omp log. `nikos-gates stats` and `cutover` exit 2 instead of printing partial numbers.
 - gates: an unreadable `config.json` keeps the gate armed on the environment or default level and shows `⚠ config unreadable` in the status. a bare repository and a path inside `.git` count as no git.
 - gates: the lease wait is measured on a monotonic clock, so a wall-clock step no longer ends or stretches it.
+- gates (breaking): running a test command yourself no longer backs a "tests pass" claim. only the gate's own run of the configured verify command does, and only when it leaves the tree unchanged. `fabricated_test_result` is now `unverified_test_claim`: it warns at `low` and blocks at `medium` and `high` until a verify command is set. a claim alone makes the gate run the verify command, even when no file changed.
+- gates: baseline blobs live in `<git common dir>/omp-gates/blobs/<request id>/` and are removed when the request ends. files directly under `omp-gates/blobs/` from earlier versions are no longer read; delete them once every omp session has restarted.
+- omnipotence (breaking): the store is schema 9. the first writable open of a schema 8 store appends the missing `lease_claimed` events; a process still running older code cannot open it afterwards, so restart omp sessions. a read-only open of a schema 8 store is refused until then.
+- omnipotence (breaking): a context call a process starts and never awaits now fails the run when it rejects with a real error; before, the error vanished.
+- omnipotence (breaking): `/omnipotence` and `/omnipotence-resume` parse their json argument as typed. a line break inside a string value is an error; it is no longer collapsed to a space.
+- n-code-mode: a `UserPromptSubmit` hook records the turn-start commit, and the Stop hook checks every file changed since it, including files committed during the turn.
 
 ### fixed
 
