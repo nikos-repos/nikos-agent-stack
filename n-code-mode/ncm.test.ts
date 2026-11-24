@@ -205,6 +205,7 @@ describe("n-code-mode checker", () => {
 
 			const continuing = spawnSync("bun", [stopHook], { encoding: "utf8", input: JSON.stringify({ cwd: root, stop_hook_active: true }) });
 			expect(continuing.status).toBe(0);
+			expect(spawnSync("bun", [stopHook], { encoding: "utf8", input: "not json" }).status).toBe(1);
 
 			const notGit = spawnSync("bun", [stopHook], { encoding: "utf8", input: JSON.stringify({ cwd: plain }) });
 			expect(notGit.status).toBe(0);

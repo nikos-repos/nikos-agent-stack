@@ -60,7 +60,7 @@ claude --plugin-dir ./n-code-mode
 
 `claude plugin validate n-code-mode` checks the marketplace manifest; `claude plugin validate n-code-mode/.claude-plugin/plugin.json` checks the plugin manifest.
 
-the plugin's Stop hook checks changed tracked and untracked, unignored files for contract findings. findings or file inspection/scan failures make it exit 2 so Claude keeps working; only files that vanished are skipped on inspection failure. it blocks at most once per stop cycle. `bun` must be on PATH.
+the plugin's Stop hook checks changed tracked and untracked, unignored files for contract findings, also before a repository's first commit. findings, a failed git listing, or file inspection/scan failures make it exit 2 so Claude keeps working; only files that vanished are skipped on inspection failure. input it cannot read as JSON makes it exit 1, which Claude Code shows as a non-blocking hook error. it blocks at most once per stop cycle. `bun` must be on PATH.
 
 ## Claude Code doctrine wiring
 
