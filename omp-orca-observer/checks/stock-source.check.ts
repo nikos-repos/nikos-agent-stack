@@ -165,7 +165,7 @@ try {
   });
   assert.equal(noRoot.source.admittedSessionFile("unscoped"), null);
 
-  // Incomplete persisted metadata stays visible by filename; no hydration is attempted.
+  // Unrestored transcripts make the inventory unknown and are named by filename (stock-source-copy-and-walk-floor); collect never restores them.
   const restoration = fixture("restoration");
   const restoredParent = restoration.transcript("parent.jsonl");
   const restoredNested = restoration.transcript("parent/nested.jsonl");
@@ -332,6 +332,16 @@ try {
     }];
     assert.deepEqual(restored.source.collect(256).rows[0]!.lineage.cwd, { known: true, value: unrelatedLiveCwd });
     assert.equal(transcriptReads, 3);
+    writeFileSync(restoredFile, "not json\n");
+    restored.registry.refs = [{ ...replacementRef, createdAt: replacementRef.createdAt + 1 }];
+    restored.source.collect(256);
+    restored.source.resolveHeaders();
+    assert.deepEqual(restored.source.collect(256).rows[0]!.lineage.cwd, { known: false, reason: "session header malformed" });
+    writeFileSync(restoredFile, JSON.stringify({ type: "session", cwd: replacementWorkspace }));
+    restored.registry.refs = [{ ...replacementRef, createdAt: replacementRef.createdAt + 2 }];
+    restored.source.collect(256);
+    restored.source.resolveHeaders();
+    assert.deepEqual(restored.source.collect(256).rows[0]!.lineage.cwd, { known: true, value: replacementWorkspace }, "a complete header without a trailing newline resolves");
   } finally {
     fs.readSync = readSync;
   }
