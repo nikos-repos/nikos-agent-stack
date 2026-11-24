@@ -119,7 +119,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "lint": "oxlint",
-    "test": "bun run typecheck && bun run lint && bun test ./ask-questionnaire/*.test.ts ./omnipotence/*.test.ts ./n-code-mode/*.test.ts ./plugin.test.ts && bun test ./gate-checker/*.test.ts"
+    "test": "bun run typecheck && bun run lint && bun test ./ask-questionnaire/*.test.ts ./omnipotence/*.test.ts ./n-code-mode/*.test.ts ./plugin.test.ts ./gate-checker/*.test.ts"
   },
   "devDependencies": {
     "@oh-my-pi/omptype": "^18.3.5",
