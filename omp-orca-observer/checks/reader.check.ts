@@ -2,22 +2,9 @@ import assert from "node:assert/strict";
 import { appendFile, mkdtemp, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseSessionContent as parse } from "@oh-my-pi/pi-coding-agent";
 import { readPage } from "../reader.ts";
-import type { ParseSessionContent, ReadRequest } from "../contract.ts";
-
-const parse: ParseSessionContent = (content) => {
-  const entries: unknown[] = [];
-  let malformedRecords = 0;
-  for (const line of content.split("\n")) {
-    if (!line) continue;
-    try {
-      entries.push(JSON.parse(line) as unknown);
-    } catch {
-      malformedRecords++;
-    }
-  }
-  return { entries, malformedRecords };
-};
+import type { ReadRequest } from "../contract.ts";
 
 const controller = new AbortController();
 const requestFor = (sessionFile: string, overrides: Partial<ReadRequest> = {}): ReadRequest => ({

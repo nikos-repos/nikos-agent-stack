@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
+import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { PAGE_MAX_BYTES } from "./contract.ts";
-import type { ParseSessionContent, ReadRequest, ReadResult } from "./contract.ts";
+import type { ReadRequest, ReadResult } from "./contract.ts";
 
 type LastRecord = { start: number; end: number; sha256: string };
 type PageToken = {
@@ -58,7 +59,7 @@ function encodeToken(token: PageToken): string {
  * @cc [label:security] reader-admitted-file
  * The caller admits sessionFile; this reader does not resolve child ids or authorize file paths.
  */
-export async function readPage(request: ReadRequest, parse: ParseSessionContent): Promise<ReadResult> {
+export async function readPage(request: ReadRequest, parse: ExtensionAPI["pi"]["parseSessionContent"]): Promise<ReadResult> {
   if (request.signal.aborted) return { kind: "unavailable", reason: "cancelled" };
 
   const limit = Math.max(1, Math.min(Math.floor(request.maxBytes) || 0, PAGE_MAX_BYTES));
