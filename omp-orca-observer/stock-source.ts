@@ -17,6 +17,13 @@ function timestamp(value: number | undefined): Known<string> {
   return recorded(value === undefined ? undefined : new Date(value).toISOString(), "not recorded");
 }
 
+/**
+ * @cc [label:ceiling] stock-source-advisor-name-copy
+ * The walk skips advisor transcripts with a copy of omp's isAdvisorTranscriptName
+ * (advisor/transcript-recorder): the `__advisor.` prefix and `.jsonl` suffix test below. If omp
+ * changes that naming, advisor transcripts are counted as missing child transcripts.
+ * until: api.pi exports isAdvisorTranscriptName; then call it instead of the copy.
+ */
 function transcriptInventory(artifactRoot: string, admittedFiles: Set<string>): Completeness {
   const directories = [artifactRoot];
   const missing: string[] = [];
@@ -77,9 +84,7 @@ function transcriptInventory(artifactRoot: string, admittedFiles: Set<string>): 
  * The row limit does not bound AgentRegistry.list(), which copies every ref. A bounded fake-ref
  * probe (10,000 calls per size) measured mean copy costs of 0.08 / 1.20 / 1.88 / 5.26 microseconds
  * for 0 / 33 / 135 / 1,000 refs, excluding row construction and disk I/O. Transcript discovery
- * stops after 8,192 entries and reports partial rather than assuming restoration is complete. It
- * skips advisor transcripts with a copy of omp's isAdvisorTranscriptName (advisor/transcript-recorder),
- * which api.pi does not export; call it instead of the copy once api.pi does.
+ * stops after 8,192 entries and reports partial rather than assuming restoration is complete.
  * until: omp exposes bounded inventory enumeration and an authoritative restoration completion signal.
  */
 export type StockSource = SnapshotSource & { resolveHeaders(): void };
