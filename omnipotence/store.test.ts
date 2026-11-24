@@ -580,6 +580,39 @@ describe("authoritative orchestration store", () => {
 		expect(store.claimrun(run.id, "new-engine", 60_000)).toBe(epoch + 1);
 		store.close();
 	});
+	test("a writable schema 8 open backfills the missing lease claim into the event chain", () => {
+		const { store, path } = openstore();
+		const run = createrun(store, null);
+		const history = store.events(run.id);
+		const epoch = store.claimrun(run.id, "old-engine", 60_000);
+		store.releaserun(run.id, "old-engine", epoch);
+		store.close();
+
+		const external = new Database(path);
+		external.query("delete from events where run_id = ? and type = 'lease_claimed'").run(run.id);
+		external.query("update runs set lease_epoch = 3 where id = ?").run(run.id);
+		external.run("pragma user_version = 8");
+		external.close();
+
+		expect(() => new orchestrationstore(path, { readonly: true })).toThrow(
+			"database schema 8 requires migration; open it once with a command that writes",
+		);
+		const migrated = new orchestrationstore(path);
+		const check = new Database(path, { readonly: true });
+		expect(check.query("pragma user_version").get()).toEqual({ user_version: 9 });
+		check.close();
+		expect(migrated.events(run.id)).toEqual([
+			...history,
+			expect.objectContaining({
+				seq: 2,
+				type: "lease_claimed",
+				payload: { runid: run.id, leaseepoch: 3 },
+				previoushash: history[0]?.hash,
+			}),
+		]);
+		expect(migrated.doctor()).toEqual({ ok: true, issues: [] });
+		migrated.close();
+	});
 	test("doctor rejects lowered and raised projection epochs", () => {
 		for (const corruptedepoch of [0, 2]) {
 			const { store, path } = openstore();
@@ -687,7 +720,7 @@ describe("authoritative orchestration store", () => {
 		const external = new Database(path);
 		external.run("pragma user_version = 6");
 		external.close();
-		expect(() => new orchestrationstore(path)).toThrow("database schema 6 is unsupported; expected 8");
+		expect(() => new orchestrationstore(path)).toThrow("database schema 6 is unsupported; expected 9");
 		const check = new Database(path, { readonly: true });
 		const version = check.query("pragma user_version").get() as { user_version: number };
 		expect(version.user_version).toBe(6);

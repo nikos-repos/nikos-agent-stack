@@ -268,6 +268,7 @@ const modes: Record<orchestrationmode, true> = {
 	forever: true,
 };
 const isrunprojectionevent = (type: string): boolean => type === "run_created" || type === "run_status";
+const currentschema = 9;
 const profilescopes: Record<profilescope, true> = { user: true, project: true };
 const effectkinds: Record<effectkind, true> = {
 	task: true,
@@ -478,7 +479,6 @@ function runprojection(row: runrow): projectionrecord {
 		maxturns: row.max_turns,
 		turns: row.turns,
 		fence: row.fence,
-		leaseepoch: row.lease_epoch,
 		createdat: row.created_at,
 		updatedat: row.updated_at,
 	};
@@ -523,7 +523,6 @@ function eventrunprojection(payload: Record<string, jsonvalue>): projectionrecor
 		maxturns: payload.maxturns,
 		turns: payload.turns,
 		fence: payload.fence,
-		leaseepoch: payload.leaseepoch === undefined ? 0 : payload.leaseepoch,
 		createdat: payload.createdat,
 		updatedat: payload.updatedat,
 	};
@@ -672,7 +671,6 @@ interface eventreplay {
 	runs: Map<string, projectionrecord>;
 	effects: Map<string, projectionrecord>;
 	leaseepochs: Map<string, number>;
-	claimed: Set<string>;
 	lastid: number;
 }
 
@@ -728,17 +726,33 @@ export class orchestrationstore {
 			create: !options.readonly && !ondisk,
 			strict: true,
 		});
-		this.data.run("pragma busy_timeout = 5000");
-		this.data.run("pragma foreign_keys = on");
-		if (options.readonly) return;
-		if (ondisk) {
-			const mode = this.data.query("pragma journal_mode").get() as { journal_mode: string };
-			if (mode.journal_mode !== "wal") {
-				throw new Error(`database ${path} journal mode is ${mode.journal_mode}; expected wal`);
+		try {
+			this.data.run("pragma busy_timeout = 5000");
+			this.data.run("pragma foreign_keys = on");
+			if (options.readonly) {
+				if (this.schemaversion() === 8) {
+					throw new Error("database schema 8 requires migration; open it once with a command that writes");
+				}
+				return;
 			}
+			if (ondisk) {
+				const mode = this.data.query("pragma journal_mode").get() as { journal_mode: string };
+				if (mode.journal_mode !== "wal") {
+					throw new Error(`database ${path} journal mode is ${mode.journal_mode}; expected wal`);
+				}
+			}
+			this.data.run("pragma synchronous = full");
+			this.migrate();
+		} catch (error) {
+			this.data.close();
+			throw error;
 		}
-		this.data.run("pragma synchronous = full");
-		this.migrate();
+	}
+
+	private schemaversion(): number {
+		const row = this.data.query<{ user_version: number }, []>("pragma user_version").get();
+		if (!row) throw new Error("database did not report a schema version");
+		return row.user_version;
 	}
 
 	close(): void {
@@ -748,11 +762,6 @@ export class orchestrationstore {
 	/**
 	 * The one fold over the event log. doctor compares its projections against the tables;
 	 * repair refuses to rebuild while any event-level issue stands.
-	 * @cc [label:ceiling] store-legacy-lease-epoch-floor
-	 * A run's epoch is its greatest `lease_claimed` epoch. Runs claimed before `lease_claimed` events
-	 * existed have none, because the schema 7 to 8 migration did not backfill them: for those runs the
-	 * greatest run projection epoch is a floor, and repair keeps a higher row epoch, so no epoch is lowered.
-	 * until: a schema migration appends a `lease_claimed` event for every run whose epoch exists only in projections.
 	 */
 	private replayevents(): eventreplay {
 		const replay: eventreplay = {
@@ -760,10 +769,8 @@ export class orchestrationstore {
 			runs: new Map(),
 			effects: new Map(),
 			leaseepochs: new Map(),
-			claimed: new Set(),
 			lastid: 0,
 		};
-		const claimepochs = new Map<string, number>();
 		try {
 			using events = this.data.prepare<eventrow, []>(
 				"select id, run_id, seq, type, payload_json, previous_hash, hash, created_at from events order by run_id, seq",
@@ -789,12 +796,6 @@ export class orchestrationstore {
 						replay.issues.push(`run ${event.run_id} event ${event.seq} run identity mismatch`);
 					}
 					replay.runs.set(event.run_id, projection);
-					if (typeof projection.leaseepoch === "number") {
-						replay.leaseepochs.set(
-							event.run_id,
-							Math.max(replay.leaseepochs.get(event.run_id) ?? 0, projection.leaseepoch),
-						);
-					}
 				}
 				if (event.type === "lease_claimed") {
 					const projectionpayload = objectrecord(payload, "event payload");
@@ -803,8 +804,7 @@ export class orchestrationstore {
 					if (runid !== event.run_id) {
 						replay.issues.push(`run ${event.run_id} event ${event.seq} lease claim run identity mismatch`);
 					}
-					replay.claimed.add(event.run_id);
-					claimepochs.set(event.run_id, Math.max(claimepochs.get(event.run_id) ?? 0, leaseepoch));
+					replay.leaseepochs.set(event.run_id, Math.max(replay.leaseepochs.get(event.run_id) ?? 0, leaseepoch));
 				}
 				if (event.type.startsWith("effect_")) {
 					const projectionpayload = objectrecord(payload, "event payload");
@@ -816,17 +816,41 @@ export class orchestrationstore {
 		} catch (error) {
 			replay.issues.push(`event verification failed: ${errormessage(error)}`);
 		}
-		for (const [runid, epoch] of claimepochs) replay.leaseepochs.set(runid, epoch);
 		return replay;
 	}
 
 	private migrate(): void {
 		this.transact(() => {
-			const versionrow = this.data.query("pragma user_version").get() as { user_version: number };
-			if (versionrow.user_version !== 0 && versionrow.user_version !== 8) {
-				throw new Error(`database schema ${versionrow.user_version} is unsupported; expected 8`);
+			const version = this.schemaversion();
+			if (version === currentschema) return;
+			if (version !== 0 && version !== 8) {
+				throw new Error(`database schema ${version} is unsupported; expected ${currentschema}`);
 			}
-			this.data.run(`
+			this.createschema();
+			if (version === 8) {
+				// Finish reading the legacy epochs before appending to the same event table.
+				const legacy = this.data.query<{ id: string; leaseepoch: number }, []>(`
+					select runs.id, max(runs.lease_epoch, coalesce((
+						select max(json_extract(payload_json, '$.leaseepoch'))
+						from events
+						where run_id = runs.id and type in ('run_created', 'run_status')
+							and json_type(payload_json, '$.leaseepoch') in ('integer', 'real')
+					), 0)) as leaseepoch
+					from runs
+					where not exists (
+						select 1 from events where run_id = runs.id and type = 'lease_claimed'
+					)
+				`).all();
+				for (const { id, leaseepoch } of legacy) {
+					if (leaseepoch > 0) this.appendevent(id, "lease_claimed", { runid: id, leaseepoch });
+				}
+			}
+			this.data.run(`pragma user_version = ${currentschema}`);
+		});
+	}
+
+	private createschema(): void {
+		this.data.run(`
 			create table if not exists runs (
 				id text primary key,
 				session_id text,
@@ -915,12 +939,10 @@ export class orchestrationstore {
 				primary key(name, version)
 			);
 			create unique index if not exists one_active_blueprint on blueprints(name) where active = 1;
-			pragma user_version = 8;
 		`);
-			this.data.run(
-				"create index if not exists subprocess_child on effects(json_extract(input_json, '$.childrunid')) where kind = 'subprocess'",
-			);
-		});
+		this.data.run(
+			"create index if not exists subprocess_child on effects(json_extract(input_json, '$.childrunid')) where kind = 'subprocess'",
+		);
 	}
 
 	private transact<result>(operation: () => result, readonly = false): result {
@@ -1890,11 +1912,11 @@ export class orchestrationstore {
 	// repair supplies a verified replay only after locking and checking that its event tail is unchanged.
 	private doctorinside(replay?: eventreplay): doctorreport {
 		const issues: string[] = [];
-		const version = this.data.query("pragma user_version").get() as { user_version: number };
-		if (version.user_version !== 8) {
+		const version = this.schemaversion();
+		if (version !== currentschema) {
 			return {
 				ok: false,
-				issues: [`database schema ${version.user_version} is unsupported; expected 8`],
+				issues: [`database schema ${version} is unsupported; expected ${currentschema}`],
 			};
 		}
 		if (!replay) {
@@ -1917,15 +1939,9 @@ export class orchestrationstore {
 			}
 			compareprojection("run", row.id, runprojection(row), expected, runprojectionfields, issues);
 			const durableleaseepoch = replay.leaseepochs.get(row.id) ?? 0;
-			if (replay.claimed.has(row.id)) {
-				if (row.lease_epoch !== durableleaseepoch) {
-					issues.push(
-						`run ${row.id} projection leaseepoch ${row.lease_epoch} does not match durable claim epoch ${durableleaseepoch}`,
-					);
-				}
-			} else if (row.lease_epoch < durableleaseepoch) {
+			if (row.lease_epoch !== durableleaseepoch) {
 				issues.push(
-					`run ${row.id} projection leaseepoch ${row.lease_epoch} is below durable event minimum ${durableleaseepoch}`,
+					`run ${row.id} projection leaseepoch ${row.lease_epoch} does not match durable claim epoch ${durableleaseepoch}`,
 				);
 			}
 		}
@@ -2045,12 +2061,6 @@ export class orchestrationstore {
 			using rows = this.data.prepare<eventrow, []>(
 				"select id, run_id, seq, type, payload_json, previous_hash, hash, created_at from events order by id",
 			);
-			const leaseepochs = new Map(replay.leaseepochs);
-			using current = this.data.prepare<{ id: string; lease_epoch: number }, []>("select id, lease_epoch from runs");
-			for (const row of current.iterate()) {
-				if (replay.claimed.has(row.id)) continue;
-				leaseepochs.set(row.id, Math.max(leaseepochs.get(row.id) ?? 0, row.lease_epoch));
-			}
 			this.data.query("delete from sessions").run();
 			this.data.query("delete from effects").run();
 			this.data.query("delete from runs").run();
@@ -2131,7 +2141,7 @@ export class orchestrationstore {
 							numberfield(payload, "turns", "event payload"),
 							numberfield(payload, "fence", "event payload"),
 							null,
-							leaseepochs.get(id) ?? 0,
+							replay.leaseepochs.get(id) ?? 0,
 							null,
 							stringfield(payload, "createdat", "event payload"),
 							stringfield(payload, "updatedat", "event payload"),
