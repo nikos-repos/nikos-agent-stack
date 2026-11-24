@@ -26,7 +26,7 @@ import {
 import * as ledger from "./ledger.js";
 import { LEVELS, RULE_FAMILY, configPath, describeLevel, environmentConfig, loadConfig, policyFor, saveConfig } from "./config.js";
 import type { GateConfig } from "./config.js";
-import { capturebaseline, getbaselineblob, putbaselineblob, reporoot, resolvescope } from "./scope.js";
+import { capturebaseline, getbaselineblob, putbaselineblob, removebaselineblobs, reporoot, resolvescope } from "./scope.js";
 import { mergeprovenance, provenancefromdetails, provenancefromevent } from "./provenance.js";
 import { journal_type, journal_version, journalfrombranch } from "./journal.js";
 import { auditscope } from "./risks.js";
@@ -83,7 +83,6 @@ type TurnEvidence = {
   askedUser: boolean;
   wroteFiles: boolean;
   snapshotTags: Set<string>;
-  passedTestRunner: boolean;
   subagents: SubagentEvidence[];
   baselineSha: string | null;
   baselineDirty: Set<string>;
@@ -139,15 +138,6 @@ type RequestState = {
 const SNAPSHOT_TAG_RE = /\[([^\]]+?)#([0-9A-Fa-f]{4})\]/g;
 const TEST_PASS_RE = /\b(?:tests?|specs?|suite)\s+(?:pass(?:ed|es)?|succeed(?:ed|s)?|are\s+(?:green|passing))\b/i;
 const ALL_PASS_RE = /\b(?:all|every)\s+(?:tests?|specs?)\s+pass\b/i;
-/**
- * @cc [label:ceiling] gate.test-runner-command-text
- * A successful bash call counts as a passing test run when a known runner starts one of its shell commands, after
- * optional VAR=value assignments. The command text stands in for what ran: wrappers such as `timeout 60 bun test`
- * are not recognized, and the gate never sees which tests ran.
- * until: the gate's own run of the configured verify command is the only thing that backs a "tests pass" claim.
- */
-const TEST_RUNNER_RE =
-  /(?:^|[;&|(])\s*(?:\w+=\S*\s+)*(?:npm\s+(?:test|run\s+test)|npx\s+(?:jest|vitest|mocha|playwright)|yarn\s+test|pnpm\s+(?:test|run\s+test)|pytest|python\s+-m\s+(?:pytest|unittest)|cargo\s+test|go\s+test|bun\s+(?:test|run\s+test)|bunx\s+(?:playwright|vitest)|node\s+--test|tsx\s+--test|jest|vitest|mocha|rspec|bundle\s+exec\s+(?:rspec|minitest)|deno\s+test|gradle\s+test|mvn\s+test)\b/i;
 const MOD_CLAIM_RE =
   /(?:modif(?:ied|y)|updated?|changed?|edited?|added?\s+to|fixed?\s+in|refactored?|rewrote?|replaced?|removed?\s+(?:from|in)|deleted?\s+(?:from|in))\s+`([a-zA-Z0-9_./~-]+[/][a-zA-Z0-9_./~-]+\.[a-zA-Z]{1,8})`/gi;
 const SUBAGENT_REFERENCE_RE =
@@ -162,7 +152,6 @@ function freshEvidence(): TurnEvidence {
     askedUser: false,
     wroteFiles: false,
     snapshotTags: new Set(),
-    passedTestRunner: false,
     subagents: [],
     baselineSha: null,
     baselineDirty: new Set(),
@@ -207,9 +196,6 @@ function extractModClaims(text: string): string[] {
 function claimsTestSuccess(text: string): boolean {
   return TEST_PASS_RE.test(text) || ALL_PASS_RE.test(text);
 }
-function ranTestRunner(ev: TurnEvidence): boolean {
-  return ev.verifyPassed || ev.passedTestRunner;
-}
 function reliesOnSubagents(text: string): boolean {
   return SUBAGENT_REFERENCE_RE.test(text);
 }
@@ -227,12 +213,12 @@ function checkCitations(state: RequestState, ev: TurnEvidence): GateFailure[] {
         rule: "fabricated_modification",
         detail: `assistant text claims modification of \`${claimed}\` but git diff does not include this file. either make the change or remove the claim.`,
       });
-  if (claimsTestSuccess(assistantText) && !ranTestRunner(ev))
+  if (claimsTestSuccess(assistantText) && !ev.verifyPassed)
     failures.push({
       gate: "citation",
-      rule: "fabricated_test_result",
+      rule: "unverified_test_claim",
       detail:
-        "assistant text claims tests passed but no test-runner command was executed this turn. run the tests or remove the claim.",
+        "assistant text claims tests passed, but the gate did not verify that claim. only the gate's own run of the configured verify command counts. set verifyCmd (or OMP_VERIFY_CMD), or remove the claim.",
     });
   if (reliesOnSubagents(assistantText))
     for (let index = 0; index < subagents.length; index++) {
@@ -265,11 +251,11 @@ function checkCitations(state: RequestState, ev: TurnEvidence): GateFailure[] {
             rule: "subagent_fabricated_modification",
             detail: `subagent #${index + 1} claimed modification of \`${claimed}\` but the diff does not include this file.`,
           });
-      if (claimsTestSuccess(subagent.report) && !ranTestRunner(ev))
+      if (claimsTestSuccess(subagent.report) && !ev.verifyPassed)
         failures.push({
           gate: "citation",
           rule: "subagent_unverified_test",
-          detail: `subagent #${index + 1} claimed tests passed but no test-runner command was verified in the parent session. run the tests independently before accepting this claim.`,
+          detail: `subagent #${index + 1} claims tests passed, but the gate did not verify that claim. only the parent gate's own run of the configured verify command counts. set verifyCmd (or OMP_VERIFY_CMD), or do not repeat the claim.`,
         });
     }
   for (const ref of extractSnapshotRefs(assistantText))
@@ -440,6 +426,10 @@ function runGateCommand(cwd: string, command: string): Promise<{ passed: boolean
   });
   return promise;
 }
+/**
+ * @cc [label:security] gate.verify-request-root
+ * The configured verify command is trusted to test the request's root; the gate does not check what it tests.
+ */
 async function runVerifyGate(cwd: string, command: string): Promise<GateFailure | null> {
   const result = await runGateCommand(cwd, command);
   if (result.passed) return null;
@@ -683,9 +673,9 @@ export default function gateChecker(pi: ExtensionAPI): void {
     }
   };
   const baselineSnapshotHash = (): string | null => {
-    if (!evidence.repoRoot) return null;
+    if (!requestId || !evidence.repoRoot || evidence.baselineSha === null) return null;
     try {
-      return putbaselineblob(evidence.repoRoot, evidence.baselineSnapshots);
+      return putbaselineblob(evidence.repoRoot, requestId, evidence.baselineSnapshots);
     } catch (error) {
       evidence.baselineError ??= String(error);
       return null;
@@ -694,7 +684,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
   const bindRepository = (input: ToolInput, context: ExtensionContext): void => {
     if (!requestId || evidence.baselineSha !== null || evidence.baselineError !== null) return;
     for (const candidate of repositoryCandidates(input, context.cwd)) {
-      const baseline = capturebaseline(candidate);
+      const baseline = capturebaseline(candidate, requestId);
       if (baseline.sha === null || baseline.repo_root === null) {
         if (baseline.error) logFailure(`repository binding skipped ${candidate}`, baseline.error);
         continue;
@@ -737,6 +727,14 @@ export default function gateChecker(pi: ExtensionAPI): void {
       }
     }
   };
+  const removeRequestBlobs = (root: string | null, id: string | null): void => {
+    if (!root || !id) return;
+    try {
+      removebaselineblobs(root, id);
+    } catch (error) {
+      logFailure(`baseline blob cleanup failed for request ${id}`, error);
+    }
+  };
   const restoreJournal = (context: ExtensionContext): void => {
     mutationLease.releaseAll("journal_restore");
     let cwdRoot: string | null = null;
@@ -754,14 +752,16 @@ export default function gateChecker(pi: ExtensionAPI): void {
     );
     const state = journalfrombranch(context.sessionManager.getBranch());
     if (state.status !== "active") {
+      if (state.status === "recovery_required" && state.baseline_sha !== null)
+        removeRequestBlobs(state.repo_root, state.request_id);
       forgetRequest(state.status === "recovery_required" ? (state.reason ?? "gate journal recovery required") : null);
       if (journalRecovery) setStatus(context, "⚠ gate journal recovery required");
       return;
     }
     let snapshots: unknown = null;
-    if (state.repo_root && !unrestorable)
+    if (state.repo_root && state.request_id && !unrestorable)
       try {
-        snapshots = getbaselineblob(state.repo_root, state.baseline_snapshots_hash);
+        snapshots = getbaselineblob(state.repo_root, state.request_id, state.baseline_snapshots_hash);
       } catch (error) {
         unrestorable = `the restored request baseline could not be read: ${String(error)}`;
       }
@@ -772,10 +772,12 @@ export default function gateChecker(pi: ExtensionAPI): void {
       state.baseline_sha === null ||
       snapshots === null || typeof snapshots !== "object" || Array.isArray(snapshots)
     ) {
+      if (state.baseline_sha !== null) removeRequestBlobs(state.repo_root, state.request_id);
       forgetRequest(unrestorable ?? "the restored request lacks complete adjudication evidence; start a fresh request");
       setStatus(context, "⚠ stale gate journal closed");
       return;
     }
+    if (requestId !== state.request_id) verifyCache = null;
     requestId = state.request_id;
     continuationCount = state.continuation;
     lastBlockingKey = state.failure_hash;
@@ -790,6 +792,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
   // the one place request state resets; a closed request never leaves a chain count or blocking key behind.
   const forgetRequest = (recovery: string | null): void => {
     requestId = null;
+    verifyCache = null;
     continuationCount = 0;
     lastBlockingKey = null;
     journalRecovery = recovery;
@@ -798,6 +801,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
     // only a failed terminal write leaves a recovery behind for the next request.
     journalRecovery = null;
     appendJournal("terminal", { outcome, ...fields });
+    if (!journalRecovery) removeRequestBlobs(evidence.repoRoot, requestId);
     mutationLease.releaseAll("terminal_journal");
     forgetRequest(journalRecovery);
   };
@@ -975,6 +979,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
         if (evidence.baselineError) throw new Error(evidence.baselineError);
         const scope = resolvescope({
           kind: "request",
+          request_id: requestId,
           cwd: gitCwd,
           baseline_sha: evidence.baselineSha,
           baseline_dirty: evidence.baselineDirty,
@@ -1052,6 +1057,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
 
   const collectDeliveryFailures = async (context: ExtensionContext, state: RequestState, failures: GateFailure[]): Promise<void> => {
     const evaluatedRequestId = requestId;
+    evidence.verifyPassed = false;
     if (evidence.ttsrHits.has("no-absolute-home-path")) {
       let conditions: RegExp[] = [];
       try {
@@ -1079,7 +1085,9 @@ export default function gateChecker(pi: ExtensionAPI): void {
       }
     }
 
-    if (state.canAdjudicate && state.changedCount > 0 && state.dayOneTrigger) {
+    if (!state.canAdjudicate) return;
+    const hasChanges = state.changedCount > 0;
+    if (hasChanges && state.dayOneTrigger) {
       const generationHash = treeStateKey(state.gitCwd, evidence.baselineSha, evidence.preTouch);
       if (!evidence.interrogations.has(generationHash)) {
         failures.push({
@@ -1090,41 +1098,53 @@ export default function gateChecker(pi: ExtensionAPI): void {
       }
     }
 
-    if (state.canAdjudicate && state.changedCount > 0) {
-      if (policy.verify !== "off" && config.verifyCmd) {
-        const key = treeStateKey(state.gitCwd, evidence.baselineSha, evidence.preTouch);
-        if (!verifyCache || verifyCache.key !== key) {
-          setStatus(context, `running verify: ${config.verifyCmd}`);
-          const failure = await runVerifyGate(state.hasGit ? state.gitCwd : state.cwd, config.verifyCmd);
-          if (requestId !== evaluatedRequestId) return;
-          verifyCache = failure ? null : { key };
-          evidence.verifyPassed = !failure;
-          if (failure) failures.push(failure);
-          appendJournal("verify", {
-            verify_id: randomUUID(),
-            outcome: failure ? "failed" : "passed",
-            tree_fingerprint: key,
-          });
-          record("gate_eval", {
-            rules: [failure ? "verify_failed" : "verify_passed"],
-            cmd: config.verifyCmd,
-            cwd: state.gitCwd,
-          });
-        } else {
-          evidence.verifyPassed = true;
-        }
-      } else if (policy.verify === "block" && !config.verifyCmd && !ranTestRunner(evidence)) {
-        failures.push({
-          gate: "verify",
-          rule: "no_test_run",
-          detail: `changed ${state.changedCount} files, ran no passing test command. run the project's test command, or set gates verifyCmd <cmd>.`,
+    if (
+      evaluatedRequestId && policy.verify !== "off" && config.verifyCmd &&
+      (hasChanges || claimsTestSuccess(state.assistantText) ||
+        evidence.subagents.some(({ report }) => claimsTestSuccess(report)))
+    ) {
+      const key = treeStateKey(state.gitCwd, evidence.baselineSha, evidence.preTouch);
+      if (!verifyCache || verifyCache.key !== key) {
+        setStatus(context, `running verify: ${config.verifyCmd}`);
+        let failure = await runVerifyGate(state.hasGit ? state.gitCwd : state.cwd, config.verifyCmd);
+        if (requestId !== evaluatedRequestId) return;
+        if (!failure && treeStateKey(state.gitCwd, evidence.baselineSha, evidence.preTouch) !== key)
+          failure = {
+            gate: "verify",
+            rule: "verify_failed",
+            detail: `\`${config.verifyCmd}\` did not verify an unchanged tree. make sure the verify command leaves files unchanged and the tree can be fingerprinted.`,
+          };
+        verifyCache = failure ? null : { key };
+        evidence.verifyPassed = !failure;
+        if (failure) failures.push(failure);
+        appendJournal("verify", {
+          verify_id: randomUUID(),
+          outcome: failure ? "failed" : "passed",
+          tree_fingerprint: key,
         });
+        record("gate_eval", {
+          rules: [failure ? "verify_failed" : "verify_passed"],
+          cmd: config.verifyCmd,
+          cwd: state.gitCwd,
+        });
+      } else {
+        evidence.verifyPassed = true;
       }
+    } else if (hasChanges && policy.verify === "block" && !config.verifyCmd) {
+      failures.push({
+        gate: "verify",
+        rule: "no_test_run",
+        detail: `changed ${state.changedCount} files, but this level requires a configured verify command. set verifyCmd (or OMP_VERIFY_CMD).`,
+      });
+    }
 
+    if (hasChanges) {
       if (policy.complexity !== "off" && config.complexityCmd) {
         setStatus(context, `running complexity: ${config.complexityCmd}`);
         const failure = await runComplexityGate(state.gitCwd, config.complexityCmd, state.changedFiles);
         if (requestId !== evaluatedRequestId) return;
+        if (evidence.verifyPassed)
+          evidence.verifyPassed = verifyCache?.key === treeStateKey(state.gitCwd, evidence.baselineSha, evidence.preTouch);
         if (failure) failures.push(failure);
       }
       if (policy.commit !== "off" && state.hasGit) {
@@ -1133,9 +1153,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       }
     }
 
-    if (state.canAdjudicate) {
-      failures.push(...checkCitations(state, evidence), ...checkAddedLines(state.added, state.markers));
-    }
+    failures.push(...checkCitations(state, evidence), ...checkAddedLines(state.added, state.markers));
   };
 
   const settleRequest = (
@@ -1318,17 +1336,17 @@ export default function gateChecker(pi: ExtensionAPI): void {
   pi.on("agent_start", (event, context) => {
     if (!parseEvent(eventSchema, event)) return;
     if (continuationCount > 0) return;
-    mutationLease.releaseAll("agent_start");
     // a request still open here never reached a terminal decision; it ends as superseded before the next starts.
-    appendJournal("terminal", { outcome: "superseded" });
+    if (requestId) terminalJournal("superseded");
+    else mutationLease.releaseAll("agent_start");
     evidence = freshEvidence();
-    const baseline = capturebaseline(context.cwd);
+    requestId = randomUUID();
+    const baseline = capturebaseline(context.cwd, requestId);
     evidence.baselineSha = baseline.sha;
     evidence.baselineDirty = baseline.dirty;
     evidence.repoRoot = baseline.repo_root;
     evidence.baselineSnapshots = baseline.snapshots;
     evidence.baselineError = baseline.error;
-    requestId = randomUUID();
     appendJournal("request_start", {
       repo_root: baseline.repo_root ?? context.cwd,
       baseline_sha: baseline.sha,
@@ -1413,8 +1431,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
         }
       }
     }
-    if (parsed.toolName === "bash" && !parsed.isError && TEST_RUNNER_RE.test(parsed.input.command ?? ""))
-      evidence.passedTestRunner = true;
     if (parsed.toolName === "task" && !parsed.isError) {
       const records = provenancefromdetails(parsed.details);
       for (const record of records) recordProvenance(record);

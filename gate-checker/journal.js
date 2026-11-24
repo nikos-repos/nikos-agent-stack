@@ -14,19 +14,31 @@ const idle = {
   baseline_snapshots_hash: null, policy_fingerprint: null, continuation: 0, failure_hash: null, verify_ids: [],
   outcome: null, release_reason: null,
 };
-/** @returns {JournalState} */
-const recovery = (reason) => ({ ...idle, status: "recovery_required", reason });
+/**
+ * @param {string} reason
+ * @param {Pick<JournalState, "request_id" | "repo_root" | "baseline_sha">} identity
+ * @returns {JournalState}
+ */
+function recovery(reason, identity = idle) {
+  const { request_id, repo_root, baseline_sha } = identity;
+  return { ...idle, status: "recovery_required", reason, request_id, repo_root, baseline_sha };
+}
 const valid = (event) => isRecord(event) && event.version === journal_version && isText(event.kind) && isText(event.request_id) && event.request_id.length > 0;
 
 /** @returns {JournalState} */
 function reduceevent(state, event) {
-  if (!valid(event)) return recovery("malformed journal event");
+  const active = state.status === "active" ? state : idle;
+  if (!valid(event)) return recovery("malformed journal event", event?.kind === "request_start" ? idle : active);
   if (event.kind === "request_start") {
-    if (!isText(event.repo_root) || !Array.isArray(event.baseline_dirty) || !isText(event.policy_fingerprint))
-      return recovery("invalid request baseline");
-    return {
-      status: "active", reason: null, request_id: event.request_id, repo_root: event.repo_root,
+    const baseline = {
+      request_id: event.request_id,
+      repo_root: isText(event.repo_root) ? event.repo_root : null,
       baseline_sha: isText(event.baseline_sha) ? event.baseline_sha : null,
+    };
+    if (!isText(event.repo_root) || !Array.isArray(event.baseline_dirty) || !isText(event.policy_fingerprint))
+      return recovery("invalid request baseline", baseline);
+    return {
+      status: "active", reason: null, ...baseline,
       baseline_dirty: event.baseline_dirty.filter(isText),
       baseline_snapshots_hash: isText(event.baseline_snapshots_hash) ? event.baseline_snapshots_hash : null,
       policy_fingerprint: event.policy_fingerprint, continuation: 0, failure_hash: null,
@@ -34,14 +46,14 @@ function reduceevent(state, event) {
     };
   }
   if (state.status !== "active" || event.request_id !== state.request_id)
-    return recovery("journal event does not match an active request");
+    return recovery("journal event does not match an active request", active);
   if (event.kind === "continuation") {
-    if (!Number.isInteger(event.continuation) || event.continuation < 1) return recovery("invalid continuation event");
+    if (!Number.isInteger(event.continuation) || event.continuation < 1) return recovery("invalid continuation event", state);
     return { ...state, continuation: event.continuation, failure_hash: isText(event.failure_hash) ? event.failure_hash : null };
   }
   if (event.kind === "repository_bound") {
     if (!isText(event.repo_root) || !isText(event.baseline_sha) || !Array.isArray(event.baseline_dirty))
-      return recovery("invalid repository binding");
+      return recovery("invalid repository binding", state);
     return {
       ...state, repo_root: event.repo_root, baseline_sha: event.baseline_sha,
       baseline_dirty: event.baseline_dirty.filter(isText),
@@ -49,17 +61,17 @@ function reduceevent(state, event) {
     };
   }
   if (event.kind === "verify") {
-    if (!isText(event.verify_id)) return recovery("invalid verify event");
+    if (!isText(event.verify_id)) return recovery("invalid verify event", state);
     return { ...state, verify_ids: [...state.verify_ids, event.verify_id] };
   }
   if (event.kind === "terminal") {
-    if (!isText(event.outcome)) return recovery("invalid terminal event");
+    if (!isText(event.outcome)) return recovery("invalid terminal event", state);
     return {
       ...state, status: "terminal", outcome: event.outcome,
       release_reason: isText(event.release_reason) ? event.release_reason : null
     };
   }
-  return recovery(`unknown journal event: ${event.kind}`);
+  return recovery(`unknown journal event: ${event.kind}`, state);
 }
 
 /**
@@ -79,7 +91,7 @@ export function reducejournal(events) {
     if (state.status !== "recovery_required" || (isRecord(event) && event.kind === "request_start"))
       state = reduceevent(state, event);
   if (state.status === "active" && !state.baseline_snapshots_hash)
-    return recovery("request baseline snapshot blob is missing; start a fresh request");
+    return recovery("request baseline snapshot blob is missing; start a fresh request", state);
   return state;
 }
 

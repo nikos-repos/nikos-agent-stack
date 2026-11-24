@@ -1,6 +1,6 @@
 import { afterAll, afterEach, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
@@ -16,7 +16,7 @@ import { getbaselineblob, resolvescope } from "./scope.js";
 // end-to-end probes: each test drives the extension's registered handlers the way omp does and checks the
 // observable decision, journal, ledger, or lease state.
 
-const isolatedEnv = ["OMP_GATE_CONFIG", "OMP_GATE_LEDGER", "OMP_GATE_FRUSTRATIONS", "OMP_GATE_MUTATION_LEASE", "PI_CODING_AGENT_DIR"];
+const isolatedEnv = ["OMP_GATE_CONFIG", "OMP_GATE_LEDGER", "OMP_GATE_FRUSTRATIONS", "OMP_GATE_MUTATION_LEASE", "OMP_VERIFY_CMD", "PI_CODING_AGENT_DIR"];
 const priorEnv = Object.fromEntries(isolatedEnv.map((key) => [key, process.env[key]]));
 const roots: string[] = [];
 const temp = (prefix: string): string => {
@@ -33,6 +33,7 @@ process.env.OMP_GATE_CONFIG = join(stateRoot, "config.json");
 process.env.OMP_GATE_LEDGER = join(stateRoot, "ledger.jsonl");
 process.env.OMP_GATE_FRUSTRATIONS = join(stateRoot, "frustrations.jsonl");
 process.env.OMP_GATE_MUTATION_LEASE = "off";
+delete process.env.OMP_VERIFY_CMD;
 process.env.PI_CODING_AGENT_DIR = agentRoot;
 
 const stopReleases: Array<() => void> = [];
@@ -212,11 +213,17 @@ test("medium releases verified work next to an untracked nested repository", asy
   const probe = harness(cwd, "medium", "true");
   await start(probe);
   await writeChange(probe, "two\n");
-  const result = await finish(probe, "updated the file");
+  const result = await finish(probe, "updated the file; tests passed");
   assert(result === undefined, "medium must release verified uncommitted work");
   assert(probe.entries.find((entry) => entry.data.kind === "request_start")?.data.baseline_sha, "an untracked nested repository must not switch the request to no-git mode");
   assert(probe.entries.some((entry) => entry.data.kind === "verify"), "journal must record verification");
   assert(probe.entries.some((entry) => entry.data.kind === "terminal"), "journal must record terminal outcome");
+
+  await probe.handlers.agent_start({}, probe.context);
+  const firstEntry = probe.entries.length;
+  const readOnlyResult = await finish(probe, "all tests pass");
+  const verifyRuns = probe.entries.slice(firstEntry).filter(({ data }) => data.kind === "verify");
+  assert(readOnlyResult === undefined && verifyRuns.length === 1, "a read-only test-success claim must release after exactly one configured verification run");
 });
 
 test("baseline dirt is journaled as hashes and diffed from the blob store", async () => {
@@ -229,13 +236,17 @@ test("baseline dirt is journaled as hashes and diffed from the blob store", asyn
   const probe = harness(cwd, "medium", "true");
   await start(probe);
   const entry = probe.entries.find((entry) => entry.data.kind === "request_start")?.data;
-  assert(entry && typeof entry.baseline_snapshots_hash === "string" && !("baseline_snapshots" in entry), "the journal must carry one baseline blob hash, never the snapshot map");
-  const journaled = getbaselineblob(cwd, entry.baseline_snapshots_hash)?.["src/b.ts"];
+  assert(entry && typeof entry.request_id === "string" && typeof entry.baseline_snapshots_hash === "string" && !("baseline_snapshots" in entry), "the journal must carry the request ID and one baseline blob hash, never the snapshot map");
+  const journaled = getbaselineblob(cwd, entry.request_id, entry.baseline_snapshots_hash)?.["src/b.ts"];
   assert(journaled?.hash && !("content" in journaled), "the baseline blob must carry path hashes, never the content");
   writeFileSync(join(cwd, "src/b.ts"), `${before}// ${"TO" + "DO"}: implement\n`);
   const result = await finish(probe, "updated the file");
   assert(result !== undefined && result.additionalContext.includes("src/b.ts` line 3"), "the line added during the request must be judged");
   assert(!result.additionalContext.includes("src/b.ts` line 2"), "baseline dirt must stay out of the request");
+  writeFileSync(join(cwd, "src/b.ts"), before);
+  await finish(probe, "restored the file");
+  assert(probe.entries.some(({ data }) => data.kind === "terminal" && data.request_id === entry.request_id)
+    && !existsSync(join(cwd, ".git", "omp-gates", "blobs", entry.request_id)), "the terminal event must remove this request's blob directory");
 });
 
 test("audit reports an untracked nested repository as nested_repo, not binary content", () => {
@@ -267,15 +278,13 @@ test("committing after interrogate keeps the interrogation", async () => {
   assert(await finish(probe, "added the file and committed it") === undefined, "committing after interrogate must not reopen the interrogation");
 });
 
-test("only a runner at a command boundary counts as a test run", async () => {
+test("a manual test run does not back a test-success claim", async () => {
   const probe = harness(repository(), "medium");
   await start(probe);
   await writeChange(probe, "two\n");
-  const bash = (command: string) => probe.handlers.tool_result({ toolName: "bash", toolCallId: command, input: { command }, content: [{ type: "text", text: "" }], isError: false }, probe.context);
-  await bash("grep -rn jest package.json");
-  assert((await finish(probe, "updated the file"))?.additionalContext.includes("no_test_run"), "an incidental runner name must not count as a test run");
-  await bash("cd src && bun test");
-  assert(await finish(probe, "updated the file") === undefined, "a runner at a command boundary must count as a test run");
+  await probe.handlers.tool_result({ toolName: "bash", toolCallId: "test", input: { command: "bun test" }, content: [], isError: false }, probe.context);
+  const result = await finish(probe, "tests passed");
+  assert(result?.additionalContext.includes("unverified_test_claim") && result.additionalContext.includes("no_test_run"), "only configured verification can back the claim and satisfy medium's verification gate");
 });
 
 test("low warns instead of blocking and records gate telemetry", async () => {

@@ -48,7 +48,7 @@ export function policyFor(level) {
 export const RULE_FAMILY = {
   forbidden_marker: "completion",
   fabricated_modification: "citation",
-  fabricated_test_result: "citation",
+  unverified_test_claim: "citation",
   ungrounded_snapshot_tag: "snapshot",
   subagent_missing_manifest: "manifest",
   subagent_manifest_mismatch: "subagentClaim",
@@ -146,7 +146,7 @@ export function describeLevel(level, verifyCmd, complexityCmd) {
     `  subagent claims vs diff         ${modeText(policy.subagentClaim)}`,
     `  snapshot tag references         ${modeText(policy.snapshot)}`,
     `  test suite must pass            ${verifyCmd ? modeText(policy.verify)
-      : policy.verify === "block" ? "blocks without an observed passing test run (no verify command set)"
+      : policy.verify === "block" ? "blocks until a verify command is configured"
         : "off (no verify command set)"}`,
     `  complexity linter               ${complexityCmd ? `warn (${complexityCmd})` : "unmeasured (no complexity command set)"}`,
     `  work must be committed          ${modeText(policy.commit)}`,
