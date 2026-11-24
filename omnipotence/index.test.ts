@@ -193,7 +193,7 @@ describe("omnipotence omp extension", () => {
 		await fire(fake.handlers, "session_shutdown", { type: "session_shutdown" }, ctx);
 	});
 
-	test("mode command usage names the invoked command", async () => {
+	test("mode commands name their usage and reject invalid json", async () => {
 		const root = mkdtempSync(join(tmpdir(), "omnipotence-command-usage-"));
 		roots.push(root);
 		const paths = installfixture(root);
@@ -207,6 +207,9 @@ describe("omnipotence omp extension", () => {
 		if (!command) throw new Error("omnipotence-forever command was not registered");
 		expect(command.description).toBe("start one unbounded native orchestration run");
 		await rejects(command.handler("", ctx), { message: "usage: /omnipotence-forever <process-id> [json-input]" });
+		await rejects(command.handler('delivery.forever {"request":"one\ntwo"}', ctx), {
+			message: /^omnipotence input: invalid json/,
+		});
 		await fire(fake.handlers, "session_shutdown", { type: "session_shutdown" }, ctx);
 	});
 	test("registers canonical start commands without a call alias", async () => {

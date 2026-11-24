@@ -111,19 +111,13 @@ function sessionid(context: extensioncontext): string {
 	return id;
 }
 
-// a raw newline is never significant inside valid json, so collapsing the
-// line breaks a wrapped terminal paste introduces can only rescue input, never change meaning.
-function commandjson(text: string, path: string): jsonvalue {
-	return parsejson(text.replace(/[\r\n]+/gu, " "), path);
-}
-
 function commandinput(args: string, command: string): { processid: string; input: jsonvalue } {
 	const text = args.trim();
 	const separator = text.search(/\s/u);
 	const processid = separator < 0 ? text : text.slice(0, separator);
 	if (!processid) throw new Error(`usage: /${command} <process-id> [json-input]`);
 	const json = separator < 0 ? "{}" : text.slice(separator).trim() || "{}";
-	return { processid, input: commandjson(json, "omnipotence input") };
+	return { processid, input: parsejson(json, "omnipotence input") };
 }
 
 // a real type guard, not an alias: `effects` lives only on the waiting arm of advanceresult,
@@ -502,7 +496,7 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 			const run = store.getsessionrun(sessionid(context));
 			if (!run) throw new Error("this session has no active omnipotence run");
 			const text = args.trim();
-			const result = await engine.resume(run.id, text ? commandjson(text, "resume input") : undefined);
+			const result = await engine.resume(run.id, text ? parsejson(text, "resume input") : undefined);
 			schedule(result);
 			if (!stale(result)) announce(context, result.run, waiting(result) ? result.effects : undefined);
 		}),

@@ -120,7 +120,7 @@ each effect has a stable lowercase key. a repeated key reuses its stored effect 
 - `ctx.hook(key, hookid, input)` selects and pins one registered hook version and blueprint. the hook runs in the process and returns json output. replay rejects changed hook input or a hook outside the run blueprint.
 - `ctx.halt(reason, payload?)` stops the process intentionally. the run becomes `halted` with the reason and normalized payload.
 
-asynchronous context calls are tracked for each process invocation. calls started before `process.run` settles are drained before the operation releases its root lease, even when not awaited. later calls reject with `process context has ended`.
+asynchronous context calls are tracked for each process invocation. calls still in flight when `process.run` settles are drained before the operation releases its root lease, even when not awaited. a rejection other than normal effect or plan waiting fails the run; if the process also failed, its error is reported first. calls started after settlement reject with `process context has ended`.
 
 an external effect result uses `ok`, `error`, `uncertain`, or `cancelled`. `ok` returns its value to the process. `error` and `cancelled` raise an effect execution error. `uncertain` blocks the run until an explicit recovery decision.
 
@@ -186,7 +186,7 @@ source: [hooks.ts](../omnipotence/hooks.ts) and [engine.ts](../omnipotence/engin
 
 ## omp slash commands
 
-the extension requires an omp session id. command input is one process id followed by optional json. line breaks in a pasted json value are collapsed before parsing. invalid json or a missing process id is an error.
+the extension requires an omp session id. start commands take a process id followed by optional json. json arguments must be valid as typed, on one line or with line breaks only between tokens. invalid json or a missing process id is an error.
 
 ```text
 /omnipotence <process-id> [json-input]
@@ -364,7 +364,7 @@ source: [profiles.ts](../omnipotence/profiles.ts), [store.ts](../omnipotence/sto
 
 ## persistence, sessions, and ownership
 
-the state database uses sqlite schema version `8`. a new database is created in wal mode under a temporary name in the same directory and hard-linked into place; a link never replaces an existing file, so concurrent first opens share one database. the database directory's filesystem must support hard links. a writable open refuses an existing database that is not in wal mode, naming its path. writable opens use full synchronous mode, a 5000 ms busy timeout, and recursive parent-directory creation. schema creation is serialized in a write transaction. tables store runs, sessions, append-only events, effects, profiles, saved profile versions, and blueprints.
+the state database uses sqlite schema version `9`. a new database is created in wal mode under a temporary name in the same directory and hard-linked into place; a link never replaces an existing file, so concurrent first opens share one database. the database directory's filesystem must support hard links. a writable open refuses an existing database that is not in wal mode, naming its path. writable opens use full synchronous mode, a 5000 ms busy timeout, and recursive parent-directory creation. schema creation and upgrades are serialized in a write transaction. tables store runs, sessions, append-only events, effects, profiles, saved profile versions, and blueprints.
 
 each run has one session binding at most. terminal runs auto-unbind. `session bind` refuses a terminal target; an occupied session requires `--force`. force binding fences the occupied run, detaches and halts it, then binds the target. `session unbind` detaches the active run. ownership changes fence the owned root and child runs and clear dispatch markers only for requested effects that have not been dispatched.
 
@@ -393,7 +393,7 @@ source: [index.ts](../omnipotence/index.ts), [engine.ts](../omnipotence/engine.t
 
 `omnipotence doctor` opens the database read-only and checks sqlite integrity, schema version, event hash chains, run and effect projections, session bindings, profile hashes and saved versions, and installed blueprint manifests, files, and registry hashes. database checks share one consistent read snapshot. doctor and repair stream event rows rather than loading the entire event table at once. doctor combines database and blueprint issues in one report.
 
-the store opens only schema 8 databases, and creates one when the file is new. any other schema is rejected with no upgrade attempt. opening never replays history, so a store with projection drift still opens for `doctor` to report it and `repair` to fix it.
+the first writable open upgrades a schema 8 database to 9, recording missing lease claims so future checks and repairs can recover lease epochs from the event log alone. read-only opens, including `doctor` and `--dry-run`, refuse schema 8 until it has been opened with a command that writes, or by an updated omp session. restart older omp sessions after upgrading; older versions cannot open schema 9. other existing schemas are not migrated. opening does not rebuild projections: `doctor` reports drift and `repair` rebuilds from events.
 
 `omnipotence --dry-run repair` reports the database path without writing. `omnipotence repair` first creates a timestamped `.backup-<time>` copy and verifies integrity and events in a read snapshot. before rebuilding, its write transaction refuses any live lease or an event log changed since verification. it rebuilds run and effect projections from events and session bindings, restores current profiles from saved profile versions, appends repair events, and checks the rebuilt state with doctor. repair does not copy or repair blueprint files; they live under the separate blueprint root.
 
