@@ -180,32 +180,32 @@ export class orchestrationengine {
 		return `${process.pid}:${randomUUID()}`;
 	}
 
-	/**
-	 * @cc [label:product] engine-lease-release-outcome
-	 * Releasing a lease must not replace the operation's result or error, even if both attempts fail.
-	 */
-	private releaserun(runid: string, owner: string, epoch: number): void {
-		try {
-			this.store.releaserun(runid, owner, epoch);
-		} catch {
-			try {
-				this.store.releaserun(runid, owner, epoch);
-			} catch {}
-		}
+	private claimroot(runid: string): Disposable & { owner: string; epoch: number } {
+		const owner = this.operationowner();
+		const rootrunid = this.store.rootrunid(runid);
+		const epoch = this.store.claimrun(rootrunid, owner);
+		return {
+			owner,
+			epoch,
+			[Symbol.dispose]: () => {
+				this.store.releaserun(rootrunid, owner, epoch);
+			},
+		};
 	}
 
+	/**
+	 * @cc [label:product] engine-lease-release-outcome
+	 * The root lease is released once, after the operation settles; that one release waits out lock
+	 * conflicts through the store's busy timeout. A failed release is thrown: after a successful operation
+	 * it replaces the result, and after a failed one both surface as one SuppressedError whose `error` is
+	 * the release failure and whose `suppressed` is the operation's error.
+	 */
 	private async withrootlease<result>(
 		runid: string,
 		operation: (owner: string, epoch: number) => Promise<result>,
 	): Promise<result> {
-		const owner = this.operationowner();
-		const rootrunid = this.store.rootrunid(runid);
-		const epoch = this.store.claimrun(rootrunid, owner);
-		try {
-			return await operation(owner, epoch);
-		} finally {
-			this.releaserun(rootrunid, owner, epoch);
-		}
+		using lease = this.claimroot(runid);
+		return await operation(lease.owner, lease.epoch);
 	}
 
 	private async withrunsnapshot<result extends { run: runrecord }>(

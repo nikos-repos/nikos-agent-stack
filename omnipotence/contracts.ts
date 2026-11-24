@@ -37,6 +37,10 @@ export function isterminal(status: string | null | undefined): boolean {
 }
 
 export function errormessage(error: unknown): string {
+	// a disposal failure during another failure carries both, and its own message is empty.
+	if (error instanceof SuppressedError) {
+		return `${errormessage(error.error)} (while handling: ${errormessage(error.suppressed)})`;
+	}
 	return error instanceof Error ? error.message : String(error);
 }
 
