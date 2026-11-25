@@ -48,5 +48,6 @@ Each source module and the one test file that owns it. A module's guards live in
 |`omnipotence/store.ts`|untested|
 |`orchestrate-prompt/index.ts`|untested|
 |`stop-slot.ts`|untested|
+|`test-workspace.ts`|untested|
 |`token-efficiency/measure.ts`|untested|
 |`verify.ts`|untested|

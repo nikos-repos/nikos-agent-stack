@@ -1,4 +1,5 @@
 [test]
 # Offline guard (docs/testing.md): a test that opens a node:net or node:tls connection or calls a node:dns
 # lookup off the machine fails. Under Bun it does not see fetch, node:http, Bun.connect or Bun.dns.
-preload = ["./offline.mjs"]
+# Test workspace (test-workspace.ts): each test gets a fresh temp directory and state variables pointed into it.
+preload = ["./offline.mjs", "./test-workspace.ts"]
