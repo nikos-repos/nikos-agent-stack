@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { RULE_SOURCE } from "./config.js";
-import { isRecord, nonempty, parseJsonObject, rawCommitIn } from "./predicates.js";
+import { isRecord, nonempty, parseJsonObject } from "./predicates.js";
 
 /** @typedef {import("./contract.ts").ReplayCase} ReplayCase */
 /** @typedef {import("./contract.ts").ReplayEvent} ReplayEvent */
@@ -112,10 +112,24 @@ function judgeCalls(trace, c, toolName, judge) {
   return result ?? unknown(`no ${toolName} call at the case line`);
 }
 
-/** @type {Map<string, ReplayPredicate>} */
+/**
+ * @cc [label:product] gate-replay-predicate-source
+ * Each loader imports the rule's function after the caller hashed its source file, under a specifier
+ * that carries that hash, so the runtime reads the file again instead of reusing a module loaded
+ * earlier in the process. With the second hash taken after evaluation, a record's hash names the
+ * bytes that judged the cases, or no record is written.
+ * @type {Map<string, (hash: string) => Promise<ReplayPredicate>>}
+ */
 const predicates = new Map([
-  ["raw_commit", (trace, c) => judgeCalls(trace, c, "bash", ({ command }) =>
-    typeof command !== "string" ? unknown("bash call lacks a command") : rawCommitIn(command) ? "catch" : "allow")],
+  ["raw_commit", async (hash) => {
+    const { rawCommitIn } = await import(`./predicates.js?replay=${hash}`);
+    return (trace, c) => judgeCalls(trace, c, "bash", ({ command }) =>
+      typeof command !== "string" ? unknown("bash call lacks a command") : rawCommitIn(command) ? "catch" : "allow");
+  }],
+  ["ncm_admit", async (hash) => {
+    const { admit } = await import(`../n-code-mode/ncm.ts?replay=${hash}`);
+    return (trace, c) => judgeCalls(trace, c, "ncm", (input) => admit(input).ok ? "allow" : "catch");
+  }],
 ]);
 
 /**
@@ -245,12 +259,11 @@ export async function replay(rule, path = join(replayDir(), "cases", `${rule}.js
     before = sourceHash(file);
   } catch (error) { console.error(`replay source: ${String(error)}`); }
 
-  let predicate = predicates.get(rule);
-  if (rule === "ncm_admit") {
-    try {
-      const { admit } = await import("../n-code-mode/ncm.ts");
-      predicate = (trace, c) => judgeCalls(trace, c, "ncm", (input) => admit(input).ok ? "allow" : "catch");
-    } catch (error) { console.error(`replay predicate: ${String(error)}`); }
+  let predicate;
+  const load = predicates.get(rule);
+  if (load && before) {
+    try { predicate = await load(before); }
+    catch (error) { console.error(`replay predicate: ${String(error)}`); }
   }
   const report = runCases(predicate, cases);
   const { caught, allowed, missed, wronglyBlocked, unevaluable } = report;
