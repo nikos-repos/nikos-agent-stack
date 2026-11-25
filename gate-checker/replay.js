@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { admit } from "../n-code-mode/ncm.ts";
 import { RULE_SOURCE } from "./config.js";
 import { isRecord, nonempty, parseJsonObject, rawCommitIn } from "./predicates.js";
 
@@ -99,8 +98,14 @@ function judgeCalls(trace, c, toolName, judge) {
   for (let i = trace.events.length - 1; i >= 0; i--) {
     const event = trace.events[i];
     if (event.line !== c.line) break;
-    if (event.toolName !== toolName) continue;
-    const verdict = judge(event.input);
+    if (event.toolName !== toolName && !(toolName === "ncm" && event.toolName === "write" && event.input.path === "xd://ncm")) continue;
+    let input = event.input;
+    let verdict;
+    if (event.toolName === "write") {
+      try { input = JSON.parse(input.content); }
+      catch { verdict = unknown("xd://ncm content is not valid JSON"); }
+    }
+    verdict ??= judge(input);
     if (verdict === "catch") return verdict;
     if (result === undefined || verdict !== "allow") result = verdict;
   }
@@ -111,7 +116,6 @@ function judgeCalls(trace, c, toolName, judge) {
 const predicates = new Map([
   ["raw_commit", (trace, c) => judgeCalls(trace, c, "bash", ({ command }) =>
     typeof command !== "string" ? unknown("bash call lacks a command") : rawCommitIn(command) ? "catch" : "allow")],
-  ["ncm_admit", (trace, c) => judgeCalls(trace, c, "ncm", (input) => admit(input).ok ? "allow" : "catch")],
 ]);
 
 /**
@@ -227,9 +231,9 @@ function saveRecords(path, records) {
  * The CLI passes a validated rule name. An invalid case file does not change
  * evidence; a failed evaluation invalidates only the selected rule's record.
  * @param {string} rule
- * @returns {0 | 1 | 2}
+ * @returns {Promise<0 | 1 | 2>}
  */
-export function replay(rule, path = join(replayDir(), "cases", `${rule}.jsonl`)) {
+export async function replay(rule, path = join(replayDir(), "cases", `${rule}.jsonl`)) {
   let cases;
   try { cases = readCases(rule, path); }
   catch (error) { console.error(`replay: ${String(error)}`); return 2; }
@@ -241,7 +245,14 @@ export function replay(rule, path = join(replayDir(), "cases", `${rule}.jsonl`))
     before = sourceHash(file);
   } catch (error) { console.error(`replay source: ${String(error)}`); }
 
-  const report = runCases(predicates.get(rule), cases);
+  let predicate = predicates.get(rule);
+  if (rule === "ncm_admit") {
+    try {
+      const { admit } = await import("../n-code-mode/ncm.ts");
+      predicate = (trace, c) => judgeCalls(trace, c, "ncm", (input) => admit(input).ok ? "allow" : "catch");
+    } catch (error) { console.error(`replay predicate: ${String(error)}`); }
+  }
+  const report = runCases(predicate, cases);
   const { caught, allowed, missed, wronglyBlocked, unevaluable } = report;
   console.log(`replay ${rule}: ${caught} caught, ${allowed} allowed, ${missed.length} missed, ${wronglyBlocked.length} wrongly blocked, ${unevaluable.length} unevaluable`);
   /** @type {Array<[string, ReplayCase[]]>} */

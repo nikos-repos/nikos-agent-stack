@@ -227,7 +227,7 @@ if (command === "cutover") code = cutover(args);
 else if (command === "audit") code = audit(args);
 else if (command === "stats") code = stats(args);
 else if (command === "lease") code = lease(rest[0], args);
-else if (command === "replay") code = replayCommand(rest, args);
+else if (command === "replay") code = await replayCommand(rest, args);
 else {
   console.log("usage: gate-cli.js <audit|cutover|stats|lease|replay> [options]");
   console.log("  audit   [--kind uncommitted|request|base|commit] [--base <ref>]");

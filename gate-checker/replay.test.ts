@@ -76,5 +76,29 @@ test("replay records a matching run, removes a stale record and reports a missin
         `  unevaluable: ${transcript}:99 (expected catch)\n  missing caught case\n  missing allowed case\n`,
       records: [],
     });
+
+    writeLines(transcript, [
+      { type: "message", message: { role: "user", content: "Check contracts." } },
+      message("assistant", [
+        { type: "toolCall", id: "allowed", name: "ncm", arguments: { command: "check", paths: ["."] } },
+        { type: "toolCall", id: "caught", name: "write", arguments: { path: "xd://ncm", content: "{}" } },
+      ]),
+      message("assistant", [{ type: "toolCall", id: "valid", name: "write", arguments: { path: "xd://ncm", content: JSON.stringify({ command: "check", paths: ["."] }) } }]),
+      message("assistant", [{ type: "toolCall", id: "invalid", name: "write", arguments: { path: "xd://ncm", content: "{" } }]),
+      message("assistant", [{ type: "toolCall", id: "help", name: "write", arguments: { path: "xd://ncm", content: "?" } }]),
+    ]);
+    writeLines(casesPath, [
+      { rule: "ncm_admit", transcript, line: 2, expect: "catch" },
+      { rule: "ncm_admit", transcript, line: 3, expect: "allow" },
+      { rule: "ncm_admit", transcript, line: 4, expect: "catch" },
+      { rule: "ncm_admit", transcript, line: 5, expect: "allow" },
+    ]);
+    const ncm = spawnSync(process.execPath, [cli, "replay", "ncm_admit", "--cases", casesPath], {
+      env: { ...process.env, OMP_GATE_REPLAY: dir }, encoding: "utf8",
+    });
+    expect({ status: ncm.status, output: ncm.stdout }).toEqual({
+      status: 1, output: "replay ncm_admit: 1 caught, 1 allowed, 0 missed, 0 wrongly blocked, 2 unevaluable\n" +
+        `  unevaluable: ${transcript}:4 (expected catch)\n  unevaluable: ${transcript}:5 (expected allow)\n`,
+    });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
