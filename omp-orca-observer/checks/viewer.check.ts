@@ -1,21 +1,25 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { setImmediate as flush } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import {
   ROUTES,
   SCHEMA_HEADER,
   SNAPSHOT_SCHEMA_VERSION,
+  renderViewerHtml,
   type ChildRow,
   type ReadResult,
   type Snapshot,
 } from "../contract";
 
-const html = readFileSync(new URL("../viewer/index.html", import.meta.url), "utf8");
+const html = renderViewerHtml(readFileSync(new URL("../viewer/index.html", import.meta.url), "utf8"));
+assert.throws(() => renderViewerHtml(html), /exactly one observer wire contract placeholder/);
 const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
 assert.equal(scripts.length, 1, "the page has one inline script");
 const script = scripts[0]![1]!;
 assert.doesNotMatch(html, /<(?:script\b[^>]*\bsrc\s*=|link\b|iframe\b|img\b|form\b|input\b|textarea\b|select\b)/i, "no external assets or action controls");
 assert.doesNotMatch(script, /\b(?:localStorage|sessionStorage|indexedDB)\b|\bcookie\b/i, "no persistent storage API is referenced");
+const pagePrefix = ROUTES.page.slice(0, ROUTES.page.indexOf(":childId"));
 
 class FakeElement {
   readonly childNodes: FakeElement[] = [];
@@ -156,10 +160,6 @@ class FakeDocument {
   }
 }
 
-async function flush(): Promise<void> {
-  for (let turn = 0; turn < 30; turn++) await Promise.resolve();
-}
-
 class FakeClock {
   now = 0;
   private nextId = 1;
@@ -259,7 +259,7 @@ class Harness {
     let reply: Reply;
     if (url === ROUTES.session) reply = this.session;
     else if (url === ROUTES.snapshot) reply = this.snapshots.shift() ?? Promise.withResolvers<FakeResponse>();
-    else if (url.startsWith("/v1/children/")) reply = this.pages.shift() ?? Promise.withResolvers<FakeResponse>();
+    else if (url.startsWith(pagePrefix)) reply = this.pages.shift() ?? Promise.withResolvers<FakeResponse>();
     else throw new Error(`unexpected endpoint: ${url}`);
     const { promise, resolve, reject } = Promise.withResolvers<FakeResponse>();
     const abort = () => reject(new Error("request aborted"));
@@ -330,7 +330,7 @@ class Harness {
   }
 
   pageCalls(): FetchCall[] {
-    return this.calls.filter(call => call.url.startsWith("/v1/children/"));
+    return this.calls.filter(call => call.url.startsWith(pagePrefix));
   }
 
   childButton(id: string): FakeElement {
