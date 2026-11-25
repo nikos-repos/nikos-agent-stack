@@ -79,6 +79,7 @@ async function main(): Promise<void> {
       epoch: initial.epoch(), snapshot: () => initial.snapshot(), state: () => initial.state(),
       admittedSessionFile: id => firstSource.admittedSessionFile(id),
       read: request => readPage(request, parseSessionContent), grants, port: 0,
+      logError: console.error,
     });
     const authorization = await exchange(endpoint, grants);
     const snapshotResponse = await fetch(new URL(ROUTES.snapshot, endpoint.url), { headers: authorization });
@@ -119,6 +120,7 @@ async function main(): Promise<void> {
       epoch: restarted.epoch(), snapshot: () => restarted.snapshot(), state: () => restarted.state(),
       admittedSessionFile: id => restartedSource.admittedSessionFile(id),
       read: request => readPage(request, parseSessionContent), grants, port: 0,
+      logError: console.error,
     });
     const restartedAuthorization = await exchange(endpoint, grants);
     const restartedResponse = await fetch(new URL(ROUTES.snapshot, endpoint.url), { headers: restartedAuthorization });

@@ -8,7 +8,7 @@ import { registerGuidance } from "./guidance.ts";
 import { createOutcomeTracker } from "./outcomes.ts";
 import { readPage } from "./reader.ts";
 import { createStockSource } from "./stock-source.ts";
-import { serve } from "./transport.ts";
+import { serve, tryLogError } from "./transport.ts";
 
 type ActiveRuntime = ObserverRuntime & {
   rootSessionFile: string | null;
@@ -50,6 +50,7 @@ function startRuntime(ctx: ExtensionContext, api: ExtensionAPI): void {
           state: () => coordinator.state(),
           admittedSessionFile: childId => source.admittedSessionFile(childId),
           read: request => readPage(request, api.pi.parseSessionContent),
+          logError: message => api.pi.logger.info(`omp-orca-observer: ${message}`),
           grants,
           port: 0,
         }).then(endpoint => {
@@ -63,7 +64,10 @@ function startRuntime(ctx: ExtensionContext, api: ExtensionAPI): void {
       return pendingEndpoint;
     },
     async close() {
-      const endpoint = pendingEndpoint ? await pendingEndpoint.catch(() => null) : current.endpoint;
+      const endpoint = pendingEndpoint ? await pendingEndpoint.catch(error => {
+        tryLogError(() => api.pi.logger.info(`omp-orca-observer: endpoint startup failed during teardown: ${String(error)}`));
+        return null;
+      }) : current.endpoint;
       if (endpoint) await endpoint.close();
     },
   };

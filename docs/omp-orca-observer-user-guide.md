@@ -151,7 +151,7 @@ source: [routing guidance](../omp-orca-observer/guidance.ts)
 - r14 — an update may disable the observer until it is verified, and loaded sessions keep old code.
 - r15 — no orca panel is built: the viewer tab is the only in-app surface; phone or remote access is only through an operator tunnel approved per use.
 
-source: [session body deadline](../omp-orca-observer/transport.ts#L75-L103), [orca cli timeout](../omp-orca-observer/commands.ts#L12-L16), [registry cache pruning](../omp-orca-observer/stock-source.ts#L291-L297)
+source: [session body deadline](../omp-orca-observer/transport.ts#L76-L104), [orca cli timeout](../omp-orca-observer/commands.ts#L12-L16), [registry cache pruning](../omp-orca-observer/stock-source.ts#L291-L297)
 
 ## orca cli topic map — v1.4.217
 
@@ -197,6 +197,9 @@ source: `stablyai/orca`, `docs/site/content/docs/cli/reference.mdx`, tag **v1.4.
 - **child IDs not approved**: run `/observer grant <childId…|all>` before `url` or `open`.
 - **requires interactive tui mode with UI**: issue `grant`, `url` or `open` yourself in the interactive main tui, not through a child or non-interactive run.
 - **orca open fails**: fix the reported CLI/runtime/version problem, then use the full `/observer url <childId…|all>` form for a fresh browser URL or retry `/observer open <childId…|all>`. an old history entry is not a reusable grant.
+- **viewer template missing, unreadable, or rejected**: the observer does not bind a port. repair the plugin installation before retrying.
+- **observer request returns http 500**: the response contains no error details. check the publishing omp log for the route kind and error type or code.
+- **server startup fails during teardown**: omp logs the startup failure and still disposes the observer runtime.
 - **hidden tab loses access**: reopen with `/observer open <childId…|all>` and regrant if needed; this does not resume the child's task.
 
 source: [commands and errors](../omp-orca-observer/commands.ts), [viewer states](../omp-orca-observer/viewer/index.html)

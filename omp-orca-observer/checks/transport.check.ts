@@ -41,6 +41,7 @@ const options: ServeOptions = {
   epoch: snapshot.epoch,
   port: 0,
   grants,
+  logError: console.error,
   snapshot: () => {
     snapshotCalls++;
     return available ? snapshot : null;
@@ -286,6 +287,7 @@ async function checkGrants(directory: string): Promise<void> {
     epoch: snapshot.epoch,
     port: 0,
     grants,
+    logError: console.error,
     snapshot() { snapshotCalls++; return currentSnapshot; },
     state: () => ({ state: "unavailable", reason: "check" }),
     admittedSessionFile: childId => ["A", "B", "C"].includes(childId) ? sessionFile : null,
@@ -520,6 +522,7 @@ async function checkGrants(directory: string): Promise<void> {
       epoch: snapshot.epoch,
       port: 0,
       grants: serializedGrants,
+      logError: console.error,
       snapshot: () => scopedSnapshot,
       state: () => ({ state: "ready" }),
       admittedSessionFile: () => sessionFile,

@@ -23,8 +23,11 @@ async function runOrca(cli: string, args: string[], cwd: string): Promise<unknow
   let response: unknown;
   try {
     response = JSON.parse(stdout);
-  } catch {
-    throw new Error(`orca ${args[0]} returned unparseable JSON`);
+  } catch (cause) {
+    if (!(cause instanceof SyntaxError)) throw cause;
+    // Bun formats the stack lazily; remove any response text before it is read.
+    cause.message = "Orca response is not valid JSON";
+    throw new Error(`orca ${args[0]} returned unparseable JSON`, { cause });
   }
   if (response !== null && typeof response === "object" && "ok" in response && response.ok === false) {
     const failure = response as { error?: { message?: unknown } };

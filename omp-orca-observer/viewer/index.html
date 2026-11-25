@@ -261,10 +261,8 @@
   </main>
   <script>
     (() => {
-      const SCHEMA_VERSION = "1";
-      const SCHEMA_HEADER = "x-observer-schema";
-      const SESSION_ROUTE = "/v1/session";
-      const SNAPSHOT_ROUTE = "/v1/snapshot";
+      const {SNAPSHOT_SCHEMA_VERSION, SCHEMA_HEADER, ROUTES} = __OBSERVER_WIRE_CONTRACT__;
+      const SCHEMA_HEADER_VALUE = String(SNAPSHOT_SCHEMA_VERSION);
       const TIMEOUT = Symbol("request timeout");
       const INCOMPATIBLE = Symbol("incompatible schema");
       const status = document.getElementById("status");
@@ -340,7 +338,7 @@
        * A new epoch is admitted only as a complete schema-v1 inventory; malformed bodies cannot replace the last view.
        */
       function validSnapshot(snapshot) {
-        return record(snapshot) && snapshot.schema === Number(SCHEMA_VERSION) && typeof snapshot.epoch === "string"
+        return record(snapshot) && snapshot.schema === SNAPSHOT_SCHEMA_VERSION && typeof snapshot.epoch === "string"
           && count(snapshot.generation) && typeof snapshot.observedAt === "string" && known(snapshot.rootSession)
           && completeness(snapshot.inventory) && Array.isArray(snapshot.children) && snapshot.children.every(validChild)
           && forest(snapshot.children);
@@ -443,7 +441,7 @@
             stop("access ended");
             return null;
           }
-          if (response.headers.get(SCHEMA_HEADER) !== SCHEMA_VERSION) {
+          if (response.headers.get(SCHEMA_HEADER) !== SCHEMA_HEADER_VALUE) {
             stop("incompatible");
             return null;
           }
@@ -537,7 +535,7 @@
         if (stopped || polling) return;
         polling = true;
         try {
-          const snapshot = await authorized(SNAPSHOT_ROUTE);
+          const snapshot = await authorized(ROUTES.snapshot);
           if (stopped || snapshot === null) return;
           if (record(snapshot) && accepted && snapshot.epoch === accepted.epoch && count(snapshot.generation)
             && (awaitingEpoch !== null || snapshot.generation <= accepted.generation)) {
@@ -611,7 +609,8 @@
         transcriptStatus.textContent = "Loading…";
         try {
           const query = new URLSearchParams({token, mode: "entries"});
-          const result = await authorized(`/v1/children/${encodeURIComponent(id)}/page?${query}`, controller.signal);
+          const path = ROUTES.page.replace(":childId", encodeURIComponent(id));
+          const result = await authorized(`${path}?${query}`, controller.signal);
           if (stopped || version !== pageVersion || controller.signal.aborted || !accepted || accepted.epoch !== epoch) return;
           if (result === null) {
             transcriptStatus.textContent = status.textContent;
@@ -667,11 +666,11 @@
         }
         try {
           const session = await withDeadline(async signal => {
-            const response = await fetch(SESSION_ROUTE, {
+            const response = await fetch(ROUTES.session, {
               method: "POST", cache: "no-store", credentials: "omit", signal,
               headers: {"Content-Type": "application/json"}, body: JSON.stringify({code}),
             });
-            if (response.headers.get(SCHEMA_HEADER) !== SCHEMA_VERSION) throw INCOMPATIBLE;
+            if (response.headers.get(SCHEMA_HEADER) !== SCHEMA_HEADER_VALUE) throw INCOMPATIBLE;
             if (!response.ok) throw new Error("exchange failed");
             return response.json();
           });

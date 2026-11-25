@@ -4,6 +4,7 @@ import {
   SCHEMA_HEADER,
   SNAPSHOT_MAX_BYTES,
   SNAPSHOT_SCHEMA_VERSION,
+  renderViewerHtml,
   type Endpoint,
   type ReadRequest,
   type ReadResult,
@@ -21,13 +22,13 @@ import {
  * until: Bun.serve exposes an open-connection count or connection hook.
  */
 export async function serve(options: ServeOptions): Promise<Endpoint> {
+  const viewer = new Blob([renderViewerHtml(await Bun.file(new URL("./viewer/index.html", import.meta.url)).text())]);
   const shutdown = new AbortController();
   const headers = {
     "Cache-Control": "no-store",
     [SCHEMA_HEADER]: String(SNAPSHOT_SCHEMA_VERSION),
   };
   const viewerHeaders = { ...headers, "Content-Type": "text/html; charset=utf-8" };
-  const viewer = Bun.file(new URL("./viewer/index.html", import.meta.url));
   const marker = ":childId";
   const markerAt = ROUTES.page.indexOf(marker);
   const pagePrefix = ROUTES.page.slice(0, markerAt);
@@ -146,6 +147,7 @@ export async function serve(options: ServeOptions): Promise<Endpoint> {
   };
 
   async function handle(request: Request): Promise<Response> {
+    let route: keyof typeof ROUTES | "unknown" = "unknown";
     try {
       const host = request.headers.get("host");
       if (host !== numericHost && host !== localHost) {
@@ -166,20 +168,24 @@ export async function serve(options: ServeOptions): Promise<Endpoint> {
       }
 
       if (request.method === "POST" && path === ROUTES.session) {
+        route = "session";
         return await access.session(request);
       }
       if (request.method !== "GET") {
         return new Response("Method Not Allowed", { status: 405, headers });
       }
       if (path === ROUTES.viewer) {
+        route = "viewer";
         return new Response(viewer, { headers: viewerHeaders });
       }
       if (path === ROUTES.snapshot) {
+        route = "snapshot";
         const authorization = access.authorize(request, null);
         if (authorization === null) return new Response("Unauthorized", { status: 401, headers });
         return access.snapshot(options.snapshot(), authorization.credential);
       }
       if (path.startsWith(pagePrefix) && path.endsWith(pageSuffix)) {
+        route = "page";
         const encodedId = path.slice(pagePrefix.length, -pageSuffix.length);
         if (!encodedId || encodedId.includes("/")) {
           return new Response("Not Found", { status: 404, headers });
@@ -214,7 +220,13 @@ export async function serve(options: ServeOptions): Promise<Endpoint> {
           : Response.json(await pending, { headers });
       }
       return new Response("Not Found", { status: 404, headers });
-    } catch {
+    } catch (error) {
+      tryLogError(() => {
+        // Error messages may contain transcript content or filesystem paths.
+        const kind = error instanceof Error ? (error as NodeJS.ErrnoException).code ?? error.name : typeof error;
+        const detail = typeof kind === "string" && /^[A-Za-z][A-Za-z0-9_]*$/.test(kind) ? kind : "unknown error";
+        options.logError(`${route} request failed: ${detail}`);
+      });
       return new Response("Internal Server Error", { status: 500, headers });
     }
   }
@@ -237,4 +249,12 @@ export async function serve(options: ServeOptions): Promise<Endpoint> {
       await server.stop(true);
     },
   };
+}
+
+export function tryLogError(write: () => void): void {
+  try {
+    write();
+  } catch {
+    // There is no further diagnostic channel when the logger itself fails.
+  }
 }

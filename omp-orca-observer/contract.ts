@@ -30,6 +30,18 @@ export const ROUTES = {
 /** Clients can identify the schema version using this response header. */
 export const SCHEMA_HEADER = "x-observer-schema";
 
+/** Reject stale or ambiguous viewer templates rather than serving an uninitialized script. */
+export function renderViewerHtml(html: string): string {
+  const placeholder = "__OBSERVER_WIRE_CONTRACT__";
+  const start = html.indexOf(placeholder);
+  if (start === -1 || html.lastIndexOf(placeholder) !== start) {
+    throw new SyntaxError("Viewer template must contain exactly one observer wire contract placeholder");
+  }
+  // A literal "<" could end the enclosing inline script.
+  const wire = JSON.stringify({ SNAPSHOT_SCHEMA_VERSION, SCHEMA_HEADER, ROUTES }).replaceAll("<", "\\u003c");
+  return html.slice(0, start) + wire + html.slice(start + placeholder.length);
+}
+
 /** Unknown values carry a reason rather than a guessed value. */
 export type Known<T> = { known: true; value: T } | { known: false; reason: string };
 
@@ -190,6 +202,7 @@ export type ServeOptions = {
   state(): ObserverState;
   admittedSessionFile(childId: string): string | null;
   read(request: ReadRequest): Promise<ReadResult>;
+  logError(message: string): void;
   grants: Grants;
   port: number;
 };
