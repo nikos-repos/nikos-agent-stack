@@ -206,6 +206,18 @@ test("high blocks failed verification and dirty tracked work", async () => {
   assert(result.additionalContext.includes("uncommitted_changes"), "high must report dirty tracked work");
 });
 
+test("shell syntax in a verify command cannot back a test-success claim", async () => {
+  for (const command of ["cd ../B && bun test", "false || true"]) {
+    const probe = harness(repository(), "medium", command);
+    await start(probe);
+    await writeChange(probe, "two\n");
+    const result = await finish(probe, "tests passed");
+    assert(result?.continue === true, `${command} must block in medium`);
+    assert(result.additionalContext.includes("verify_failed") && result.additionalContext.includes("needs a shell"), `${command} must be refused by verification`);
+    assert(result.additionalContext.includes("unverified_test_claim"), `${command} must not back the test claim`);
+  }
+});
+
 test("medium releases verified work next to an untracked nested repository", async () => {
   const cwd = repository();
   mkdirSync(join(cwd, "nested"));

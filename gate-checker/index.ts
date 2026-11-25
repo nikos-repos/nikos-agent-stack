@@ -20,7 +20,6 @@ import {
   isInside,
   normalizePath,
   parseDiffAdditions,
-  shellQuote,
   readSnapshot,
 } from "./predicates.js";
 import * as ledger from "./ledger.js";
@@ -389,16 +388,31 @@ function appendCommandTail(previous: Buffer, chunk: Buffer): Buffer {
   if (chunk.length >= COMMAND_OUTPUT_LIMIT) return Buffer.from(chunk.subarray(-COMMAND_OUTPUT_LIMIT));
   return Buffer.concat([previous.subarray(Math.max(0, previous.length + chunk.length - COMMAND_OUTPUT_LIMIT)), chunk]);
 }
+function parseGateCommand(command: string): { argv: string[] } | { refusal: string } {
+  const text = command.trim();
+  if (!text)
+    return { refusal: "gate commands run without a shell as one program with plain arguments; name a program, script, or package script." };
+
+  const argv = text.split(/\s+/);
+  const program = argv[0];
+  const token = program.slice(program.lastIndexOf("/") + 1) === "cd"
+    ? program
+    : argv.find((arg) => /[|&;<>()$`\\"'*~]/.test(arg));
+  const syntax = token ? JSON.stringify(token) : /[\r\n\u2028\u2029]/.test(text) ? "a line break" : null;
+  if (syntax)
+    return { refusal: `gate commands run without a shell as one program with plain arguments; ${syntax} needs a shell, so put those steps in a script or a package script and name it here.` };
+  return { argv };
+}
 /**
  * @cc [label:architecture] gate.command-process-boundary
- * Gate commands run in POSIX shell process groups; a timed-out group is killed and reaped before a decision returns.
+ * Gate commands run in detached POSIX process groups; a timed-out group is killed and reaped before a decision returns.
  * Output capture is capped at 64 KiB per stream, so verbosity cannot turn a successful exit into failure.
  */
-function runGateCommand(cwd: string, command: string): Promise<{ passed: boolean; stdout: string; output: string }> {
+function runGateCommand(cwd: string, argv: string[]): Promise<{ passed: boolean; stdout: string; output: string }> {
   const { promise, resolve } = Promise.withResolvers<{ passed: boolean; stdout: string; output: string }>();
   let child;
   try {
-    child = spawn(command, { cwd, shell: true, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    child = spawn(argv[0], argv.slice(1), { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
     resolve({ passed: false, stdout: "", output: String(error) });
     return promise;
@@ -428,10 +442,20 @@ function runGateCommand(cwd: string, command: string): Promise<{ passed: boolean
 }
 /**
  * @cc [label:security] gate.verify-request-root
- * The configured verify command is trusted to test the request's root; the gate does not check what it tests.
+ * The gate starts the configured program directly in the request's root, so its
+ * exit status is the program's own; no shell operator can redirect or mask it.
+ * The program may change directories or accept flags such as -C, so it is still
+ * trusted to test the request's root.
  */
 async function runVerifyGate(cwd: string, command: string): Promise<GateFailure | null> {
-  const result = await runGateCommand(cwd, command);
+  const parsed = parseGateCommand(command);
+  if ("refusal" in parsed)
+    return {
+      gate: "verify",
+      rule: "verify_failed",
+      detail: `configured verify command ${JSON.stringify(command)}: ${parsed.refusal}`,
+    };
+  const result = await runGateCommand(cwd, parsed.argv);
   if (result.passed) return null;
   return {
     gate: "verify",
@@ -462,9 +486,17 @@ function complexityOutput(output: string): string | null {
   return text.split("\n").slice(-20).join("\n");
 }
 async function runComplexityGate(cwd: string, command: string, changedFiles: Set<string>): Promise<GateFailure | null> {
-  const paths = [...changedFiles].sort();
-  if (!paths.length) return null;
-  const result = await runGateCommand(cwd, `${command} ${paths.map(shellQuote).join(" ")}`);
+  if (!changedFiles.size) return null;
+  const parsed = parseGateCommand(command);
+  if ("refusal" in parsed)
+    return {
+      gate: "risk",
+      rule: "complexity_failed",
+      severity: "warn",
+      detail: `configured complexity command ${JSON.stringify(command)}: ${parsed.refusal}`,
+    };
+  for (const path of [...changedFiles].sort()) parsed.argv.push(path);
+  const result = await runGateCommand(cwd, parsed.argv);
   const detail = complexityOutput(result.passed ? result.stdout : result.output);
   if (!result.passed)
     return {

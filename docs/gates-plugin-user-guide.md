@@ -293,9 +293,9 @@ source: [journal reducer](../gate-checker/journal.js), [journal lifecycle and pr
 | `subagent_manifest_mismatch` | a manifest lists a file outside the observed diff | correct the manifest or the work |
 | `subagent_fabricated_modification` | subagent prose claims a file changed outside the observed diff | verify and correct the report |
 | `subagent_unverified_test` | a referenced subagent claims tests passed but the parent gate did not verify the current tree | configure a verify command or do not repeat the claim |
-| `verify_failed` | the configured verification command exits nonzero, times out, or does not verify an unchanged tree | fix the failure; do not weaken the check or let it change the tree |
+| `verify_failed` | the configured verification command is refused, fails to start, exits nonzero, times out, or does not verify an unchanged tree | fix the failure; do not weaken the check or let it change the tree |
 | `no_test_run` | medium or high sees changed files without a configured verifier | configure a verify command |
-| `complexity_failed` | the configured complexity command failed on the changed paths | warning only |
+| `complexity_failed` | the configured complexity command was refused, failed, or reported findings on the changed paths | warning only |
 | `uncommitted_changes` | high mode finds tracked unstaged or staged changes | commit the logical unit or lower the engagement level |
 | `recovery_required` | the request journal is malformed, stale, policy-incompatible, or lacks a readable baseline snapshot blob | start a fresh request |
 | `scope_unavailable` | git is present but the repository scope or the commit state could not be read; a git failure in the request repository other than an absent repository or a missing first commit also lands here | repair the repository, then retry |
@@ -329,13 +329,18 @@ format:
 ```json
 {
   "level": "medium",
-  "verifyCmd": "bun test"
+  "verifyCmd": "bun test",
+  "complexityCmd": "bun run lint:complexity"
 }
 ```
 
-set `verifyCmd` to the verification command your project uses.
+set `verifyCmd` to the program and arguments that verify your project.
 
-set `complexityCmd` to the project complexity command. when a request changed files, the configured command runs against those paths and produces warning-only `complexity_failed` findings.
+set `complexityCmd` to the program and arguments that check complexity, such as the `lint:complexity` package script in the example. when a request changed files, the gate appends their paths and reports any `complexity_failed` findings as warnings.
+
+both commands name one program with plain arguments, started directly in the request's root without a shell. surrounding whitespace is ignored and runs of whitespace separate arguments. a blank value does not configure a command. the gate refuses a program named `cd` (including a path ending in `/cd`), embedded line breaks, and tokens containing `|`, `&`, `;`, `<`, `>`, `(`, `)`, `$`, `` ` ``, `\`, `"`, `'`, `*`, or `~`.
+
+put compound steps or arguments that need shell quoting in an executable script or package script and name it in the configuration. an environment-assignment prefix such as `CI=1 bun test` tries to start `CI=1` as a program and fails; set the variable in the environment or in the script instead. a program that needs a shell wrapper to start, such as a Windows `.cmd` shim, cannot be used as the gate command.
 
 ### configuration precedence
 
@@ -495,14 +500,14 @@ when verification is enabled and a command is configured, the extension runs it 
 
 behavior:
 
-- execution: asynchronous, in a detached shell process group.
+- execution: the configured program starts directly, without a shell, in a detached process group. the program is still trusted to test the request's root; it can change directories or take arguments such as `-C`.
 - timeout: 15 minutes; kills the whole process group and waits for it to close.
 - output capture: the last 64 kib per stream; large successful output does not fail verification.
 - standard input: closed.
-- nonzero exit or timeout produces `verify_failed` with the last 20 output lines. a successful exit does not count if the tree fingerprint differs before and after the run.
+- an invalid command produces `verify_failed` with a refusal reason before any process starts. a spawn error, nonzero exit, or timeout produces `verify_failed` with error or output details (up to the last 20 lines). a successful exit does not count if the tree fingerprint differs before and after the run.
 - only passing results at an unchanged tree are cached, within the same request.
 - the cache key changes with the git tree state, including untracked status, or with watched-file content in no-git mode.
-- failed results always run again after a continuation.
+- failures are not cached; the command is checked again after a continuation.
 - only a passing gate-run verification at the current tree backs a “tests passed” claim. a manual test run does not count.
 
 the plugin does not guess a default test command. when medium or high sees changed files and no `verifyCmd` (or `OMP_VERIFY_CMD`), it emits blocking `no_test_run`.
@@ -511,9 +516,9 @@ source: [verification execution and cache](../gate-checker/index.ts), [level dis
 
 ## complexity command behavior
 
-when changed files exist and a complexity command is configured, the extension appends every changed path as a shell-quoted argument and runs the command in the repository root, or the current working directory in no-git mode.
+when changed files exist and a complexity command is configured, the extension appends each changed path verbatim as a separate argument and starts the program directly in the repository root, or the current working directory in no-git mode. shell-syntax restrictions apply only to the configured command, not to the paths. the gate does not insert an option separator; if the program supports `--`, put it at the end of `complexityCmd` to keep paths starting with `-` from being parsed as options.
 
-the command runs asynchronously in a detached shell process group, with the same 15-minute group-killing timeout, last 64 kib captured per stream, and closed standard input as verification. a json array of linter reports in the captured output is reduced to its messages; other output uses the last 20 lines. reported findings, a nonzero exit, a timeout, or an execution error produce warning-only `complexity_failed`. the complexity command never forces a continuation at any engagement level.
+the command runs asynchronously in a detached process group, with the same 15-minute group-killing timeout, last 64 kib captured per stream, and closed standard input as verification. a json array of linter reports in the captured output is reduced to its messages; other output uses the last 20 lines. a refused command, reported findings, a nonzero exit, a timeout, or an execution error produce warning-only `complexity_failed`. the complexity command never forces a continuation at any engagement level.
 
 source: [complexity execution and output parsing](../gate-checker/index.ts), [level policy](../gate-checker/config.js)
 
