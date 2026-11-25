@@ -2,6 +2,8 @@ node_modules/
 *.log
 .env
 .env.*
+# the test launch environment holds no secrets (test-workspace.ts)
+!.env.test
 docs/factory-workflow-anti-mutation-controls-plan.md
 docs/factory-workflow-anti-mutation-controls-plan-hardened.md
 
