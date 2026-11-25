@@ -230,6 +230,27 @@ export function extractManifest(text) {
   return literal === null ? manifestFromJson(text) : literal;
 }
 
+const COMMIT_BOUNDARY_RE =
+  /(?:^|[;&|(\n`{])\s*(?:command\s+|\w+=\S*\s+)*git(?:\s+(?:-[Cc]\s+(?:'[^']*'|"[^"]*"|[^\s'"]\S*)|--?[\w-]+(?:=(?:'[^']*'|"[^"]*"|[^\s'"]\S*))?))*\s+commit\b(?![-_])/;
+
+/**
+ * @cc [label:security] gate.raw-commit
+ * This pattern matches `git commit`, including `--amend`, at the start of the text or after
+ * `;`, `&`, `|`, `(`, `{`, a backtick or a newline. Before `git` it allows `command` and
+ * `VAR=value` prefixes; between `git` and `commit` it allows `-C <value>`, `-c <value>`,
+ * and long or short options written as one word (`--name` or `--name=value`).
+ * It also matches text that merely mentions such a command at a boundary inside quotes or a
+ * here-document. That over-match is accepted because a wrong block costs one rephrase while a
+ * miss lets a raw commit through. Known misses are a commit after a shell keyword such as `then`
+ * or `do`, a long option with a separate value such as `--git-dir .git`, other prefixes such as
+ * `env` or `sudo`, aliases, wrapper scripts, and command names produced by expansion.
+ * @param {unknown} command
+ * @returns {boolean}
+ */
+export function rawCommitIn(command) {
+  return typeof command === "string" && COMMIT_BOUNDARY_RE.test(command);
+}
+
 export const COMMIT_CLEAN_CMD = "git status --porcelain --untracked-files=no";
 export function hashContent(content) {
   return createHash("sha256").update(content).digest("hex").slice(0, 16);
