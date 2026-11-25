@@ -249,7 +249,7 @@ export function createMutationLease(
       const record = status.record;
       if (status.status !== "held" || status.stale !== true || !record || record.session_file !== sessionFile) return;
       gate.record("lease_heartbeat_stale", { ...leasefields(record), reason, ts: Date.now() });
-      const released = releasestalelease(record, { cwd: repoRoot });
+      const released = releasestalelease(record);
       gate.record("lease_released", { ...leasefields(record), reason, released });
       if (released) gate.record("lease_recovered", { ...leasefields(record), reason, ts: Date.now() });
     } catch (error) {
@@ -384,7 +384,7 @@ export function createMutationLease(
       const status: LeaseStatus = inspectlease({ cwd });
       const record = status.record;
       if (status.status === "held" && record?.owner_id === leaseOwnerId) {
-        const released = releaselease(record, { cwd });
+        const released = releaselease(record);
         if (!released) {
           context.ui.notify("cannot disable mutation lease: current lease could not be released", "error");
           return;

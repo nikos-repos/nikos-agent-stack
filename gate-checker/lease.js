@@ -11,8 +11,8 @@ import { isRecord, isText, nonempty, parseJsonObject, shellQuote } from "./predi
 const poll_interval_ms = 50;
 const poll_jitter_ms = 5;
 const default_acquisition_wait_ms = 5_000;
-const default_stale_heartbeat_ms = 30_000;
-const default_dead_pid_grace_ms = 2_000;
+const stale_heartbeat_ms = 30_000;
+const dead_pid_grace_ms = 2_000;
 
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -31,13 +31,7 @@ function optionsOf(input) {
 function optionNumber(options, name, fallback) {
   return Number.isFinite(options[name]) ? Number(options[name]) : fallback;
 }
-// `now` is the test clock; production reads Date.now().
-function nowOf(options) {
-  return Number.isFinite(options.now) ? Number(options.now) : Date.now();
-}
-const staleMs = (options) => Math.max(0, optionNumber(options, "stale_heartbeat_ms", default_stale_heartbeat_ms));
 const waitMs = (options) => Math.max(0, optionNumber(options, "acquisition_wait_ms", default_acquisition_wait_ms));
-const deadGraceMs = (options) => Math.max(0, optionNumber(options, "dead_pid_grace_ms", default_dead_pid_grace_ms));
 function nextDelay() {
   return Math.max(1, Math.round(poll_interval_ms + (Math.random() * 2 - 1) * poll_jitter_ms));
 }
@@ -147,7 +141,7 @@ export function inspectlease(input = {}) {
   const options = optionsOf(input);
   const scope = options.scope || identity(options.cwd || ".");
   const paths = leasePaths(scope);
-  const now = nowOf(options);
+  const now = Date.now();
   const base = { status: "free", stale: false, record: null, reason: null, data_path: paths.data_path, age_ms: null, heartbeat_age_ms: null, pid_alive: false };
   let directory = false;
   try { directory = statSync(paths.path).isDirectory(); }
@@ -159,7 +153,7 @@ export function inspectlease(input = {}) {
     if (!validClaim(record)) return { ...base, status: "initializing", record };
     const age_ms = Math.max(0, now - record.claimed_at);
     const pid_alive = processAlive(record.pid);
-    return { ...base, status: "initializing", record, age_ms, pid_alive, stale: age_ms >= deadGraceMs(options) && !pid_alive };
+    return { ...base, status: "initializing", record, age_ms, pid_alive, stale: age_ms >= dead_pid_grace_ms && !pid_alive };
   }
   if (stored.kind !== "v2" || !scopeEquals(stored.record, scope, paths)) {
     const reason = stored.kind === "v2" ? "lease record repository identity does not match its directory" : stored.validation?.reason ?? null;
@@ -167,7 +161,7 @@ export function inspectlease(input = {}) {
   }
   const record = stored.record;
   const heartbeat_age_ms = Math.max(0, now - record.heartbeat_at);
-  return { ...base, status: "held", record, age_ms: Math.max(0, now - record.acquired_at), heartbeat_age_ms, pid_alive: processAlive(record.pid), stale: heartbeat_age_ms >= staleMs(options) };
+  return { ...base, status: "held", record, age_ms: Math.max(0, now - record.acquired_at), heartbeat_age_ms, pid_alive: processAlive(record.pid), stale: heartbeat_age_ms >= stale_heartbeat_ms };
 }
 function nextFence(parent, key, token) {
   const path = join(parent, `${key}.fence`);
@@ -215,7 +209,7 @@ function removeLeaseDirectory(path) {
   return true;
 }
 function acquireRecord(options, scope, paths, now, initialization) {
-  const claimed = claimInitialization(initialization, paths, options);
+  const claimed = claimInitialization(initialization, paths);
   if (!claimed) return null;
   try {
     const current = readClaim(paths.initialization_path);
@@ -242,7 +236,7 @@ function tryacquirelease(input = {}) {
   const scope = options.scope || identity(options.cwd || ".");
   const paths = leasePaths(scope);
   operationMetadata(options);
-  const now = nowOf(options);
+  const now = Date.now();
   mkdirSync(paths.parent, { recursive: true });
   const initialization = publishInitialization(paths, now);
   if (!initialization) return conflictResult(inspectlease({ ...options, scope }), options.cwd);
@@ -257,11 +251,11 @@ function tryacquirelease(input = {}) {
   }
   return conflictResult(inspectlease({ ...options, scope }), options.cwd);
 }
-function recoverable(status, scope, options) {
+function recoverable(status, scope) {
   if (!status.stale || !status.record) return false;
   return status.status === "initializing"
-    ? reclaimInitialization(status.record, scope, options)
-    : releasestalelease(status.record, { ...options, scope });
+    ? reclaimInitialization(status.record, scope)
+    : releasestalelease(status.record);
 }
 export async function acquirelease(input = {}) {
   const options = optionsOf(input);
@@ -275,7 +269,7 @@ export async function acquirelease(input = {}) {
     const result = tryacquirelease({ ...options, scope });
     if (result.acquired) return { ...result, recovered: recovered || result.recovered };
     if (result.status === "malformed") return { ...result, waited_ms: waited() };
-    if (recoverable(result, scope, options)) { recovered = true; continue; }
+    if (recoverable(result, scope)) { recovered = true; continue; }
     const remaining = deadline - performance.now();
     if (remaining <= 0) return conflictResult(result, options.cwd, waited(), true);
     await sleep(Math.min(nextDelay(), remaining));
@@ -333,10 +327,10 @@ function candidateFiles(claimsPath) {
     .filter((claim) => validClaim(claim.record));
 }
 
-function reclaimableClaim(record, now, options) {
+function reclaimableClaim(record, now) {
   if (!validClaim(record)) return false;
   const age = Math.max(0, now - record.claimed_at);
-  return age >= deadGraceMs(options) && !processAlive(record.pid);
+  return age >= dead_pid_grace_ms && !processAlive(record.pid);
 }
 
 function claimOwned(claim) {
@@ -358,25 +352,25 @@ function releaseClaim(claim) {
   return released;
 }
 
-function reclaimDeadClaim(claim, now, options) {
+function reclaimDeadClaim(claim, now) {
   const current = readClaim(claim.claimPath);
   if (!current) return true;
-  if (!sameClaim(current, claim.record) || !reclaimableClaim(current, now, options)) {
+  if (!sameClaim(current, claim.record) || !reclaimableClaim(current, now)) {
     return false;
   }
   const reread = readClaim(claim.claimPath);
   if (!reread) return true;
-  if (!sameClaim(reread, current) || !reclaimableClaim(reread, now, options)) {
+  if (!sameClaim(reread, current) || !reclaimableClaim(reread, now)) {
     return false;
   }
   rmSync(claim.claimPath, { force: true });
   return true;
 }
 
-function reclaimDeadWinner(claim, winner, now, options) {
-  if (!reclaimableClaim(winner, now, options)) return false;
+function reclaimDeadWinner(claim, winner, now) {
+  if (!reclaimableClaim(winner, now)) return false;
   const reread = readClaim(claim.winnerPath);
-  if (!sameClaim(reread, winner) || !reclaimableClaim(reread, now, options)) {
+  if (!sameClaim(reread, winner) || !reclaimableClaim(reread, now)) {
     return false;
   }
   rmSync(claim.winnerPath, { force: true });
@@ -384,26 +378,26 @@ function reclaimDeadWinner(claim, winner, now, options) {
     claimPath: join(claim.claimsPath, winner.token),
     record: winner,
   };
-  reclaimDeadClaim(candidate, now, options);
+  reclaimDeadClaim(candidate, now);
   return true;
 }
 
-function cleanDeadCandidates(claim, now, options) {
+function cleanDeadCandidates(claim, now) {
   for (const contender of candidateFiles(claim.claimsPath)) {
     if (contender.claimPath === claim.claimPath) continue;
-    if (reclaimableClaim(contender.record, now, options)) {
-      reclaimDeadClaim(contender, now, options);
+    if (reclaimableClaim(contender.record, now)) {
+      reclaimDeadClaim(contender, now);
     }
   }
 }
 
-function electClaim(claim, now, options) {
+function electClaim(claim, now) {
   claim.winnerPath = join(claim.claimsPath, ".winner");
   for (; ;) {
     try {
       linkSync(claim.claimPath, claim.winnerPath);
       claim.won = true;
-      cleanDeadCandidates(claim, now, options);
+      cleanDeadCandidates(claim, now);
       return claimOwned(claim);
     } catch (error) {
       const code = String(error?.code ?? "").toLowerCase();
@@ -415,7 +409,7 @@ function electClaim(claim, now, options) {
       claim.won = true;
       return claimOwned(claim);
     }
-    if (!winner || !reclaimDeadWinner(claim, winner, now, options)) return false;
+    if (!winner || !reclaimDeadWinner(claim, winner, now)) return false;
   }
 }
 
@@ -427,16 +421,16 @@ function rereadClaimedLease(claim, expected) {
 }
 
 // publish a claim, win the election, then verify the guarded state; the verified value rides on the claim.
-function claimWith(dataPath, options, verify) {
+function claimWith(dataPath, verify) {
   const claimsPath = `${dataPath}.claims`;
   for (; ;) {
-    const claimedAt = nowOf(options);
+    const claimedAt = Date.now();
     const published = publishClaim(claimsPath, randomUUID(), claimedAt);
     if (published === false) return null;
     if (published === null) continue;
     const claim = { dataPath, claimsPath, claimPath: published.claimPath, record: published.record };
     try {
-      const current = electClaim(claim, claimedAt, options) ? verify(claim) : null;
+      const current = electClaim(claim, claimedAt) ? verify(claim) : null;
       if (!current) {
         releaseClaim(claim);
         return null;
@@ -449,32 +443,32 @@ function claimWith(dataPath, options, verify) {
   }
 }
 
-function claimCurrentLease(lease, options) {
+function claimCurrentLease(lease) {
   if (!isRecord(lease) || lease.acquired !== true || !nonempty(lease.path)) return null;
-  return claimWith(join(lease.path, "lease.json"), options, (claim) => rereadClaimedLease(claim, lease));
+  return claimWith(join(lease.path, "lease.json"), (claim) => rereadClaimedLease(claim, lease));
 }
 
-function claimInitialization(expected, paths, options) {
+function claimInitialization(expected, paths) {
   if (!validClaim(expected)) return null;
-  return claimWith(paths.data_path, options, () => {
+  return claimWith(paths.data_path, () => {
     const current = readClaim(paths.initialization_path);
     return readRecord(paths.data_path).kind === "missing" && sameClaim(current, expected) ? current : null;
   });
 }
 
-function reclaimInitialization(expected, scope, options) {
+function reclaimInitialization(expected, scope) {
   const paths = leasePaths(scope);
-  const claimed = claimInitialization(expected, paths, options);
+  const claimed = claimInitialization(expected, paths);
   if (!claimed) return false;
   try {
     const current = readClaim(paths.initialization_path);
     const stored = readRecord(paths.data_path);
-    const now = nowOf(options);
+    const now = Date.now();
     const age = Math.max(0, now - current.claimed_at);
     if (!claimOwned(claimed)
       || stored.kind !== "missing"
       || !sameClaim(current, claimed.current)
-      || age < deadGraceMs(options)
+      || age < dead_pid_grace_ms
       || processAlive(current.pid)) return false;
     return removeLeaseDirectory(paths.path);
   } finally {
@@ -482,8 +476,8 @@ function reclaimInitialization(expected, scope, options) {
   }
 }
 
-export function releaselease(lease, input = {}) {
-  const claimed = claimCurrentLease(lease, optionsOf(input));
+export function releaselease(lease) {
+  const claimed = claimCurrentLease(lease);
   if (!claimed) return false;
   try {
     const current = rereadClaimedLease(claimed, lease);
@@ -494,24 +488,13 @@ export function releaselease(lease, input = {}) {
   }
 }
 
-export function releasestalelease(input = {}, timing = {}) {
-  let lease;
-  let options;
-  if (isRecord(input) && input.acquired === true && input.path) {
-    lease = input;
-    options = optionsOf(timing);
-  } else {
-    options = optionsOf(input);
-    const status = inspectlease(options);
-    if (status.status !== "held" || status.stale !== true || !status.record) return false;
-    lease = status.record;
-  }
-  const claimed = claimCurrentLease(lease, options);
+export function releasestalelease(lease) {
+  const claimed = claimCurrentLease(lease);
   if (!claimed) return false;
   try {
     const current = rereadClaimedLease(claimed, lease);
     if (!current) return false;
-    if (Math.max(0, nowOf(options) - current.heartbeat_at) < staleMs(options)) return false;
+    if (Math.max(0, Date.now() - current.heartbeat_at) < stale_heartbeat_ms) return false;
     return removeLeaseDirectory(current.path);
   } finally {
     releaseClaim(claimed);

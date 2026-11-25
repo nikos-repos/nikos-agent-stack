@@ -4,6 +4,7 @@
 
 ### removed
 
+- the test suite: every `*.test.ts` file and the `test` script are gone. `bun run check` runs typecheck and lint. hooks kept only for tests are gone too: the lease's `now`, `stale_heartbeat_ms` and `dead_pid_grace_ms` options, the second argument of `releaselease` and `releasestalelease`, and the `omnipotence` cli's `runcli` options and path overrides.
 - gates (breaking): `/gates-engage`, `/gates-disable` and `/gates-lease` are gone; use `/gates` (see changed).
 - gates (breaking): the `missing_interrogation` rule and the `interrogate` tool are gone. a new file, rename or dependency change no longer requires an interrogate call, and the `completion` family now holds `forbidden_marker` and `no-absolute-home-path`.
 - omp-orca observer (breaking): the extension, its `/observer` commands, the viewer and its user guide are gone; an omp update made it redundant. run `/observer revoke all` in any session that is still publishing, then restart omp. the routing paragraph it injected into every session ("use native task to create subagents; orca orchestration only when asked") is no longer sent.

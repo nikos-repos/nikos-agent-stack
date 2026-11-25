@@ -184,7 +184,7 @@ function leaserelease(args) {
   const record = status.record;
   if (staleonly) {
     if (status.stale !== true) { console.error("lease release: stale-only refused; heartbeat is fresh"); console.error(formatleasestatus(status, { cwd })); return 1; }
-    if (!releasestalelease(record, { cwd })) { console.error("lease release: stale-only refused; holder changed"); console.error(formatleasestatus(inspectlease({ cwd }), { cwd })); return 1; }
+    if (!releasestalelease(record)) { console.error("lease release: stale-only refused; holder changed"); console.error(formatleasestatus(inspectlease({ cwd }), { cwd })); return 1; }
     appendmanualrelease(record, "stale-only", "stale heartbeat");
     console.log("lease release: released stale lease");
     return 0;
@@ -192,7 +192,7 @@ function leaserelease(args) {
   if (record.owner_id !== args["owner-id"] || record.tool_call_id !== args["tool-call-id"]) {
     console.error("lease release: force refused; identity mismatch"); console.error(formatleasestatus(status, { cwd })); return 1;
   }
-  if (!releaselease(record, { cwd })) { console.error("lease release: force refused; holder changed"); console.error(formatleasestatus(inspectlease({ cwd }), { cwd })); return 1; }
+  if (!releaselease(record)) { console.error("lease release: force refused; holder changed"); console.error(formatleasestatus(inspectlease({ cwd }), { cwd })); return 1; }
   appendmanualrelease(record, "force", args.reason.trim());
   console.log("lease release: released lease");
   return 0;

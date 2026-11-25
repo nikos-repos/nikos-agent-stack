@@ -64,9 +64,6 @@ function leaseretrydelays(): () => number {
 	};
 }
 
-export function nextsleepdelay(deadline: number, current = Date.now()): number {
-	return Math.min(maximumtimerdelay, Math.max(0, deadline - current));
-}
 const resultparameters = {
 	type: "object",
 	additionalProperties: false,
@@ -264,7 +261,7 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 		}
 		const deadline = Date.parse(until);
 		const leaseretrydelay = leaseretrydelays();
-		const arm = (delay = nextsleepdelay(deadline)): void => {
+		const arm = (delay = Math.min(maximumtimerdelay, Math.max(0, deadline - Date.now()))): void => {
 			if (closed || ownersessionid !== activesessionid) return;
 			const timer = setTimeout(() => {
 				const current = sleeptimers.get(effect.id);

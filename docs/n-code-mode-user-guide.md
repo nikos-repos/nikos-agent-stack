@@ -13,7 +13,7 @@ it ships six parts:
 | checker | `n-code-mode/ncm.ts` | `ncm check` validates `@cc` blocks; `ncm list` shows governing contracts; `ncm ledger` lists ceilings |
 | Claude Code hooks | `n-code-mode/hooks/hooks.json`, `turn-start.ts`, and `stop.ts` | record the turn's starting commit and block a stop when changed files contain contract findings |
 | review skill | `n-code-mode/skills/review/SKILL.md` | separate Claude Code pass over a diff or path: deletions, contract violations, contracts to kill, and the ledger |
-| contracts | `n-code-mode/ncm.ts`, `ncm.test.ts`, `index.ts`, `hooks/stop.ts` | the plugin's own `@cc` contracts, checked by its own test |
+| contracts | `n-code-mode/ncm.ts`, `index.ts`, `hooks/stop.ts` | the plugin's own `@cc` contracts, checked by `ncm check` |
 
 The OMP extension injects doctrine, offers a read-only `ncm` tool, and appends edit/write notices; the Claude Code plugin registers `UserPromptSubmit` and `Stop` hooks instead. Claude Code loads the same doctrine from manually wired user memory. both hosts carry the same text. the review skill is Claude Code only.
 

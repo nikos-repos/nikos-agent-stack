@@ -19,14 +19,6 @@ import { publicmodes } from "./processes.ts";
 import { mergepatch, profileservice } from "./profiles.ts";
 import { orchestrationstore } from "./store.ts";
 
-export interface clioptions {
-	dbpath?: string;
-	blueprintroot?: string;
-	cwd?: string;
-	stdout?: (text: string) => void;
-	stderr?: (text: string) => void;
-}
-
 class clierror extends Error {
 	readonly exitcode: number;
 	readonly code: string;
@@ -133,15 +125,15 @@ function resultcode(result: advanceresult): number {
 	return result.status === "blocked" ? 3 : 0;
 }
 
-export async function runcli(argv: readonly string[], options: clioptions = {}): Promise<number> {
+async function runcli(argv: readonly string[]): Promise<number> {
 	const args = [...argv];
 	const json = pullboolean(args, "--json");
 	const dryrun = pullboolean(args, "--dry-run");
-	const stdout = options.stdout ?? ((text: string) => process.stdout.write(text));
-	const stderr = options.stderr ?? ((text: string) => process.stderr.write(text));
-	const cwd = resolve(options.cwd ?? process.cwd());
-	const dbpath = omnipotencedbpath(options.dbpath);
-	const blueprintroot = omnipotenceblueprintroot(options.blueprintroot);
+	const stdout = (text: string) => process.stdout.write(text);
+	const stderr = (text: string) => process.stderr.write(text);
+	const cwd = process.cwd();
+	const dbpath = omnipotencedbpath();
+	const blueprintroot = omnipotenceblueprintroot();
 
 	if (pullboolean(args, "--help") || args.length === 0) {
 		stdout(`${usage}\n`);

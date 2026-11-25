@@ -3,12 +3,12 @@ import { join, resolve } from "node:path";
 
 const statedirectory = ".omp/nikos-agent-stack";
 
-export function omnipotencedbpath(override?: string): string {
-	return resolve(override ?? process.env.OMNIPOTENCE_DB ?? join(homedir(), statedirectory, "omnipotence.sqlite"));
+export function omnipotencedbpath(): string {
+	return resolve(process.env.OMNIPOTENCE_DB ?? join(homedir(), statedirectory, "omnipotence.sqlite"));
 }
 
-export function omnipotenceblueprintroot(override?: string): string {
-	return resolve(override ?? process.env.OMNIPOTENCE_BLUEPRINTS ?? join(homedir(), statedirectory, "blueprints"));
+export function omnipotenceblueprintroot(): string {
+	return resolve(process.env.OMNIPOTENCE_BLUEPRINTS ?? join(homedir(), statedirectory, "blueprints"));
 }
 
 export type jsonprimitive = string | number | boolean | null;
@@ -248,7 +248,7 @@ export function assertvalid(schema: jsonschema, value: unknown, path = "value"):
 	if (first) throw new TypeError(`${first.path}: ${first.message}`);
 }
 
-export function assertschema(value: unknown, path = "schema"): asserts value is jsonschema {
+function assertschema(value: unknown, path = "schema"): asserts value is jsonschema {
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
 		throw new TypeError(`${path}: expected schema`);
 	}
