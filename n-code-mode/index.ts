@@ -5,6 +5,11 @@ import { admit, runcli } from "./ncm.ts";
 
 const doctrine = readFileSync(new URL("./doctrine.md", import.meta.url), "utf8").trimEnd();
 
+function reasonSuffix(text: string): string {
+	const reason = text.trim().replace(/[\r\n]+/g, " ");
+	return reason ? `: ${reason}` : "";
+}
+
 /** install contract tooling and session-scoped edit notices on the host. */
 export default function nCodeMode(pi: ExtensionAPI): void {
 	const surfaced = new Set<string>();
@@ -41,7 +46,8 @@ export default function nCodeMode(pi: ExtensionAPI): void {
 	// @cc [label:product] edit-notice
 	// after a successful edit or write, append ncm findings and, once per session per file,
 	// its governing contracts. each factory owns its notices, including in-process subagents.
-	// append nothing when both are empty and the scan succeeded; report a scan failure instead of treating it as clean.
+	// append nothing when there are no findings or new contracts, unless the scan or listing failed.
+	// include the reason for either failure when the CLI provides one.
 	pi.on("tool_result", async (event, context) => {
 		if (event.isError || (event.toolName !== "edit" && event.toolName !== "write")) return;
 		const details = event.toolName === "edit"
@@ -61,15 +67,20 @@ export default function nCodeMode(pi: ExtensionAPI): void {
 		for (const file of files) {
 			if (!existsSync(file)) continue;
 			const checkLines: string[] = [];
-			const status = await runcli(["check", file], (text) => { checkLines.push(text); }, () => { });
+			let checkReason = "";
+			const status = await runcli(["check", file], (text) => { checkLines.push(text); }, (text) => { checkReason = text; });
 			if (status === 2) {
-				notices.push(`ncm could not scan ${relative(context.cwd, file) || "."}`);
+				notices.push(`ncm could not scan ${relative(context.cwd, file) || "."}${reasonSuffix(checkReason)}`);
 				continue;
 			}
 			if (status === 1) findings.push(...checkLines.slice(0, -1));
 			if (surfaced.has(file)) continue;
 			const listLines: string[] = [];
-			if (await runcli(["list", file], (text) => { listLines.push(text); }, () => { }) !== 0) continue;
+			let listReason = "";
+			if (await runcli(["list", file], (text) => { listLines.push(text); }, (text) => { listReason = text; }) !== 0) {
+				notices.push(`ncm could not list contracts for ${relative(context.cwd, file) || "."}${reasonSuffix(listReason)}`);
+				continue;
+			}
 			surfaced.add(file);
 			if (listLines.length > 1) notices.push(`contracts that govern ${relative(context.cwd, file) || "."}:\n${listLines.slice(0, -1).join("\n")}`);
 		}

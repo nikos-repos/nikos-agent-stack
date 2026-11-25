@@ -27,7 +27,7 @@ For the published package, install the OMP extension:
 omp plugin install nikos-agent-stack@3.0.0
 ```
 
-Start a new OMP session after installing or updating. `n-code-mode/index.ts` activates automatically at `before_agent_start`; it appends the whole doctrine to OMP's native `systemPrompt: string[]`, registers the `ncm` tool, and appends findings plus governing contracts to successful edit/write results. if a check cannot scan an edited file, the notice reports the failed scan instead. governing contracts appear once per session per file; each extension factory owns its notice history, including in-process subagents, and session start/switch/branch clears it. there is no separate activation command.
+Start a new OMP session after installing or updating. `n-code-mode/index.ts` activates automatically at `before_agent_start`; it appends the whole doctrine to OMP's native `systemPrompt: string[]`, registers the `ncm` tool, and appends findings plus governing contracts to successful edit/write results. if the scan or contract listing fails, the notice includes the reason on one line. governing contracts appear once per session per file; each extension factory owns its notice history, including in-process subagents, and session start/switch/branch clears it. there is no separate activation command.
 
 For a local checkout, from the repository root use `omp plugin link .` instead. the same link makes the extension available to the next OMP session.
 
@@ -60,11 +60,11 @@ claude --plugin-dir ./n-code-mode
 
 `claude plugin validate n-code-mode` checks the marketplace manifest; `claude plugin validate n-code-mode/.claude-plugin/plugin.json` checks the plugin manifest.
 
-the plugin's `UserPromptSubmit` hook records the repository's current commit for this session in the OS temp directory before Claude processes the prompt. if there is no commit yet, it records that instead. it does nothing outside git and reports other failures without blocking the prompt.
+the plugin's `UserPromptSubmit` hook records the repository's current commit for this session in the OS temp directory before Claude processes the prompt. if there is no commit yet, it records that instead. it does nothing outside a Git work tree (including inside `.git` or in a bare repository) and reports other failures without blocking the prompt.
 
 the `Stop` hook checks tracked files that differ from that starting commit, including changes committed during the turn, plus untracked, unignored files. if the turn started before the first commit, it compares against an empty tree. if no baseline is recorded, it falls back to checking staged and unstaged changes against HEAD and untracked, unignored files, excluding commits already in HEAD.
 
-findings, a failed git listing (including an unavailable starting commit), or file inspection/scan failures make `Stop` exit 2 so Claude keeps working; only files that vanished are skipped on inspection failure. input it cannot read as JSON makes it exit 1, which Claude Code shows as a non-blocking hook error. it blocks at most once per stop cycle. `bun` must be on PATH.
+`Stop` also exits 0 outside a Git work tree. findings, a failed repository lookup or Git listing (including an unavailable starting commit), or file inspection/scan failures make `Stop` exit 2 so Claude keeps working; only files that vanished are skipped on inspection failure. input it cannot read as JSON makes it exit 1, which Claude Code shows as a non-blocking hook error. it blocks at most once per stop cycle. `bun` must be on PATH.
 
 ## Claude Code doctrine wiring
 
