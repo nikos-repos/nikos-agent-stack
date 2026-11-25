@@ -5,12 +5,23 @@
 ### removed
 
 - omp-orca observer (breaking): the extension, its `/observer` commands, the viewer and its user guide are gone; an omp update made it redundant. run `/observer revoke all` in any session that is still publishing, then restart omp. the routing paragraph it injected into every session ("use native task to create subagents; orca orchestration only when asked") is no longer sent.
+- gates (breaking): `verifyCmd` and `OMP_VERIFY_CMD` are no longer read. the verify command is stored per repository in the config's `verify` map, keyed by git common dir; set it with `/gates-verify <command>` in each repository.
+
+### added
+
+- gates: `/gates-verify` shows, sets or clears the verify command for the session's repository. a level change keeps other repositories' entries.
+- gates: `nikos-gates replay <rule>` judges a rule against recorded transcript cases with the gate's own function and prints caught, allowed, missed, wrongly blocked and unevaluable. a record is written only when every case matched and the run held both a catch and an allow. predicates exist for `raw_commit` and `ncm_admit`.
+- gates: every ledger row carries `request_id` and `session_id`; lease rows keep the holder's ids as `holder_request_id` and `holder_session_id`. each gate verify run writes one receipt (`verify_id`, root, tree key, command, outcome) to the journal and the ledger.
 
 ### changed
 
 - gates: the worktree mutation lease now covers only `edit`, `write`, and `bash` commands that run `rm`, `rmdir`, `unlink`, or `mv` (including `git rm`, `git mv`, and `sh -c 'rm …'`). other `bash` calls run unleased, which removes the source of nearly every lease timeout between agents in one repo. the lease drops at each call's `tool_execution_end`, so denied, blocked, skipped, and backgrounded calls release it too. nothing renews it: it goes stale 30 s after the turn's first leased call, approval prompts included, so a crashed holder stops blocking after 30 s.
 - n-code-mode (breaking for agents): the `ncm` tool now requires `paths` for every command. `{"command":"check"}` and `{"command":"check","path":"x"}` are refused with a JSON example; use `["."]` for the current directory. before, a missing or misspelled `paths` silently scanned the working directory and reported clean for a target that was never checked. `check` and `ledger` accept several paths and print one result line per target; exit 2 when any target could not be scanned. the standalone `ncm check` cli still defaults to the current directory. caller paths are passed to git as literal pathspecs, an unreadable file is a scan error instead of "no contracts", and the edit notice says `ncm could not scan <file>` instead of staying silent.
 - gates: the risk audit reports binary changes as one `risk.binary` finding with a file count instead of one finding per path, and adds the advisory `risk.oracle_changed` when a request changes an existing test's expectations together with non-test code.
+- gates (breaking): at `medium` and `high`, a rule family blocks only when every rule in it has a current replay record; otherwise its findings warn. no stop-blocking family has a replay predicate yet, so those levels warn until one exists. `/gates-engage` lists the unproven families.
+- gates: a stop with findings that do not block no longer shows "gates passed"; the status names the unsettled or released findings.
+- gates: the raw-commit block also catches `--amend` and a commit on a later line of a multi-line command. commit text inside a quoted here-document read by a non-shell program is no longer blocked.
+- gates: the home-path check runs on every stop with added lines, not only after the native rule fired. a session switch (`/new`, resume) restores or clears the open request.
 - omnipotence (breaking): `/factory` needs an explicit target: a plan file, a folder that holds `.factory/state.json`, or `--idea <text>`. a bare `/factory` and a bare idea are refused with the three forms; it no longer guesses from the working directory.
 - omnipotence: a failed root-lease release now reaches the caller instead of being swallowed after two attempts. when the operation failed too, both errors arrive together. a sleep effect that committed before the failed release is logged and the run is not blocked.
 - omnipotence: blueprints install to `<name>/<version>/<content hash>`, so changed content loads without restarting omp. records installed under the old `<name>/<version>` layout still load. a second installer of the same name and version with different content is refused with `content changed`.
