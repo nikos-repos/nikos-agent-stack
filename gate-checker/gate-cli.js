@@ -7,6 +7,7 @@ import { frustrationPath, readRecords } from "./frustrations.js";
 import { resolvescope } from "./scope.js";
 import { auditscope } from "./risks.js";
 import { formatleasestatus, inspectlease, leasefields, releaselease, releasestalelease } from "./lease.js";
+import { replay } from "./replay.js";
 
 const booleanFlags = new Set(["json", "stale-only", "force"]);
 function parseArgs(argv) {
@@ -204,6 +205,15 @@ function lease(subcommand, args) {
   leaseusage();
   return 2;
 }
+function replayCommand([rule, ...options], args) {
+  if (!/^\w[\w-]*$/.test(rule ?? "") ||
+    (options.length && (!nonempty(args.cases) || Object.keys(args).length !== 1 ||
+      options.length !== (options[0] === "--cases" ? 2 : 1)))) {
+    console.error("usage: nikos-gates replay <rule> [--cases <file>]");
+    return 2;
+  }
+  return replay(rule, args.cases);
+}
 const [, , command, ...rest] = process.argv;
 let args;
 try {
@@ -217,8 +227,9 @@ if (command === "cutover") code = cutover(args);
 else if (command === "audit") code = audit(args);
 else if (command === "stats") code = stats(args);
 else if (command === "lease") code = lease(rest[0], args);
+else if (command === "replay") code = replayCommand(rest, args);
 else {
-  console.log("usage: gate-cli.js <audit|cutover|stats|lease> [options]");
+  console.log("usage: gate-cli.js <audit|cutover|stats|lease|replay> [options]");
   console.log("  audit   [--kind uncommitted|request|base|commit] [--base <ref>]");
   console.log("          [--commit <ref>] [--folder <path>] [--cwd <dir>] [--json]");
   console.log("  cutover [--base <ref>] [--cwd <dir>] [--markers <file>]");
@@ -226,6 +237,7 @@ else {
   console.log("  lease   status [--cwd <path>] [--json]");
   console.log("          release [--cwd <path>] --stale-only");
   console.log("          release [--cwd <path>] --force --owner-id <id> --tool-call-id <id> --reason <text>");
+  console.log("  replay  <rule> [--cases <file>]");
   code = command ? 2 : 0;
 }
 process.exit(code);
