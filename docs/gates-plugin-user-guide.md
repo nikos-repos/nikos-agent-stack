@@ -644,7 +644,9 @@ running the bare commands:
 export PATH="$(bun pm bin -g):$PATH"
 ```
 
-both installations provide `gate-checker` and `omnipotence`. run them from any
+both installations provide the gate cli and `omnipotence`. release 3.0.0 names
+the gate cli `nikos-gates`; this checkout names it `gate-checker`, so until the
+next release `gate-checker` comes only from `bun link`. run them from any
 directory:
 
 ```sh
@@ -839,9 +841,9 @@ source: [declared extension entries](../package.json)
 
 ### the gate-checker command is not found
 
-install the shell commands with `bun add --global nikos-agent-stack@3.0.0`, or run
-`bun link` from a repository checkout. ensure the directory reported by
-`bun pm bin -g` is on your path. from a checkout, use
+release 3.0.0 installs the gate cli as `nikos-gates`. `gate-checker` comes from
+`bun link` in a repository checkout until the next release. ensure the directory
+reported by `bun pm bin -g` is on your path. from a checkout, use
 `bun run gate-checker/gate-cli.js <command>` as the direct fallback.
 
 source: [declared executable](../package.json), [cli entry point](../gate-checker/gate-cli.js)

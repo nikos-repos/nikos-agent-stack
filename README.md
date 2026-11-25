@@ -29,7 +29,7 @@ published install, release 3.0.0:
 omp plugin install nikos-agent-stack@3.0.0
 ```
 
-this registers omp extensions only. if you need the `gate-checker` or `omnipotence` shell commands, also install the published package globally:
+this registers omp extensions only. if you need the gate cli or `omnipotence` shell commands, also install the published package globally. release 3.0.0 names the gate cli `nikos-gates`; the `gate-checker` name in this checkout comes only from `bun link` until the next release:
 
 ```sh
 bun add --global nikos-agent-stack@3.0.0
@@ -98,7 +98,7 @@ the existing omp command updates the omp extensions to 3.0.0:
 omp plugin install nikos-agent-stack@3.0.0
 ```
 
-if you installed `gate-checker` or `omnipotence` globally with bun, update those global cli shims separately:
+if you installed the gate cli or `omnipotence` globally with bun, update those global cli shims separately:
 
 ```sh
 bun add --global nikos-agent-stack@3.0.0
