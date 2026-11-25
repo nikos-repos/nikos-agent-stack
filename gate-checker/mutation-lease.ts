@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve as resolvePath } from "node:path";
@@ -14,7 +14,7 @@ import {
 import { isInside } from "./predicates.js";
 
 // the cooperative worktree lease around destructive native tools: which calls take a lease, how long
-// they hold it, and the /gates-lease command. lease.js owns the on-disk records and arbitration.
+// they hold it, and the /gates lease subcommand. lease.js owns the on-disk records and arbitration.
 
 type LeaseRecord = {
   path?: string;
@@ -192,11 +192,12 @@ export type MutationLease = {
   onToolEnd(event: ToolEndNotice): void;
   releaseAll(reason: string): void;
   releaseStaleSession(repoRoot: string | null, sessionFile: string | null | undefined, reason: string): void;
+  // the /gates lease subcommand: status, on, or off for this session.
+  command(args: string, context: ExtensionContext): Promise<void>;
 };
 
 // the gate supplies whether it is enabled, the active request, the bound repository and its ledger writer.
 export function createMutationLease(
-  pi: ExtensionAPI,
   gate: {
     enabled(): boolean;
     requestId(): string | null;
@@ -359,53 +360,46 @@ export function createMutationLease(
     }
     return lines.join("\n");
   };
-  pi.registerCommand("gates-lease", {
-    description: "show or change the mutation lease for this session",
-    getArgumentCompletions: (prefix: string) =>
-      ["status", "on", "off"]
-        .filter((value) => value.startsWith(prefix.trim().toLowerCase()))
-        .map((value) => ({ value, label: value })),
-    handler: async (args: string, context: ExtensionContext): Promise<void> => {
-      const command = args.trim().toLowerCase() || "status";
-      if (command === "status") {
-        context.ui.notify(leaseStatusReport(context), "info");
-        return;
-      }
-      if (command === "on") {
-        leaseEnabled = true;
-        context.ui.notify(leaseStatusReport(context), "info");
-        return;
-      }
-      if (command !== "off") {
-        context.ui.notify("usage: /gates-lease status|on|off", "error");
-        return;
-      }
-      if (activeOperations.size) {
-        context.ui.notify("cannot disable mutation lease while an operation is active", "error");
-        return;
-      }
-      const cwd = gate.repoRoot() ?? context.cwd;
-      try {
-        const status: LeaseStatus = inspectlease({ cwd });
-        const record = status.record;
-        if (status.status === "held" && record?.owner_id === leaseOwnerId) {
-          const released = releaselease(record, { cwd });
-          if (!released) {
-            context.ui.notify("cannot disable mutation lease: current lease could not be released", "error");
-            return;
-          }
-          gate.record("lease_manual_release", { ...leasefields(record), mode: "off", ts: Date.now() });
+  const command = async (args: string, context: ExtensionContext): Promise<void> => {
+    const subcommand = args.trim().toLowerCase() || "status";
+    if (subcommand === "status") {
+      context.ui.notify(leaseStatusReport(context), "info");
+      return;
+    }
+    if (subcommand === "on") {
+      leaseEnabled = true;
+      context.ui.notify(leaseStatusReport(context), "info");
+      return;
+    }
+    if (subcommand !== "off") {
+      context.ui.notify("usage: /gates lease status|on|off", "error");
+      return;
+    }
+    if (activeOperations.size) {
+      context.ui.notify("cannot disable mutation lease while an operation is active", "error");
+      return;
+    }
+    const cwd = gate.repoRoot() ?? context.cwd;
+    try {
+      const status: LeaseStatus = inspectlease({ cwd });
+      const record = status.record;
+      if (status.status === "held" && record?.owner_id === leaseOwnerId) {
+        const released = releaselease(record, { cwd });
+        if (!released) {
+          context.ui.notify("cannot disable mutation lease: current lease could not be released", "error");
+          return;
         }
-        leaseEnabled = false;
-        context.ui.notify(leaseStatusReport(context), "info");
-      } catch (error) {
-        context.ui.notify(
-          `cannot disable mutation lease: ${error instanceof Error ? error.message : String(error)}`,
-          "error",
-        );
+        gate.record("lease_manual_release", { ...leasefields(record), mode: "off", ts: Date.now() });
       }
-    },
-  });
+      leaseEnabled = false;
+      context.ui.notify(leaseStatusReport(context), "info");
+    } catch (error) {
+      context.ui.notify(
+        `cannot disable mutation lease: ${error instanceof Error ? error.message : String(error)}`,
+        "error",
+      );
+    }
+  };
 
   return {
     async onToolCall(event, context) {
@@ -424,5 +418,6 @@ export function createMutationLease(
     },
     releaseAll: releaseAllOperations,
     releaseStaleSession: releaseStaleSessionLease,
+    command,
   };
 }

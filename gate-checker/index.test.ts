@@ -41,7 +41,7 @@ writeFileSync(homePathRule, `---\ncondition:\n${[
 ].map((pattern) => `  - ${JSON.stringify(pattern)}\n`).join("")}---\n`);
 const configFile = join(stateRoot, "config.json");
 process.env.OMP_GATE_CONFIG = configFile;
-process.env.OMP_GATES_LEVEL = "low";
+process.env.OMP_GATES_LEVEL = "lo";
 process.env.OMP_GATE_LEDGER = join(stateRoot, "ledger.jsonl");
 process.env.OMP_GATE_FRUSTRATIONS = join(stateRoot, "frustrations.jsonl");
 process.env.OMP_GATE_MUTATION_LEASE = "off";
@@ -168,34 +168,34 @@ test("invalid config JSON warns and keeps the environment level armed", async ()
   await start(probe);
   const result = await finish(probe, "modified `src/missing.ts`");
   assert(
-    probe.statuses.some(({ text }) => text.includes("gate: low · ⚠ config unreadable")) &&
+    probe.statuses.some(({ text }) => text.includes("gate: lo · ⚠ config unreadable")) &&
     probe.warnings.some(({ error }) => error.includes(configFile)) &&
     result === undefined && probe.notices.some(({ message }) => message.includes("fabricated_modification")),
     "invalid config JSON must identify the file and leave low armed, warning instead of blocking",
   );
 });
 
-test("/gates-verify sets, shows, and clears only the session repository's command", async () => {
-  const first = harness(repository(), "medium");
+test("/gates verify sets, shows, and clears only the session repository's command", async () => {
+  const first = harness(repository(), "med");
   const second = harness(repository(), null);
   const command = "true  --Fixture";
   const none = `verify: no command set for this repository\nsource: ${configFile}`;
-  await first.commands["gates-verify"](command, first.context);
+  await first.commands.gates(`verify ${command}`, first.context);
   assert(JSON.parse(readFileSync(configFile, "utf8")).verify[identity(first.cwd).common_dir] === command, "the command must be stored under the first repository's common directory");
-  await second.commands["gates-disable"]("", second.context);
-  await first.commands["gates-verify"](command, first.context);
-  assert(first.statuses.at(-1)?.text.includes("gate: medium"), "saving a verifier must not adopt another session's level");
-  await first.commands["gates-verify"]("", first.context);
+  await second.commands.gates("disable", second.context);
+  await first.commands.gates(`verify ${command}`, first.context);
+  assert(first.statuses.at(-1)?.text.includes("gate: med"), "saving a verifier must not adopt another session's level");
+  await first.commands.gates("verify", first.context);
   assert(first.notices.at(-1)?.message === `verify: ${command}\nsource: ${configFile}`, "a level change from a stale session must preserve the verifier and its text");
-  await second.commands["gates-verify"]("", second.context);
+  await second.commands.gates("verify", second.context);
   assert(second.notices.at(-1)?.message === none, "a different repository must have no verifier");
-  await first.commands["gates-verify"]("off", first.context);
-  await first.commands["gates-verify"]("", first.context);
+  await first.commands.gates("verify off", first.context);
+  await first.commands.gates("verify", first.context);
   assert(first.notices.at(-1)?.message === none, "off must clear the persisted repository verifier");
 });
 
 test("a no-change user question releases as skipped_user_question", async () => {
-  const probe = harness(repository(), "medium");
+  const probe = harness(repository(), "med");
   await start(probe);
   await probe.handlers.tool_call({ toolName: "ask", toolCallId: "ask-optional", input: {} }, probe.context);
   const result = await finish(probe, "waiting for the user's answer");
@@ -204,7 +204,7 @@ test("a no-change user question releases as skipped_user_question", async () => 
 });
 
 test("a user question does not bypass journal recovery", async () => {
-  const probe = harness(repository(), "medium");
+  const probe = harness(repository(), "med");
   probe.session.branch = [{ type: "custom", customType: "omp.gate-checker.journal", data: { invalid: true } }];
   await probe.handlers.session_start({}, probe.context);
   await probe.handlers.tool_call({ toolName: "ask", toolCallId: "ask-recovery", input: {} }, probe.context);
@@ -213,7 +213,7 @@ test("a user question does not bypass journal recovery", async () => {
 });
 
 test("a request left open by a crash does not poison later restores", async () => {
-  const probe = harness(repository(), "medium");
+  const probe = harness(repository(), "med");
   const entry = (data: Record<string, unknown>) => ({ type: "custom", customType: "omp.gate-checker.journal", data: { version: 1, repo_root: probe.cwd, baseline_sha: null, baseline_dirty: [], policy_fingerprint: "old", ...data } });
   probe.session.branch = [entry({ kind: "request_start", request_id: "crashed" }), entry({ kind: "request_start", request_id: "later" }), entry({ kind: "terminal", request_id: "later", outcome: "passed" })];
   await start(probe);
@@ -224,7 +224,7 @@ test("a request left open by a crash does not poison later restores", async () =
 });
 
 test("restoring a request keeps its unreadable first-touch evidence", async () => {
-  const probe = harness(repository(), "medium");
+  const probe = harness(repository(), "med");
   const path = join(temp("gates-test-external-"), "unreadable.txt");
   symlinkSync(path, path);
   await start(probe);
@@ -247,7 +247,7 @@ test("restoring a request keeps its unreadable first-touch evidence", async () =
     "restoring the same request must not pass when its first-touch evidence is missing",
   );
 
-  const live = harness(repository(), "medium");
+  const live = harness(repository(), "med");
   const external = join(temp("gates-test-external-"), "live.ts");
   writeFileSync(external, "export const value = 1;\n");
   await start(live);
@@ -260,7 +260,7 @@ test("restoring a request keeps its unreadable first-touch evidence", async () =
 });
 
 test("record_frustration validates records and binds session identity on the server", async () => {
-  const probe = harness(repository(), "medium");
+  const probe = harness(repository(), "med");
   await start(probe);
   const input = { agent_id: "main", primary_goal: "optional capture validation", complaint: "none", type: "none", severity: "low", evidence: [] };
   const invalidClean = await probe.tools.record_frustration.execute("invalid-clean", { ...input, complaint: "actual friction" }, undefined, undefined, probe.context);
@@ -278,8 +278,8 @@ test("record_frustration validates records and binds session identity on the ser
   assert(stored?.session_file === probe.session.file && stored.session_id === probe.session.id && stored.source === "agent" && stored.request_id !== "forged-request", "optional record caller must not override server-bound session/request/source identity");
 });
 
-test("high blocks failed verification and dirty tracked work", async () => {
-  const probe = harness(repository(), "high", "false");
+test("hi blocks failed verification and dirty tracked work", async () => {
+  const probe = harness(repository(), "hi", "false");
   await start(probe);
   await writeChange(probe, "two\n");
   const result = await finish(probe, "updated the file");
@@ -290,7 +290,7 @@ test("high blocks failed verification and dirty tracked work", async () => {
 
 test("shell syntax in a verify command cannot back a test-success claim", async () => {
   for (const command of ["cd ../B && bun test", "false || true"]) {
-    const probe = harness(repository(), "medium", command);
+    const probe = harness(repository(), "med", command);
     await start(probe);
     await writeChange(probe, "two\n");
     const result = await finish(probe, "tests passed");
@@ -299,12 +299,12 @@ test("shell syntax in a verify command cannot back a test-success claim", async 
     assert(result.additionalContext.includes("unverified_test_claim"), `${command} must not back the test claim`);
   }
   const cwd = repository();
-  const control = harness(cwd, "medium");
+  const control = harness(cwd, "med");
   await start(control);
   const controlFingerprint = control.entries.find(({ data }) => data.kind === "request_start")?.data.policy_fingerprint;
   const loop = join(temp("gates-verify-loop-"), "loop");
   symlinkSync(loop, loop);
-  writeFileSync(configFile, JSON.stringify({ level: "medium", verify: { [loop]: "true" } }));
+  writeFileSync(configFile, JSON.stringify({ level: "med", verify: { [loop]: "true" } }));
   const unresolved = harness(cwd, null);
   await start(unresolved);
   const unresolvedFingerprint = unresolved.entries.find(({ data }) => data.kind === "request_start")?.data.policy_fingerprint;
@@ -315,11 +315,11 @@ test("shell syntax in a verify command cannot back a test-success claim", async 
     "a lookup error must fail verification when a test-success claim is made");
 });
 
-test("medium releases verified work next to an untracked nested repository", async () => {
+test("med releases verified work next to an untracked nested repository", async () => {
   const cwd = repository();
   mkdirSync(join(cwd, "nested"));
   git(join(cwd, "nested"), "init", "-q");
-  const probe = harness(cwd, "medium", "true");
+  const probe = harness(cwd, "med", "true");
   await start(probe);
   await writeChange(probe, "two\n");
   const result = await finish(probe, "updated the file; tests passed");
@@ -342,7 +342,7 @@ test("baseline dirt is journaled as hashes and diffed from the blob store", asyn
   git(cwd, "commit", "-q", "-m", "add b");
   const before = `export const b = 1;\n// ${"FIX" + "ME"}: left before the request\n`;
   writeFileSync(join(cwd, "src/b.ts"), before);
-  const probe = harness(cwd, "medium", "true");
+  const probe = harness(cwd, "med", "true");
   await start(probe);
   const entry = probe.entries.find((entry) => entry.data.kind === "request_start")?.data;
   assert(entry && typeof entry.request_id === "string" && typeof entry.baseline_snapshots_hash === "string" && !("baseline_snapshots" in entry), "the journal must carry the request ID and one baseline blob hash, never the snapshot map");
@@ -371,24 +371,14 @@ test("audit reports an untracked nested repository as nested_repo, not binary co
 test("an unchanged large untracked file from before the request does not block scope", async () => {
   const cwd = repository();
   writeFileSync(join(cwd, "notes.txt"), "x".repeat(2 * 1024 * 1024 + 1));
-  const probe = harness(cwd, "medium", "true");
+  const probe = harness(cwd, "med", "true");
   await start(probe);
   await writeChange(probe, "two\n");
   assert(await finish(probe, "updated the file") === undefined, "unchanged baseline dirt must not be read as request content");
 });
 
-test("committing after interrogate keeps the interrogation", async () => {
-  const probe = harness(repository(), "medium", "true");
-  await start(probe);
-  await writeChange(probe, "export const value = 1;\n", "write-new", "src/new.ts");
-  await probe.tools.interrogate.execute("interrogate-1", { unnecessary: "none", deleted: "none", simplified: "none" }, undefined, undefined, probe.context);
-  git(probe.cwd, "add", ".");
-  git(probe.cwd, "commit", "-q", "-m", "add new");
-  assert(await finish(probe, "added the file and committed it") === undefined, "committing after interrogate must not reopen the interrogation");
-});
-
 test("a manual test run does not back a test-success claim", async () => {
-  const probe = harness(repository(), "medium");
+  const probe = harness(repository(), "med");
   await start(probe);
   await writeChange(probe, "two\n");
   await probe.handlers.tool_result({ toolName: "bash", toolCallId: "test", input: { command: "bun test" }, content: [], isError: false }, probe.context);
@@ -396,11 +386,11 @@ test("a manual test run does not back a test-success claim", async () => {
   assert(result?.additionalContext.includes("unverified_test_claim") && result.additionalContext.includes("no_test_run"), "only configured verification can back the claim and satisfy medium's verification gate");
 });
 
-test("low warns instead of blocking and records gate telemetry", async () => {
+test("lo warns instead of blocking and records gate telemetry", async () => {
   const ledgerPath = process.env.OMP_GATE_LEDGER;
   assert(ledgerPath, "OMP_GATE_LEDGER is not set");
   const offset = existsSync(ledgerPath) ? readFileSync(ledgerPath).length : 0;
-  const probe = harness(repository(), "low", "false");
+  const probe = harness(repository(), "lo", "false");
   await start(probe);
   await writeChange(probe, "two\n");
   const result = await finish(probe, "updated the file");
@@ -421,12 +411,12 @@ test("low warns instead of blocking and records gate telemetry", async () => {
     "the failed verification must have the same receipt in the journal and ledger");
 });
 
-test("medium warns for a family without current replay and blocks with it", async () => {
-  const unproven = harness(repository(), "medium", null, false,
+test("med warns for a family without current replay and blocks with it", async () => {
+  const unproven = harness(repository(), "med", null, false,
     replayRecords.filter(({ rule }) => rule !== "unverified_test_claim"));
-  const proven = harness(repository(), "medium");
+  const proven = harness(repository(), "med");
   await start(unproven);
-  await unproven.commands["gates-engage"]("", unproven.context);
+  await unproven.commands.gates("", unproven.context);
   assert(unproven.notices.at(-1)?.message.includes("blocks only after replay: citation"),
     "the level description must show the unproven family even after records change on disk");
   const claim = "modified `src/missing.ts`";
@@ -448,7 +438,7 @@ test("off skips fabricated-claim enforcement", async () => {
 });
 
 test("subagents receive the gate contract once and their manifests must match the diff", async () => {
-  const probe = harness(repository(), "medium", "true");
+  const probe = harness(repository(), "med", "true");
   await start(probe);
   await writeChange(probe, "two\n");
   const taskInput = { agent: "reviewer", isolated: true, task: "inspect the change" };
@@ -487,7 +477,7 @@ test("no-git first-touch snapshots catch added markers", async () => {
   const cwd = temp("gates-test-no-git-");
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/a.ts"), "export const value = 1;\n");
-  const probe = harness(cwd, "medium");
+  const probe = harness(cwd, "med");
   await start(probe);
   const fixtureHome = join("/home", "gate-fixture", "example");
   await writeChange(probe, `export const value = 2;\n// ${"TO" + "DO"}: implement\n// ${fixtureHome}\n`, "write-1", "src/a.ts");
@@ -500,7 +490,7 @@ test("no-git first-touch snapshots catch added markers", async () => {
 });
 
 test("raw git commit is blocked and routed to the eval commit namespace", async () => {
-  const probe = harness(repository(), "medium", "true");
+  const probe = harness(repository(), "med", "true");
   await start(probe);
   for (const command of ["git diff --cached --quiet || git commit -am 'msg'", "git -C . commit -m msg", "git -c user.name=x commit -m msg", "command git commit -m msg", "git commit --amend --no-edit"]) {
     const routed = await probe.handlers.tool_call({ toolName: "bash", toolCallId: "bash-1", input: { command } }, probe.context);
@@ -625,7 +615,7 @@ test("the lease protocol recovers dead claimants and stale holders without losin
 
 test("one turn's destructive calls share the lease from the first tool call to the last tool end", async () => {
   const cwd = repository();
-  const probe = harness(cwd, "medium", "true", true);
+  const probe = harness(cwd, "med", "true", true);
   await start(probe);
   const write = { path: "src/a.txt", content: "leased\n" };
   const bash = { command: "rm -f src/b.txt" };

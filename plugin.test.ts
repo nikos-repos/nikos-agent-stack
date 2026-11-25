@@ -157,7 +157,7 @@ test("the package exposes only the declared public surface", async () => {
 	expect(pkg.engines).toEqual({ bun: ">=1.3.14" });
 	expect(pkg.omp.extensions).toEqual(expectedExtensions);
 	expect(pkg.bin).toEqual({
-		"nikos-gates": "gate-checker/gate-cli.js",
+		"gate-checker": "gate-checker/gate-cli.js",
 		omnipotence: "omnipotence/cli.ts",
 		ncm: "n-code-mode/ncm.ts",
 		"nikos-advisor": "advisor/cli.js",

@@ -9,13 +9,13 @@ const missingManifest = { gate: "citation", rule: "subagent_missing_manifest", d
 const record = (rule: string, ruleHash: string): ReplayRecord => ({ rule, ruleHash, at: "2026-01-01T00:00:00Z", caught: 1 });
 
 test("a satisfied stop keeps the git and no-git pass statuses", () => {
-  const settlement = settle([], policyFor("medium"), [], new Map());
+  const settlement = settle([], policyFor("med"), [], new Map());
   expect([settlement.state, statusText(settlement, statusOptions), statusText(settlement, { ...statusOptions, hasGit: false })])
     .toEqual(["satisfied", "✓ gates passed", "✓ gates passed · low: no git"]);
 });
 
 test("a block family needs a current record for every rule, not just the one found", () => {
-  const policy = policyFor("medium");
+  const policy = policyFor("med");
   const hashes = new Map([["verify_failed", "verify-hash"], ["no_test_run", "no-test-hash"]]);
   const verified = record("verify_failed", "verify-hash");
   for (const records of [[verified], [verified, record("no_test_run", "stale-hash")]]) {
@@ -38,7 +38,7 @@ test("a block family needs a current record for every rule, not just the one fou
 });
 
 test("a released stop keeps its findings and names the unresolved rules", () => {
-  const contradicted = settle([{ ...missingManifest, severity: "block" }, verifyFailure], policyFor("medium"), [], new Map());
+  const contradicted = settle([{ ...missingManifest, severity: "block" }, verifyFailure], policyFor("med"), [], new Map());
   const blocking = structuredClone(contradicted.blocking);
   const unsettled = structuredClone(contradicted.unsettled);
   const released = release(contradicted);
@@ -49,11 +49,11 @@ test("a released stop keeps its findings and names the unresolved rules", () => 
     .toBe("⚠ 1 failures — released with failures (continuation cap): subagent_missing_manifest; 1 unsettled finding(s): verify_failed");
 });
 
-test("a manifest warning stays a warning at medium but blocks at high with current replay", () => {
+test("a manifest warning stays a warning at med but blocks at hi with current replay", () => {
   const warning = { ...missingManifest, severity: "warn" } as const;
   const hashes = new Map([[warning.rule, "manifest-hash"]]);
   const records = [record(warning.rule, "manifest-hash")];
-  expect(["medium", "high"].map((level) => settle([warning], policyFor(level), records, hashes)))
+  expect(["med", "hi"].map((level) => settle([warning], policyFor(level), records, hashes)))
     .toEqual([
       { state: "unknown", blocking: [], unsettled: [warning] },
       { state: "contradicted", blocking: [{ ...warning, severity: "block" }], unsettled: [] },
@@ -62,6 +62,6 @@ test("a manifest warning stays a warning at medium but blocks at high with curre
 
 test("policy off drops a mapped finding, warn downgrades it, and unmapped defaults to block", () => {
   const unmapped = { gate: "risk", rule: "unmapped", detail: "no policy family" };
-  const settlement = settle([missingManifest, verifyFailure, unmapped], policyFor("low"), [], new Map());
+  const settlement = settle([missingManifest, verifyFailure, unmapped], policyFor("lo"), [], new Map());
   expect(settlement).toEqual({ state: "contradicted", blocking: [unmapped], unsettled: [{ ...verifyFailure, severity: "warn" }] });
 });

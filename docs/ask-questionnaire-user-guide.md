@@ -275,7 +275,7 @@ the manifest exposes this package surface:
 |---|---|
 | `omp.extensions` | loads `./gate-checker/index.ts`, `./omnipotence/index.ts`, `./ask-questionnaire/index.ts`, `./orchestrate-prompt/index.ts`, `./n-code-mode/index.ts`, and `./advisor/index.ts` |
 | `files` | publishes `ask-questionnaire/index.ts`, `ask-questionnaire/stop-decision.ts`, and `stop-slot.ts` among the package files |
-| `bin` | provides `nikos-gates`, `omnipotence`, `ncm`, and `nikos-advisor`; none is questionnaire-specific |
+| `bin` | provides `gate-checker`, `omnipotence`, `ncm`, and `nikos-advisor`; none is questionnaire-specific |
 | `exports` | provides only `./gate-cli` and `./omnipotence` |
 
 `docs/ask-questionnaire-user-guide.md` is repository documentation. it is not in the published `files` list. there is no questionnaire-specific install command or published questionnaire executable.

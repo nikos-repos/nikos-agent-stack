@@ -131,7 +131,7 @@ export function leasefields(record) {
 
 export function formatleasestatus(status, options = {}) {
   const cwd = options.cwd === undefined ? "." : shellQuote(options.cwd);
-  const inspect = `inspect with: nikos-gates lease status --cwd ${cwd}`;
+  const inspect = `inspect with: gate-checker lease status --cwd ${cwd}`;
   if (status.status === "free") return `worktree mutation lease is free; ${inspect}`;
   if (status.status === "malformed") return `malformed lease record at ${displayStatus(status.data_path)}; ${inspect}; do not delete it`;
   if (status.status === "initializing") return `worktree mutation lease is initializing; ${inspect}`;

@@ -157,9 +157,9 @@ function appendmanualrelease(record, mode, reason) {
   catch (error) { console.error(`lease release: ledger entry failed: ${String(error)}`); }
 }
 function leaseusage() {
-  console.error("usage: nikos-gates lease status [--cwd <path>] [--json]");
-  console.error("       nikos-gates lease release [--cwd <path>] --stale-only");
-  console.error("       nikos-gates lease release [--cwd <path>] --force --owner-id <id> --tool-call-id <id> --reason <text>");
+  console.error("usage: gate-checker lease status [--cwd <path>] [--json]");
+  console.error("       gate-checker lease release [--cwd <path>] --stale-only");
+  console.error("       gate-checker lease release [--cwd <path>] --force --owner-id <id> --tool-call-id <id> --reason <text>");
 }
 function leasestatus(args) {
   if (hasarg(args, "stale-only") || hasarg(args, "force") || hasarg(args, "owner-id") || hasarg(args, "tool-call-id") || hasarg(args, "reason")) return null;
@@ -209,7 +209,7 @@ function replayCommand([rule, ...options], args) {
   if (!/^\w[\w-]*$/.test(rule ?? "") ||
     (options.length && (!nonempty(args.cases) || Object.keys(args).length !== 1 ||
       options.length !== (options[0] === "--cases" ? 2 : 1)))) {
-    console.error("usage: nikos-gates replay <rule> [--cases <file>]");
+    console.error("usage: gate-checker replay <rule> [--cases <file>]");
     return 2;
   }
   return replay(rule, args.cases);
@@ -219,7 +219,7 @@ let args;
 try {
   args = parseArgs(rest);
 } catch (error) {
-  console.error(`${command ?? "nikos-gates"}: ${String(error)}`);
+  console.error(`${command ?? "gate-checker"}: ${String(error)}`);
   process.exit(2);
 }
 let code = 0;

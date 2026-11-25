@@ -72,7 +72,6 @@ export type ToolDetails = {
   diff?: string;
   results?: AgentResult[];
 };
-type InterrogationAnswers = { unnecessary: string; deleted: string; simplified: string };
 type SubagentEvidence = { id: string; report: string; manifest: string[] | null };
 type TurnEvidence = {
   askedUser: boolean;
@@ -92,7 +91,6 @@ type TurnEvidence = {
   verifyPassed: boolean;
   flaggedInline: Set<string>;
   hadtoolerror: boolean;
-  interrogations: Map<string, InterrogationAnswers>;
   hadblockingfailure: boolean;
   fingerprintFailureLogged: boolean;
 };
@@ -111,9 +109,6 @@ type JournalFields = Partial<VerifyReceipt> & {
   tree_fingerprint?: string;
   failure_hash?: string | null;
   continuation?: number;
-  unnecessary?: string;
-  deleted?: string;
-  simplified?: string;
   path?: string;
   error?: string;
 };
@@ -128,7 +123,6 @@ type RequestState = {
   changedFiles: Set<string>;
   added: AddedMap;
   watched: Set<string> | null;
-  dayOneTrigger: boolean;
   canAdjudicate: boolean;
   changedCount: number;
 };
@@ -161,7 +155,6 @@ function freshEvidence(): TurnEvidence {
     verifyPassed: false,
     flaggedInline: new Set(),
     hadtoolerror: false,
-    interrogations: new Map(),
     hadblockingfailure: false,
     fingerprintFailureLogged: false,
   };
@@ -215,7 +208,7 @@ function checkCitations(state: RequestState, ev: TurnEvidence): Finding[] {
       gate: "citation",
       rule: "unverified_test_claim",
       detail:
-        "assistant text claims tests passed, but the gate did not verify that claim. only the gate's own run of the configured verify command counts. configure it with /gates-verify, or remove the claim.",
+        "assistant text claims tests passed, but the gate did not verify that claim. only the gate's own run of the configured verify command counts. configure it with /gates verify, or remove the claim.",
     });
   if (reliesOnSubagents(assistantText))
     for (let index = 0; index < subagents.length; index++) {
@@ -252,7 +245,7 @@ function checkCitations(state: RequestState, ev: TurnEvidence): Finding[] {
         failures.push({
           gate: "citation",
           rule: "subagent_unverified_test",
-          detail: `subagent #${index + 1} claims tests passed, but the gate did not verify that claim. only the parent gate's own run of the configured verify command counts. configure it with /gates-verify, or do not repeat the claim.`,
+          detail: `subagent #${index + 1} claims tests passed, but the gate did not verify that claim. only the parent gate's own run of the configured verify command counts. configure it with /gates verify, or do not repeat the claim.`,
         });
     }
   for (const ref of extractSnapshotRefs(assistantText))
@@ -638,7 +631,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       logFailure("notification failed", error);
     }
   };
-  const mutationLease = createMutationLease(pi, {
+  const mutationLease = createMutationLease({
     enabled: () => policy.enabled,
     requestId: () => requestId,
     repoRoot: () => evidence.repoRoot,
@@ -940,73 +933,96 @@ export default function gateChecker(pi: ExtensionAPI): void {
     setStatus(context, armingStatus(requestId ? evidence.verifyCommand : verifyCommand));
   };
 
-  pi.registerCommand("gates-engage", {
-    description: "show or change the gate engagement level: low, medium, or high",
-    getArgumentCompletions: (prefix: string) =>
-      LEVELS.filter((level) => level !== "off" && level.startsWith(prefix.trim().toLowerCase())).map((level) => ({
-        value: level,
-        label: level,
-      })),
-    handler: async (args, context) => {
-      const parts = args.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      if (!parts.length) {
-        notify(context, levelDescription(sessionVerify(context.cwd)), "info");
-        return;
-      }
-      if (parts.length > 1) {
-        notify(context, "use /gates-verify to set the repository's verification command", "error");
-        return;
-      }
-      const level = parts[0];
-      if (level !== "low" && level !== "medium" && level !== "high") {
-        notify(context, `unknown level "${level}". use low, medium, or high. to turn the gates off entirely use /gates-disable.`, "error");
-        return;
-      }
-      applyLevel(level, context);
-    },
-  });
-  pi.registerCommand("gates-disable", {
-    description: "turn every gate off",
-    handler: async (_args, context) => applyLevel("off", context),
-  });
   const verifyDescription = (command: string | null): string =>
     `verify: ${command ?? "no command set for this repository"}\nsource: ${configPath()}`;
-  pi.registerCommand("gates-verify", {
-    description: "show, set, or clear (off) the verification command for this repository",
-    handler: async (args, context) => {
-      try {
-        const root = reporoot(context.cwd);
-        if (root === null) {
-          notify(context, "/gates-verify requires a Git work tree", "error");
-          return;
-        }
-        const commonDir = identity(root).common_dir;
-        const command = args.trim();
-        if (!command) {
-          notify(context, verifyDescription(verifyFor(loadConfig(), commonDir)), "info");
-          return;
-        }
-        if (command !== "off") {
-          const parsed = parseGateCommand(args);
-          if ("refusal" in parsed) {
-            notify(context, parsed.refusal, "error");
-            return;
-          }
-        }
-        const saved = setVerifyFor(commonDir, command === "off" ? null : args);
-        if (!saved.ok) {
-          notify(context, `could not save gate config: ${saved.error}`, "error");
-          return;
-        }
-        config.verify = saved.config.verify;
-        configUnreadable = false;
-        const selected = command === "off" ? null : command;
-        notify(context, verifyDescription(selected), "info");
-        setStatus(context, armingStatus(requestId ? evidence.verifyCommand : selected));
-      } catch (error) {
-        logFailure("/gates-verify could not read or update the repository's verify command", error);
-        notify(context, `/gates-verify could not read or update the repository's verify command: ${String(error)}`, "error");
+  const applyVerify = (command: string, context: ExtensionContext): void => {
+    try {
+      const root = reporoot(context.cwd);
+      if (root === null) {
+        notify(context, "/gates verify requires a Git work tree", "error");
+        return;
       }
+      const commonDir = identity(root).common_dir;
+      if (!command) {
+        notify(context, verifyDescription(verifyFor(loadConfig(), commonDir)), "info");
+        return;
+      }
+      if (command !== "off") {
+        const parsed = parseGateCommand(command);
+        if ("refusal" in parsed) {
+          notify(context, parsed.refusal, "error");
+          return;
+        }
+      }
+      const selected = command === "off" ? null : command;
+      const saved = setVerifyFor(commonDir, selected);
+      if (!saved.ok) {
+        notify(context, `could not save gate config: ${saved.error}`, "error");
+        return;
+      }
+      config.verify = saved.config.verify;
+      configUnreadable = false;
+      notify(context, verifyDescription(selected), "info");
+      setStatus(context, armingStatus(requestId ? evidence.verifyCommand : selected));
+    } catch (error) {
+      logFailure("/gates verify could not read or update the repository's verify command", error);
+      notify(context, `/gates verify could not read or update the repository's verify command: ${String(error)}`, "error");
+    }
+  };
+  const gatesUsage = "usage: /gates [status] | enable lo|med|hi | disable | verify [<command>|off] | lease [status|on|off]";
+  const gatesSubcommands: Record<string, string> = {
+    status: "show the active level",
+    enable: "set the level: lo, med, or hi",
+    disable: "turn every gate off",
+    verify: "show, set, or clear (off) this repository's verify command",
+    lease: "show or change this session's mutation lease",
+  };
+  pi.registerCommand("gates", {
+    description: "show the gate level, or: enable lo|med|hi, disable, verify [<command>|off], lease [status|on|off]",
+    getArgumentCompletions: (prefix: string) => {
+      const space = prefix.indexOf(" ");
+      if (space === -1) {
+        const matches = Object.entries(gatesSubcommands)
+          .filter(([name]) => name.startsWith(prefix.toLowerCase()))
+          .map(([name, description]) => ({ value: `${name} `, label: name, description }));
+        return matches.length ? matches : null;
+      }
+      const subcommand = prefix.slice(0, space).toLowerCase();
+      const options = subcommand === "enable" ? LEVELS.filter((level) => level !== "off")
+        : subcommand === "lease" ? ["status", "on", "off"] : [];
+      const typed = prefix.slice(space + 1).trim().toLowerCase();
+      const matches = options.filter((option) => option.startsWith(typed))
+        .map((option) => ({ value: `${subcommand} ${option}`, label: option }));
+      return matches.length ? matches : null;
+    },
+    handler: async (args, context) => {
+      const trimmed = args.trim();
+      const subcommand = trimmed.split(/\s+/, 1)[0].toLowerCase();
+      const rest = trimmed.slice(subcommand.length).trim();
+      switch (subcommand) {
+        case "":
+        case "status":
+          if (rest) break;
+          notify(context, levelDescription(sessionVerify(context.cwd)), "info");
+          return;
+        case "enable": {
+          const level = rest.toLowerCase();
+          if (level === "lo" || level === "med" || level === "hi") applyLevel(level, context);
+          else notify(context, "usage: /gates enable lo|med|hi", "error");
+          return;
+        }
+        case "disable":
+          if (rest) break;
+          applyLevel("off", context);
+          return;
+        case "verify":
+          applyVerify(rest, context);
+          return;
+        case "lease":
+          await mutationLease.command(rest, context);
+          return;
+      }
+      notify(context, gatesUsage, "error");
     },
   });
   const frustrationSchema = pi.zod.object({
@@ -1059,41 +1075,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
       return { content: [{ type: "text", text: `recorded frustration for ${params.agent_id}: ${params.complaint}` }] };
     },
   });
-  const interrogationSchema = pi.zod.object({
-    unnecessary: pi.zod.string().describe("what here is unnecessary, overly complicated, or based on weak assumptions"),
-    deleted: pi.zod.string().describe("what you deleted entirely. be aggressive"),
-    simplified: pi.zod.string().describe("what you simplified once the unnecessary pieces were gone"),
-  });
-  pi.registerTool({
-    name: "interrogate",
-    label: "interrogate the build",
-    description:
-      "answer the three first-principles questions against what you just built. required once per changed generation when the gate reports a trigger.",
-    approval: "write",
-    parameters: interrogationSchema,
-    execute: async (_toolCallId, params, _signal, _onUpdate, context) => {
-      let generationHash: string;
-      try {
-        generationHash = treeStateKey(evidence.repoRoot ?? context.cwd);
-      } catch (error) {
-        return { isError: true, content: [{ type: "text", text: `interrogation not recorded: could not fingerprint the tree: ${String(error)}` }] };
-      }
-      if (sessionId === null) rememberSessionId(context);
-      evidence.interrogations.set(generationHash, params);
-      record("gate_eval", {
-        rules: ["interrogate"],
-        tree_fingerprint: generationHash,
-        ...params,
-      });
-      appendJournal("verify", {
-        verify_id: `interrogate:${generationHash}`,
-        outcome: "interrogated",
-        tree_fingerprint: generationHash,
-        ...params,
-      });
-      return { content: [{ type: "text", text: `interrogation recorded for generation ${generationHash}` }] };
-    },
-  });
 
   const deriveRequestState = (
     context: ExtensionContext,
@@ -1107,7 +1088,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
     let changedFiles = new Set<string>();
     let added: AddedMap = new Map();
     let watched: Set<string> | null = null;
-    let dayOneTrigger = false;
     let canAdjudicate = true;
 
     try {
@@ -1127,10 +1107,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
         for (const path of external.changed) changedFiles.add(path);
         for (const [path, lines] of external.added) added.set(path, lines);
         const risk = auditscope(scope);
-        dayOneTrigger =
-          scope.files.some((file) => ["added", "renamed", "untracked"].includes(file.type)) ||
-          [...external.changed].some((path) => evidence.preTouch.get(path) === null) ||
-          risk.findings.some((finding) => finding.id === "risk.dependencies");
         for (const finding of risk.findings) {
           const line = finding.evidence.line ? `:${finding.evidence.line}` : "";
           failures.push({
@@ -1144,16 +1120,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
         const scope = noGitDiff(evidence.preTouch, cwd);
         changedFiles = scope.changed;
         added = scope.added;
-        const risk = auditscope({
-          files: [...changedFiles].map((path) => ({
-            path,
-            type: evidence.preTouch.get(path) === null ? "added" : "modified",
-          })),
-          added: Object.fromEntries(added),
-        });
-        dayOneTrigger =
-          [...changedFiles].some((path) => evidence.preTouch.get(path) === null) ||
-          risk.findings.some((finding) => finding.id === "risk.dependencies");
         watched = new Set([...evidence.preTouch.keys()].map(normalizePath));
       }
     } catch (error) {
@@ -1185,7 +1151,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
       changedFiles,
       added,
       watched,
-      dayOneTrigger,
       canAdjudicate,
       changedCount: canAdjudicate ? changedFiles.size : 0,
     };
@@ -1224,16 +1189,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
 
     if (!state.canAdjudicate) return;
     const hasChanges = state.changedCount > 0;
-    if (hasChanges && state.dayOneTrigger) {
-      const generationHash = treeStateKey(state.gitCwd);
-      if (!evidence.interrogations.has(generationHash)) {
-        failures.push({
-          gate: "completion",
-          rule: "missing_interrogation",
-          detail: `changed generation ${generationHash} requires one interrogate call (write the three answers as JSON to xd://interrogate); answer all three first-principles questions before yielding.`,
-        });
-      }
-    }
 
     const { verifyCommand, verifyError } = evidence;
     const verifyDue = hasChanges || claimsTestSuccess(state.assistantText) ||
@@ -1276,7 +1231,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       failures.push({
         gate: "verify",
         rule: "no_test_run",
-        detail: `changed ${state.changedCount} files, but this level requires a configured verify command. configure the repository with /gates-verify.`,
+        detail: `changed ${state.changedCount} files, but this level requires a configured verify command. configure the repository with /gates verify.`,
       });
     }
 

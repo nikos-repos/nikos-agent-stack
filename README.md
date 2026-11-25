@@ -29,7 +29,7 @@ published install, release 3.0.0:
 omp plugin install nikos-agent-stack@3.0.0
 ```
 
-this registers omp extensions only. if you need the `nikos-gates` or `omnipotence` shell commands, also install the published package globally:
+this registers omp extensions only. if you need the `gate-checker` or `omnipotence` shell commands, also install the published package globally:
 
 ```sh
 bun add --global nikos-agent-stack@3.0.0
@@ -98,7 +98,7 @@ the existing omp command updates the omp extensions to 3.0.0:
 omp plugin install nikos-agent-stack@3.0.0
 ```
 
-if you installed `nikos-gates` or `omnipotence` globally with bun, update those global cli shims separately:
+if you installed `gate-checker` or `omnipotence` globally with bun, update those global cli shims separately:
 
 ```sh
 bun add --global nikos-agent-stack@3.0.0
@@ -165,32 +165,29 @@ rule families:
 - `verify`: the configured verification command must pass.
 - `commit`: the working tree must be committed.
 
-engagement levels:
+gate command forms:
 
 ```text
-/gates-engage
-/gates-engage low
-/gates-engage medium
-/gates-engage high
-/gates-disable
-/gates-lease status
-/gates-lease on
-/gates-lease off
+/gates [status]
+/gates enable lo|med|hi
+/gates disable
+/gates verify [<command>|off]
+/gates lease [status|on|off]
 ```
 
-`/gates-lease` reports or changes only the current session's cooperative worktree operation lease. it needs no restart. `on` enables and `off` disables the lease live for the current session; neither changes startup behavior. `off` refuses while the session tracks an active operation and releases only this instance's idle lease.
+`/gates` shows the active level and the families that block only after replay. `/gates lease` reports or changes only the current session's cooperative worktree operation lease. it needs no restart. `on` enables and `off` disables the lease live for the current session; neither changes startup behavior. `off` refuses while the session tracks an active operation and releases only this instance's idle lease.
 
 
 | level    | behavior                                                                                                                         |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `low`    | delivery findings warn. for exploration and non-git work.                                                                        |
-| `medium` | default. completion, citation, subagent-claim, verification, runtime-integrity, interrogation, and repeated home-path failures block. the commit gate stays off. |
-| `high`   | medium policy plus blocking snapshot, manifest, and commit checks. complexity findings remain warnings.                              |
-| `off`    | delivery checks and gate outcome telemetry stop. request journal bookkeeping and the no-git diagnostic can still close and describe the active request. set with `/gates-disable`. |
+| `lo`     | delivery findings warn. for exploration and non-git work. |
+| `med`    | default. completion, citation, subagent-claim, verification, runtime-integrity, and repeated home-path failures block. the commit gate stays off. |
+| `hi`     | med policy plus blocking snapshot, manifest, and commit checks. complexity findings remain warnings. |
+| `off`    | delivery checks and gate outcome telemetry stop. request journal bookkeeping and the no-git diagnostic can still close and describe the active request. set with `/gates disable`. |
 
-slash level changes take effect in the running session and persist to `~/.omp/gate-checker/config.json`. direct config edits are loaded only when omp starts: restart omp before using `/gates-engage` after an external edit, or set the relevant `OMP_*` environment before the session. precedence is the config file, then `OMP_GATES_LEVEL`, then the default `medium`. `OMP_COMPLEXITY_CMD` supplies the complexity command when the config file has none. `OMP_GATE_CONFIG`, `OMP_GATE_LEDGER`, `OMP_GATE_FRUSTRATIONS`, and `OMP_GATE_REPLAY` relocate persisted paths. the mutation lease is enabled at startup by default; set `OMP_GATE_MUTATION_LEASE` before startup to `0`, `false`, or `off` to disable it. `OMP_GATE_MUTATION_LEASE_WAIT_MS` sets its acquisition wait. unset and all other lease-enable values enable it. other delivery gates remain independent.
+slash level changes take effect in the running session and persist to `~/.omp/gate-checker/config.json`. direct config edits are loaded only when omp starts: restart omp after an external edit, or set the relevant `OMP_*` environment before the session. precedence is the config file, then `OMP_GATES_LEVEL`, then the default `med`. saved legacy level names silently fall back to `med`; run `/gates enable <level>` once to save a current level. `OMP_COMPLEXITY_CMD` supplies the complexity command when the config file has none. `OMP_GATE_CONFIG`, `OMP_GATE_LEDGER`, `OMP_GATE_FRUSTRATIONS`, and `OMP_GATE_REPLAY` relocate persisted paths. the mutation lease is enabled at startup by default; set `OMP_GATE_MUTATION_LEASE` before startup to `0`, `false`, or `off` to disable it. `OMP_GATE_MUTATION_LEASE_WAIT_MS` sets its acquisition wait. unset and all other lease-enable values enable it. other delivery gates remain independent.
 
-`/gates-engage` accepts no arguments for status or exactly one level. the verify command is stored per repository: run `/gates-verify <command>` once in each repository to set it, `/gates-verify` to show it, and `/gates-verify off` to clear it. `verifyCmd` and `OMP_VERIFY_CMD` are no longer read. at `medium` and `high`, a rule family blocks only after `nikos-gates replay` has recorded current evidence for its rules; until then it warns.
+the verify command is stored per repository: run `/gates verify <command>` once in each repository to set it, `/gates verify` to show it, and `/gates verify off` to clear it. `verifyCmd` and `OMP_VERIFY_CMD` are no longer read. at `med` and `hi`, a rule family blocks only after `gate-checker replay` has recorded current evidence for its rules; until then it warns.
 
 a repository can add its own forbidden markers in `.omp/gates-markers.txt`, one marker per line, `#` for comments.
 
@@ -307,7 +304,7 @@ terra advisor:
 | [`gate-checker/ledger.js`](gate-checker/ledger.js)                                                                                        | append-only record of every gate fire and outcome                                     |
 | [`gate-checker/journal.js`](gate-checker/journal.js)                                                                                      | request journal and recovery state                                                    |
 | [`gate-checker/lease.js`](gate-checker/lease.js)                                                                                          | cooperative worktree operation lease                                                   |
-| [`gate-checker/mutation-lease.ts`](gate-checker/mutation-lease.ts)                                                                        | which tool calls take the lease, how long they hold it, and `/gates-lease`             |
+| [`gate-checker/mutation-lease.ts`](gate-checker/mutation-lease.ts)                                                                        | which tool calls take the lease, how long they hold it, and `/gates lease`             |
 | [`gate-checker/gate-cli.js`](gate-checker/gate-cli.js)                                                                                    | cutover, audit, telemetry, and lease recovery command-line interface                  |
 | [`gate-checker/index.test.ts`](gate-checker/index.test.ts)                                                                              | end-to-end probes of the gate handlers; runs in its own `bun test` process            |
 | [`omnipotence/index.ts`](omnipotence/index.ts)                                                                                            | native omp commands, result tool, session recovery, and hidden-turn scheduling        |

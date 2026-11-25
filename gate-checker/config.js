@@ -4,8 +4,8 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve as resolvePath, sep } from "node:path";
 import { isRecord, isText, nonempty, parseJsonObject } from "./predicates.js";
 
-export const LEVELS = ["off", "low", "medium", "high"];
-export const DEFAULT_LEVEL = "medium";
+export const LEVELS = ["off", "lo", "med", "hi"];
+export const DEFAULT_LEVEL = "med";
 export function configPath(env = process.env) {
   return env.OMP_GATE_CONFIG || resolvePath(homedir(), ".omp/gate-checker/config.json");
 }
@@ -22,17 +22,17 @@ const policy_table = {
     completion: "off", citation: "off", snapshot: "off", manifest: "off",
     subagentClaim: "off", verify: "off", complexity: "off", commit: "off", runtime: "off",
   },
-  low: {
+  lo: {
     enabled: true, inline: true,
     completion: "warn", citation: "warn", snapshot: "off", manifest: "off",
     subagentClaim: "warn", verify: "warn", complexity: "warn", commit: "off", runtime: "warn",
   },
-  medium: {
+  med: {
     enabled: true, inline: true,
     completion: "block", citation: "block", snapshot: "warn", manifest: "auto",
     subagentClaim: "block", verify: "block", complexity: "warn", commit: "off", runtime: "block",
   },
-  high: {
+  hi: {
     enabled: true, inline: true,
     completion: "block", citation: "block", snapshot: "block", manifest: "block",
     subagentClaim: "block", verify: "block", complexity: "warn", commit: "block", runtime: "block",
@@ -61,7 +61,6 @@ export const RULE_FAMILY = {
   recovery_required: "runtime",
   scope_unavailable: "runtime",
   "no-absolute-home-path": "completion",
-  missing_interrogation: "completion",
 };
 
 /**
@@ -87,7 +86,6 @@ export const RULE_SOURCE = {
   recovery_required: "index.ts",
   scope_unavailable: "index.ts",
   "no-absolute-home-path": "index.ts",
-  missing_interrogation: "index.ts",
   raw_commit: "predicates.js",
   ncm_admit: "../n-code-mode/ncm.ts",
 };
@@ -257,7 +255,7 @@ export function describeLevel(level, verifyCommand, complexityCmd) {
   const policy = policyFor(level);
   if (!policy.enabled)
     return ["gates: OFF", "  nothing is checked; the request journal still opens and closes each request.",
-      "  re-enable with /gates-engage medium"].join("\n");
+      "  re-enable with /gates enable med"].join("\n");
   const lines = [
     `gates: ${level.toUpperCase()}`,
     `  stubs / TODOs in added lines    ${modeText(policy.completion)}`,

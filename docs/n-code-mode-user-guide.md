@@ -33,7 +33,7 @@ For a local checkout, from the repository root use `omp plugin link .` instead. 
 
 ### command-line checker
 
-From the root of a clone of this repository, expose the `ncm` command next to `omnipotence` and `nikos-gates`:
+From the root of a clone of this repository, expose the `ncm` command next to `omnipotence` and `gate-checker`:
 
 ```sh
 bun install

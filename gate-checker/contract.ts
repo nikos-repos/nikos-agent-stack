@@ -9,7 +9,7 @@ export type Unknown = { state: "unknown"; reason: string };
 
 /** the gate config file. `verify` maps a repository's git common dir to its verify command. */
 export type GateConfig = {
-  level: "off" | "low" | "medium" | "high";
+  level: "off" | "lo" | "med" | "hi";
   verify: Record<string, string>;
   complexityCmd: string | null;
   source: string;
