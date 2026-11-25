@@ -204,8 +204,8 @@ describe("deterministic process engine", () => {
 		expect(hookcalls).toBe(1);
 		store.close();
 	});
-	test("an unscoped hook effect replays its identity after a scoped hook appears", async () => {
-		const { store, engine } = openengine();
+	test.each([false, true])("unscoped hook replay checks its stored version (missing: %p)", async (missingversion) => {
+		const { store, engine, path } = openengine();
 		let unscopedcalls = 0;
 		let scopedcalls = 0;
 		engine.hooks.register(
@@ -259,6 +259,13 @@ describe("deterministic process engine", () => {
 				},
 			}),
 		);
+		if (missingversion) {
+			const external = new Database(path);
+			external
+				.query("update effects set input_json = json_remove(input_json, '$.hookversion') where id = ?")
+				.run(hookeffect.id);
+			external.close();
+		}
 
 		const completed = await engine.posteffect({
 			rootrunid: started.run.id,
@@ -269,6 +276,11 @@ describe("deterministic process engine", () => {
 			status: "ok",
 			value: { done: true },
 		});
+		if (missingversion) {
+			expect(completed).toMatchObject({ status: "failed", error: "effect guard input.hookversion: expected string" });
+			store.close();
+			return;
+		}
 		expect(completed.status).toBe("completed");
 		if (completed.status !== "completed") throw new Error("expected completed result");
 		expect(completed.output).toEqual({ guard: { approved: true }, work: { done: true } });
@@ -798,7 +810,7 @@ describe("deterministic process engine", () => {
 		expect(next.effects.map((effect) => effect.key)).toEqual(["limited/second"]);
 		store.close();
 	});
-	test("a subprocess recreates a missing child and returns through the parent", async () => {
+	test("a subprocess falls back to a global process and recreates a missing child", async () => {
 		const { store, engine, path } = openengine();
 		engine.register(
 			defineprocess({
@@ -815,6 +827,7 @@ describe("deterministic process engine", () => {
 			defineprocess({
 				id: "delivery.parent",
 				version: "1.0.0",
+				blueprint: { name: "parent-pack", version: "1.0.0" },
 				input: objectinput,
 				output: objectoutput,
 				async run(ctx) {
@@ -1813,40 +1826,39 @@ describe("deterministic process engine", () => {
 		store.close();
 	});
 
-	// every mutating entry point must return the pre-release snapshot, not a row re-read after
-	// the lease drops. one case per entry point: the invariant is shared, the call sites are not.
+	// Each operation returns its result alongside the stored run read after release.
 	const snapshotcases = [
 		{
 			name: "advance",
 			act: (engine: orchestrationengine, started: startedsnapshot) => engine.advance(started.run.id),
-			result: { status: "waiting", runstatus: "waiting_effect" },
+			status: "waiting",
 			stored: { status: "blocked" },
 		},
 		{
 			name: "commiteffect",
 			act: (engine: orchestrationengine, started: startedsnapshot) =>
 				engine.commiteffect({ ...effectref(started), rootrunid: started.run.id, status: "ok", value: { done: true } }),
-			result: { status: "committed", runstatus: "running" },
+			status: "committed",
 			stored: { status: "blocked" },
 		},
 		{
 			name: "halt",
 			act: (engine: orchestrationengine, started: startedsnapshot) =>
 				engine.halt(started.run.id, "operator requested stop"),
-			result: { status: "halted", runstatus: "halted", fence: 1, leasecleared: true },
+			status: "halted",
 			stored: { status: "halted", fence: 2 },
 		},
 		{
 			name: "posteffect",
 			act: (engine: orchestrationengine, started: startedsnapshot) =>
 				engine.posteffect({ ...effectref(started), rootrunid: started.run.id, status: "ok", value: { done: true } }),
-			result: { status: "completed", runstatus: "completed", fence: 0, leasecleared: true },
+			status: "completed",
 			stored: { status: "completed", fence: 1 },
 		},
 		{
 			name: "resume",
 			act: (engine: orchestrationengine, started: startedsnapshot) => engine.resume(started.run.id),
-			result: { status: "waiting", runstatus: "waiting_effect", fence: 0, leasecleared: true },
+			status: "waiting",
 			stored: { status: "blocked", fence: 0 },
 		},
 		{
@@ -1864,13 +1876,13 @@ describe("deterministic process engine", () => {
 					decision: "confirm",
 					value: { done: true },
 				}),
-			result: { status: "completed", runstatus: "completed", fence: 0, leasecleared: true },
+			status: "completed",
 			stored: { status: "completed", fence: 1 },
 		},
 	] as const;
 
 	for (const entry of snapshotcases) {
-		test(`${entry.name} snapshots the run before releasing its lease`, async () => {
+		test(`${entry.name} snapshots the run after releasing its lease`, async () => {
 			const { store, engine } = openmutationengine();
 			const processid = `delivery.snapshot-${entry.name}`;
 			registersnapshotprocess(engine, processid);
@@ -1881,15 +1893,12 @@ describe("deterministic process engine", () => {
 			store.mutateafterrelease = true;
 			const settled = await entry.act(engine, started);
 
-			expect(settled.status).toBe(entry.result.status);
-			expect(settled.run.status).toBe(entry.result.runstatus);
-			if ("fence" in entry.result) expect(settled.run.fence).toBe(initialfence + entry.result.fence);
-			if ("leasecleared" in entry.result) {
-				expect(settled.run.leaseowner).toBeNull();
-				expect(settled.run.leaseexpiresat).toBeNull();
-			}
-			expect(store.getrun(started.run.id)?.status).toBe(entry.stored.status);
-			if ("fence" in entry.stored) expect(store.getrun(started.run.id)?.fence).toBe(initialfence + entry.stored.fence);
+			expect(settled.status).toBe(entry.status);
+			const current = store.getrun(started.run.id);
+			if (!current) throw new Error(`run ${started.run.id} does not exist`);
+			expect(settled.run).toEqual(current);
+			expect(current.status).toBe(entry.stored.status);
+			if ("fence" in entry.stored) expect(current.fence).toBe(initialfence + entry.stored.fence);
 			store.close();
 		});
 	}

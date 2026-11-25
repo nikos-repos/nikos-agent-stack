@@ -4,11 +4,13 @@ import {
 	assertprocessid,
 	assertvalid,
 	compareversions,
+	emptyprofile,
 	errormessage,
 	isterminal,
 	jsonvalueof,
 	objectrecord,
 	stablejson,
+	stringfield,
 } from "./contracts.ts";
 import type {
 	effectkind,
@@ -188,7 +190,9 @@ export class orchestrationengine {
 			owner,
 			epoch,
 			[Symbol.dispose]: () => {
-				this.store.releaserun(rootrunid, owner, epoch);
+				if (!this.store.releaserun(rootrunid, owner, epoch)) {
+					throw new Error(`run ${rootrunid} lease ${epoch} could not be released`);
+				}
 			},
 		};
 	}
@@ -212,15 +216,10 @@ export class orchestrationengine {
 		runid: string,
 		operation: () => Promise<result>,
 	): Promise<result> {
-		return this.withrootlease(runid, async () => {
-			const result = await operation();
-			const current = this.store.getrun(runid);
-			if (!current) throw new Error(`run ${runid} does not exist`);
-			return {
-				...result,
-				run: { ...current, leaseowner: null, leaseexpiresat: null },
-			};
-		});
+		const result = await this.withrootlease(runid, operation);
+		const current = this.store.getrun(runid);
+		if (!current) throw new Error(`run ${runid} does not exist`);
+		return { ...result, run: current };
 	}
 	constructor(store: orchestrationstore, hooks = new hookregistry()) {
 		this.store = store;
@@ -255,6 +254,16 @@ export class orchestrationengine {
 		version?: string,
 		blueprint?: processblueprint | null,
 	): Readonly<processdefinition> {
+		const selected = this.findprocess(processid, version, blueprint);
+		if (!selected) throw new Error(`process ${processid}${version ? `@${version}` : ""} is not registered`);
+		return selected;
+	}
+
+	private findprocess(
+		processid: string,
+		version?: string,
+		blueprint?: processblueprint | null,
+	): Readonly<processdefinition> | undefined {
 		assertprocessid(processid);
 		const candidates = [...this.processes.values()]
 			.filter((process) => process.id === processid)
@@ -265,10 +274,8 @@ export class orchestrationengine {
 					: process.active,
 			)
 			.sort((left, right) => compareversions(right.version, left.version));
-		if (candidates.length === 0) {
-			throw new Error(`process ${processid}${version ? `@${version}` : ""} is not registered`);
-		}
 		const selected = candidates[0];
+		if (!selected) return undefined;
 		if (
 			!blueprint &&
 			candidates.length > 1 &&
@@ -403,8 +410,8 @@ export class orchestrationengine {
 		assertvalid(process.input, request.input, "run.input");
 		const profile = profiles.snapshot(
 			request.cwd,
-			process.profiledefaults ?? { schema: 1 },
-			request.profilepatch ?? { schema: 1 },
+			process.profiledefaults ?? emptyprofile(),
+			request.profilepatch ?? emptyprofile(),
 		);
 		return {
 			processid: process.id,
@@ -501,13 +508,9 @@ export class orchestrationengine {
 
 	private async subprocess(run: runrecord, key: string, processid: string, input: jsonvalue): Promise<jsonvalue> {
 		asserteffectkey(key);
-		assertprocessid(processid);
-		let childprocess: Readonly<processdefinition>;
-		try {
-			childprocess = this.resolveprocess(processid, undefined, runblueprint(run));
-		} catch {
-			childprocess = this.resolveprocess(processid);
-		}
+		const blueprint = runblueprint(run);
+		let childprocess = (blueprint ? this.findprocess(processid, undefined, blueprint) : undefined) ??
+			this.resolveprocess(processid);
 		let parent = this.store.geteffectbykey(run.id, key);
 		let childrunid: string;
 		let childversion: string;
@@ -600,25 +603,20 @@ export class orchestrationengine {
 		const existing = this.store.geteffectbykey(run.id, key);
 		let selector: hookselector;
 		if (existing) {
-			const stored = objectrecord(existing.input, `effect ${key} input`);
+			const path = `effect ${key} input`;
+			const stored = objectrecord(existing.input, path);
 			if (stored.hookid !== hookid || stablejson(stored.input) !== stablejson(input)) {
 				throw new Error(`effect ${key} input changed during replay`);
 			}
-			selector = {
-				version: typeof stored.hookversion === "string" ? stored.hookversion : undefined,
-				blueprintname:
-					stored.blueprintname === null
-						? null
-						: typeof stored.blueprintname === "string"
-							? stored.blueprintname
-							: undefined,
-				blueprintversion:
-					stored.blueprintversion === null
-						? null
-						: typeof stored.blueprintversion === "string"
-							? stored.blueprintversion
-							: undefined,
-			};
+			const version = stringfield(stored, "hookversion", path);
+			const { blueprintname, blueprintversion } = stored;
+			if (blueprintname !== null && typeof blueprintname !== "string") {
+				throw new TypeError(`${path}.blueprintname: expected string or null`);
+			}
+			if (blueprintversion !== null && typeof blueprintversion !== "string") {
+				throw new TypeError(`${path}.blueprintversion: expected string or null`);
+			}
+			selector = { version, blueprintname, blueprintversion };
 		} else {
 			const blueprint = runblueprint(run);
 			const selected = this.hooks.resolve(
