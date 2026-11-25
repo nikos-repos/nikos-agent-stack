@@ -16,7 +16,7 @@ import { getbaselineblob, resolvescope } from "./scope.js";
 // end-to-end probes: each test drives the extension's registered handlers the way omp does and checks the
 // observable decision, journal, ledger, or lease state.
 
-const isolatedEnv = ["OMP_GATE_CONFIG", "OMP_GATES_LEVEL", "OMP_GATE_LEDGER", "OMP_GATE_FRUSTRATIONS", "OMP_GATE_MUTATION_LEASE", "OMP_VERIFY_CMD", "PI_CODING_AGENT_DIR"];
+const isolatedEnv = ["OMP_GATE_CONFIG", "OMP_GATES_LEVEL", "OMP_GATE_LEDGER", "OMP_GATE_FRUSTRATIONS", "OMP_GATE_MUTATION_LEASE", "PI_CODING_AGENT_DIR"];
 const priorEnv = Object.fromEntries(isolatedEnv.map((key) => [key, process.env[key]]));
 const roots: string[] = [];
 const temp = (prefix: string): string => {
@@ -42,7 +42,6 @@ process.env.OMP_GATES_LEVEL = "low";
 process.env.OMP_GATE_LEDGER = join(stateRoot, "ledger.jsonl");
 process.env.OMP_GATE_FRUSTRATIONS = join(stateRoot, "frustrations.jsonl");
 process.env.OMP_GATE_MUTATION_LEASE = "off";
-delete process.env.OMP_VERIFY_CMD;
 process.env.PI_CODING_AGENT_DIR = agentRoot;
 
 const stopReleases: Array<() => void> = [];
@@ -73,17 +72,16 @@ const repository = () => {
   git(cwd, "commit", "-q", "-m", "initial");
   return cwd;
 };
-const config = (level: string, verifyCmd: string | null = null): void => {
-  const value: { level: string; verifyCmd?: string } = { level };
-  if (verifyCmd) value.verifyCmd = verifyCmd;
+const config = (cwd: string, level: string, verifyCommand: string | null): void => {
+  const verify = verifyCommand === null ? {} : { [identity(cwd).common_dir]: verifyCommand };
   const path = process.env.OMP_GATE_CONFIG;
   if (!path) throw new Error("OMP_GATE_CONFIG is not set");
-  writeFileSync(path, `${JSON.stringify(value)}\n`);
+  writeFileSync(path, `${JSON.stringify({ level, verify })}\n`);
 };
 
-const harness = (cwd: string, level: string | null, verifyCmd: string | null = null, leaseEnabled = false) => {
+const harness = (cwd: string, level: string | null, verifyCommand: string | null = null, leaseEnabled = false) => {
   process.env.OMP_GATE_MUTATION_LEASE = leaseEnabled ? "on" : "off";
-  if (level !== null) config(level, verifyCmd);
+  if (level !== null) config(cwd, level, verifyCommand);
   type HandlerResult = { decision?: string; reason: string; continue?: boolean; additionalContext: string; block?: boolean; systemPrompt?: string[] };
   type EventHandler = (event: unknown, context: ExtensionContext) => unknown;
   type ToolResult = { isError?: boolean; additionalContext?: string; content?: Array<{ type: string; text?: string }> };
@@ -170,6 +168,25 @@ test("invalid config JSON warns and keeps the environment level armed", async ()
     result === undefined && probe.notices.some(({ message }) => message.includes("fabricated_modification")),
     "invalid config JSON must identify the file and leave low armed, warning instead of blocking",
   );
+});
+
+test("/gates-verify sets, shows, and clears only the session repository's command", async () => {
+  const first = harness(repository(), "medium");
+  const second = harness(repository(), null);
+  const command = "true  --Fixture";
+  const none = `verify: no command set for this repository\nsource: ${configFile}`;
+  await first.commands["gates-verify"](command, first.context);
+  assert(JSON.parse(readFileSync(configFile, "utf8")).verify[identity(first.cwd).common_dir] === command, "the command must be stored under the first repository's common directory");
+  await second.commands["gates-disable"]("", second.context);
+  await first.commands["gates-verify"](command, first.context);
+  assert(first.statuses.at(-1)?.text.includes("gate: medium"), "saving a verifier must not adopt another session's level");
+  await first.commands["gates-verify"]("", first.context);
+  assert(first.notices.at(-1)?.message === `verify: ${command}\nsource: ${configFile}`, "a level change from a stale session must preserve the verifier and its text");
+  await second.commands["gates-verify"]("", second.context);
+  assert(second.notices.at(-1)?.message === none, "a different repository must have no verifier");
+  await first.commands["gates-verify"]("off", first.context);
+  await first.commands["gates-verify"]("", first.context);
+  assert(first.notices.at(-1)?.message === none, "off must clear the persisted repository verifier");
 });
 
 test("a no-change user question releases as skipped_user_question", async () => {
@@ -259,6 +276,21 @@ test("shell syntax in a verify command cannot back a test-success claim", async 
     assert(result.additionalContext.includes("verify_failed") && result.additionalContext.includes("needs a shell"), `${command} must be refused by verification`);
     assert(result.additionalContext.includes("unverified_test_claim"), `${command} must not back the test claim`);
   }
+  const cwd = repository();
+  const control = harness(cwd, "medium");
+  await start(control);
+  const controlFingerprint = control.entries.find(({ data }) => data.kind === "request_start")?.data.policy_fingerprint;
+  const loop = join(temp("gates-verify-loop-"), "loop");
+  symlinkSync(loop, loop);
+  writeFileSync(configFile, JSON.stringify({ level: "medium", verify: { [loop]: "true" } }));
+  const unresolved = harness(cwd, null);
+  await start(unresolved);
+  const unresolvedFingerprint = unresolved.entries.find(({ data }) => data.kind === "request_start")?.data.policy_fingerprint;
+  assert(unresolvedFingerprint !== controlFingerprint, "an unresolved verifier must not fingerprint as an absent verifier");
+  const result = await finish(unresolved, "tests passed");
+  assert(result?.continue === true && result.additionalContext.includes("verify_failed") &&
+    result.additionalContext.includes("verify command could not be resolved") && result.additionalContext.includes("ELOOP"),
+    "a lookup error must fail verification when a test-success claim is made");
 });
 
 test("medium releases verified work next to an untracked nested repository", async () => {
@@ -401,11 +433,12 @@ test("no-git first-touch snapshots catch added markers", async () => {
   const cwd = temp("gates-test-no-git-");
   mkdirSync(join(cwd, "src"));
   writeFileSync(join(cwd, "src/a.ts"), "export const value = 1;\n");
-  const probe = harness(cwd, "medium", "true");
+  const probe = harness(cwd, "medium");
   await start(probe);
   await writeChange(probe, `export const value = 2;\n// ${"TO" + "DO"}: implement\n`, "write-1", "src/a.ts");
   const result = await finish(probe, "updated the file");
   assert(result?.additionalContext.includes("forbidden_marker"), "no-git first-touch snapshots must catch added markers");
+  assert(result?.additionalContext.includes("no_test_run"), "a no-git request must have no verifier");
   assert(probe.statuses.some((status) => status.text.includes("low: no git")), "no-git mode must be visible");
 });
 

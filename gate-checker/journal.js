@@ -53,12 +53,14 @@ function reduceevent(state, event) {
     return { ...state, continuation: event.continuation, failure_hash: isText(event.failure_hash) ? event.failure_hash : null };
   }
   if (event.kind === "repository_bound") {
-    if (!isText(event.repo_root) || !isText(event.baseline_sha) || !Array.isArray(event.baseline_dirty))
+    if (!isText(event.repo_root) || !isText(event.baseline_sha) || !Array.isArray(event.baseline_dirty) ||
+      (event.policy_fingerprint !== undefined && !isText(event.policy_fingerprint)))
       return recovery("invalid repository binding", state);
     return {
       ...state, repo_root: event.repo_root, baseline_sha: event.baseline_sha,
       baseline_dirty: event.baseline_dirty.filter(isText),
-      baseline_snapshots_hash: isText(event.baseline_snapshots_hash) ? event.baseline_snapshots_hash : null
+      baseline_snapshots_hash: isText(event.baseline_snapshots_hash) ? event.baseline_snapshots_hash : null,
+      policy_fingerprint: event.policy_fingerprint ?? state.policy_fingerprint,
     };
   }
   if (event.kind === "snapshot_unreadable") {
@@ -84,6 +86,7 @@ function reduceevent(state, event) {
  * @cc [label:product] gate.journal-baseline-reference
  * Active requests require a snapshot-blob hash; an active request without one recovers instead of restoring
  * partial evidence. Completed requests stay terminal whatever baseline they carry.
+ * A repository binding updates the policy fingerprint when present; older binding events retain it.
  * @cc [label:product] gate.journal-request-boundary
  * Every request_start opens a fresh request: neither an open request nor a recovery before it carries over.
  * A recovery holds the rest of its own request. The gate closes a request it still tracks as superseded before the

@@ -22,11 +22,12 @@ import {
   readSnapshot,
 } from "./predicates.js";
 import * as ledger from "./ledger.js";
-import { LEVELS, RULE_FAMILY, configPath, describeLevel, environmentConfig, loadConfig, policyFor, saveConfig } from "./config.js";
-import type { GateConfig } from "./config.js";
+import { LEVELS, RULE_FAMILY, configPath, describeLevel, environmentConfig, loadConfig, policyFor, saveConfig, setVerifyFor, verifyFor } from "./config.js";
+import type { GateConfig } from "./contract.ts";
 import { capturebaseline, getbaselineblob, putbaselineblob, removebaselineblobs, reporoot, resolvescope } from "./scope.js";
 import { mergeprovenance, provenancefromdetails, provenancefromevent } from "./provenance.js";
 import { journal_type, journal_version, journalfrombranch } from "./journal.js";
+import { identity } from "./lease.js";
 import { auditscope } from "./risks.js";
 import { createMutationLease } from "./mutation-lease.ts";
 import {
@@ -86,6 +87,8 @@ type TurnEvidence = {
   baselineSnapshots: object;
   baselineError: string | null;
   repoRoot: string | null;
+  verifyCommand: string | null;
+  verifyError: string | null;
   preTouch: Map<string, string | null | { error: string }>;
   warnedRepoRoots: Set<string>;
   judgedSubagents: Set<string>;
@@ -158,6 +161,8 @@ function freshEvidence(): TurnEvidence {
     baselineSnapshots: {},
     baselineError: null,
     repoRoot: null,
+    verifyCommand: null,
+    verifyError: null,
     preTouch: new Map(),
     warnedRepoRoots: new Set(),
     judgedSubagents: new Set(),
@@ -219,7 +224,7 @@ function checkCitations(state: RequestState, ev: TurnEvidence): GateFailure[] {
       gate: "citation",
       rule: "unverified_test_claim",
       detail:
-        "assistant text claims tests passed, but the gate did not verify that claim. only the gate's own run of the configured verify command counts. set verifyCmd (or OMP_VERIFY_CMD), or remove the claim.",
+        "assistant text claims tests passed, but the gate did not verify that claim. only the gate's own run of the configured verify command counts. configure it with /gates-verify, or remove the claim.",
     });
   if (reliesOnSubagents(assistantText))
     for (let index = 0; index < subagents.length; index++) {
@@ -256,7 +261,7 @@ function checkCitations(state: RequestState, ev: TurnEvidence): GateFailure[] {
         failures.push({
           gate: "citation",
           rule: "subagent_unverified_test",
-          detail: `subagent #${index + 1} claims tests passed, but the gate did not verify that claim. only the parent gate's own run of the configured verify command counts. set verifyCmd (or OMP_VERIFY_CMD), or do not repeat the claim.`,
+          detail: `subagent #${index + 1} claims tests passed, but the gate did not verify that claim. only the parent gate's own run of the configured verify command counts. configure it with /gates-verify, or do not repeat the claim.`,
         });
     }
   for (const ref of extractSnapshotRefs(assistantText))
@@ -412,10 +417,9 @@ function runGateCommand(cwd: string, argv: string[]): Promise<{ passed: boolean;
 }
 /**
  * @cc [label:security] gate.verify-request-root
- * The gate starts the configured program directly in the request's root, so its
- * exit status is the program's own; no shell operator can redirect or mask it.
- * The program may change directories or accept flags such as -C, so it is still
- * trusted to test the request's root.
+ * The verifier is selected for the request's Git common directory when its root is bound.
+ * It starts directly in that root; no shell operator can redirect it or mask its exit status.
+ * It is still trusted to test that root, since it can change directories or take flags such as -C.
  */
 async function runVerifyGate(cwd: string, command: string): Promise<GateFailure | null> {
   const parsed = parseGateCommand(command);
@@ -609,7 +613,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       logFailure("status update failed", error);
     }
   };
-  const notify = (context: ExtensionContext, message: string, level: "info" | "warning"): void => {
+  const notify = (context: ExtensionContext, message: string, level: "info" | "warning" | "error"): void => {
     try {
       context.ui.notify(message, level);
     } catch (error) {
@@ -696,8 +700,17 @@ export default function gateChecker(pi: ExtensionAPI): void {
     text: pi.zod.string(),
     source: pi.zod.union([pi.zod.literal("interactive"), pi.zod.literal("rpc")]),
   });
-  const policyFingerprint = (): string =>
-    hashContent(`${config.level}\n${config.verifyCmd ?? ""}\n${config.complexityCmd ?? ""}`);
+  const verifyForRoot = (root: string | null): { command: string | null; error: string | null } => {
+    if (root === null) return { command: null, error: null };
+    try {
+      return { command: verifyFor(config, identity(root).common_dir), error: null };
+    } catch (error) {
+      logFailure(`verify command could not be resolved for ${root}`, error);
+      return { command: null, error: String(error) };
+    }
+  };
+  const policyFingerprint = (verifyCommand: string | null, verifyError: string | null): string =>
+    hashContent(`${config.level}\n${verifyError === null ? (verifyCommand ?? "") : "\0unresolved"}\n${config.complexityCmd ?? ""}`);
   const appendJournal = (kind: string, fields: JournalFields = {}): void => {
     if (!requestId) return;
     try {
@@ -734,11 +747,15 @@ export default function gateChecker(pi: ExtensionAPI): void {
       evidence.baselineSnapshots = baseline.snapshots;
       evidence.baselineError = baseline.error;
       evidence.repoRoot = baseline.repo_root;
+      const verify = verifyForRoot(baseline.repo_root);
+      evidence.verifyCommand = verify.command;
+      evidence.verifyError = verify.error;
       appendJournal("repository_bound", {
         repo_root: baseline.repo_root,
         baseline_sha: baseline.sha,
         baseline_dirty: [...baseline.dirty].sort(),
         baseline_snapshots_hash: baselineSnapshotHash(),
+        policy_fingerprint: policyFingerprint(evidence.verifyCommand, evidence.verifyError),
       });
       setStatus(context, armingStatus());
       return;
@@ -775,9 +792,9 @@ export default function gateChecker(pi: ExtensionAPI): void {
       logFailure(`baseline blob cleanup failed for request ${id}`, error);
     }
   };
-  const restoreJournal = (context: ExtensionContext): void => {
+  const restoreJournal = (context: ExtensionContext): string | null | undefined => {
     mutationLease.releaseAll("journal_restore");
-    let cwdRoot: string | null = null;
+    let cwdRoot: string | null | undefined;
     let unrestorable: string | null = null;
     try {
       cwdRoot = reporoot(context.cwd);
@@ -786,7 +803,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       logFailure("the session repository could not be resolved", error);
     }
     mutationLease.releaseStaleSession(
-      evidence.repoRoot ?? cwdRoot,
+      evidence.repoRoot ?? cwdRoot ?? null,
       context.sessionManager.getSessionFile(),
       "journal_restore_stale",
     );
@@ -796,7 +813,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
         removeRequestBlobs(state.repo_root, state.request_id);
       forgetRequest(state.status === "recovery_required" ? (state.reason ?? "gate journal recovery required") : null);
       if (journalRecovery) setStatus(context, "⚠ gate journal recovery required");
-      return;
+      return cwdRoot;
     }
     let snapshots: unknown = null;
     if (state.repo_root && state.request_id && !unrestorable)
@@ -805,19 +822,23 @@ export default function gateChecker(pi: ExtensionAPI): void {
       } catch (error) {
         unrestorable = `the restored request baseline could not be read: ${String(error)}`;
       }
+    const sameRequest = requestId === state.request_id && evidence.repoRoot === state.repo_root;
+    // A resumed request may have bound a repository other than the session cwd.
+    const verify = sameRequest
+      ? { command: evidence.verifyCommand, error: evidence.verifyError }
+      : verifyForRoot(state.repo_root);
     if (
       unrestorable ||
-      state.policy_fingerprint !== policyFingerprint() ||
       (cwdRoot && cwdRoot !== state.repo_root) ||
       state.baseline_sha === null ||
-      snapshots === null || typeof snapshots !== "object" || Array.isArray(snapshots)
+      snapshots === null || typeof snapshots !== "object" || Array.isArray(snapshots) ||
+      state.policy_fingerprint !== policyFingerprint(verify.command, verify.error)
     ) {
       if (state.baseline_sha !== null) removeRequestBlobs(state.repo_root, state.request_id);
       forgetRequest(unrestorable ?? "the restored request lacks complete adjudication evidence; start a fresh request");
       setStatus(context, "⚠ stale gate journal closed");
-      return;
+      return cwdRoot;
     }
-    const sameRequest = requestId === state.request_id;
     if (!sameRequest) verifyCache = null;
     requestId = state.request_id;
     continuationCount = state.continuation;
@@ -833,6 +854,9 @@ export default function gateChecker(pi: ExtensionAPI): void {
     evidence.baselineSnapshots = snapshots;
     evidence.baselineDirty = new Set(state.baseline_dirty);
     evidence.repoRoot = state.repo_root;
+    evidence.verifyCommand = verify.command;
+    evidence.verifyError = verify.error;
+    return cwdRoot;
   };
   // the one place request state resets; a closed request never leaves a chain count or blocking key behind.
   const forgetRequest = (recovery: string | null): void => {
@@ -853,36 +877,50 @@ export default function gateChecker(pi: ExtensionAPI): void {
   const recordProvenance = (record: SubagentEvidence | null): void => {
     if (record) evidence.subagents = mergeprovenance(evidence.subagents, record);
   };
-  const armingStatus = (): string => {
+  const armingStatus = (verifyCommand = requestId ? evidence.verifyCommand : null): string => {
     const bits = [policy.enabled ? `gate: ${config.level}` : "gate: off"];
     if (configUnreadable) bits.push("⚠ config unreadable");
     if (!policy.enabled) return bits.join(" · ");
-    if (policy.verify !== "off" && config.verifyCmd) bits.push(`verify: ${config.verifyCmd}`);
+    if (policy.verify !== "off" && verifyCommand) bits.push(`verify: ${verifyCommand}`);
     if (policy.complexity !== "off" && config.complexityCmd) bits.push(`complexity: ${config.complexityCmd}`);
     if (policy.commit === "block") bits.push("commit required");
     return bits.join(" · ");
   };
-  const applyLevel = (level: string, context: ExtensionContext): void => {
-    if (!LEVELS.includes(level)) {
-      context.ui.notify(`unknown level "${level}". use low, medium, or high.`, "error");
+  const sessionVerify = (cwd: string): string | null => {
+    if (!policy.enabled) return null;
+    try {
+      return verifyForRoot(reporoot(cwd)).command;
+    } catch (error) {
+      logFailure("the session repository could not be resolved", error);
+      return null;
+    }
+  };
+  const levelDescription = (verifyCommand: string | null): string =>
+    `${describeLevel(config.level, verifyCommand, config.complexityCmd)}\nsource: ${configPath()}`;
+  const applyLevel = (level: GateConfig["level"], context: ExtensionContext): void => {
+    try {
+      config = { ...loadConfig(), level };
+      configUnreadable = false;
+    } catch (error) {
+      configUnreadable = true;
+      logFailure(`config ${configPath()} could not be read`, error);
+      notify(context, `could not change gate level: ${String(error)}`, "error");
+      setStatus(context, armingStatus());
       return;
     }
-    config = { ...config, level };
     policy = policyFor(level);
     verifyCache = null;
     lastBlockingKey = null;
     try {
-      const saved = saveConfig(level, config.verifyCmd, config.complexityCmd);
-      if (saved.ok) configUnreadable = false;
-      else context.ui.notify(`could not save gate config: ${saved.error}`, "error");
+      const saved = saveConfig(config);
+      if (saved.ok) config.source = "config";
+      else notify(context, `could not save gate config: ${saved.error}`, "error");
     } catch (error) {
-      context.ui.notify(`could not save gate config: ${String(error)}`, "error");
+      notify(context, `could not save gate config: ${String(error)}`, "error");
     }
-    context.ui.notify(
-      `${describeLevel(level, config.verifyCmd, config.complexityCmd)}\nsource: ${configPath()}`,
-      "info",
-    );
-    context.ui.setStatus("gate", armingStatus());
+    const verifyCommand = sessionVerify(context.cwd);
+    notify(context, levelDescription(verifyCommand), "info");
+    setStatus(context, armingStatus(requestId ? evidence.verifyCommand : verifyCommand));
   };
 
   pi.registerCommand("gates-engage", {
@@ -895,25 +933,16 @@ export default function gateChecker(pi: ExtensionAPI): void {
     handler: async (args, context) => {
       const parts = args.trim().toLowerCase().split(/\s+/).filter(Boolean);
       if (!parts.length) {
-        context.ui.notify(
-          `${describeLevel(config.level, config.verifyCmd, config.complexityCmd)}\nsource: ${configPath()}`,
-          "info",
-        );
+        notify(context, levelDescription(sessionVerify(context.cwd)), "info");
         return;
       }
       if (parts.length > 1) {
-        context.ui.notify(
-          "trailing text cannot set a verification command; use OMP_VERIFY_CMD or the persisted config",
-          "error",
-        );
+        notify(context, "use /gates-verify to set the repository's verification command", "error");
         return;
       }
       const level = parts[0];
-      if (level === "off" || !LEVELS.includes(level)) {
-        context.ui.notify(
-          `unknown level "${level}". use low, medium, or high. to turn the gates off entirely use /gates-disable.`,
-          "error",
-        );
+      if (level !== "low" && level !== "medium" && level !== "high") {
+        notify(context, `unknown level "${level}". use low, medium, or high. to turn the gates off entirely use /gates-disable.`, "error");
         return;
       }
       applyLevel(level, context);
@@ -922,6 +951,46 @@ export default function gateChecker(pi: ExtensionAPI): void {
   pi.registerCommand("gates-disable", {
     description: "turn every gate off",
     handler: async (_args, context) => applyLevel("off", context),
+  });
+  const verifyDescription = (command: string | null): string =>
+    `verify: ${command ?? "no command set for this repository"}\nsource: ${configPath()}`;
+  pi.registerCommand("gates-verify", {
+    description: "show, set, or clear (off) the verification command for this repository",
+    handler: async (args, context) => {
+      try {
+        const root = reporoot(context.cwd);
+        if (root === null) {
+          notify(context, "/gates-verify requires a Git work tree", "error");
+          return;
+        }
+        const commonDir = identity(root).common_dir;
+        const command = args.trim();
+        if (!command) {
+          notify(context, verifyDescription(verifyFor(loadConfig(), commonDir)), "info");
+          return;
+        }
+        if (command !== "off") {
+          const parsed = parseGateCommand(args);
+          if ("refusal" in parsed) {
+            notify(context, parsed.refusal, "error");
+            return;
+          }
+        }
+        const saved = setVerifyFor(commonDir, command === "off" ? null : args);
+        if (!saved.ok) {
+          notify(context, `could not save gate config: ${saved.error}`, "error");
+          return;
+        }
+        config.verify = saved.config.verify;
+        configUnreadable = false;
+        const selected = command === "off" ? null : command;
+        notify(context, verifyDescription(selected), "info");
+        setStatus(context, armingStatus(requestId ? evidence.verifyCommand : selected));
+      } catch (error) {
+        logFailure("/gates-verify could not read or update the repository's verify command", error);
+        notify(context, `/gates-verify could not read or update the repository's verify command: ${String(error)}`, "error");
+      }
+    },
   });
   const frustrationSchema = pi.zod.object({
     agent_id: pi.zod.string().describe('your assigned id (e.g. "main" or the subagent id)'),
@@ -1148,21 +1217,26 @@ export default function gateChecker(pi: ExtensionAPI): void {
       }
     }
 
-    if (
-      evaluatedRequestId && policy.verify !== "off" && config.verifyCmd &&
-      (hasChanges || claimsTestSuccess(state.assistantText) ||
-        evidence.subagents.some(({ report }) => claimsTestSuccess(report)))
-    ) {
+    const { verifyCommand, verifyError } = evidence;
+    const verifyDue = hasChanges || claimsTestSuccess(state.assistantText) ||
+      evidence.subagents.some(({ report }) => claimsTestSuccess(report));
+    if (evaluatedRequestId && policy.verify !== "off" && verifyDue && verifyError !== null) {
+      failures.push({
+        gate: "verify",
+        rule: "verify_failed",
+        detail: `verify command could not be resolved: ${verifyError}`,
+      });
+    } else if (evaluatedRequestId && policy.verify !== "off" && verifyCommand && verifyDue) {
       const key = treeStateKey(state.gitCwd);
       if (!verifyCache || verifyCache.key !== key) {
-        setStatus(context, `running verify: ${config.verifyCmd}`);
-        let failure = await runVerifyGate(state.hasGit ? state.gitCwd : state.cwd, config.verifyCmd);
+        setStatus(context, `running verify: ${verifyCommand}`);
+        let failure = await runVerifyGate(state.gitCwd, verifyCommand);
         if (requestId !== evaluatedRequestId) return;
         if (!failure && treeStateKey(state.gitCwd) !== key)
           failure = {
             gate: "verify",
             rule: "verify_failed",
-            detail: `\`${config.verifyCmd}\` did not verify an unchanged tree. make sure the verify command leaves files unchanged and the tree can be fingerprinted.`,
+            detail: `\`${verifyCommand}\` did not verify an unchanged tree. make sure the verify command leaves files unchanged and the tree can be fingerprinted.`,
           };
         verifyCache = failure ? null : { key };
         evidence.verifyPassed = !failure;
@@ -1174,17 +1248,17 @@ export default function gateChecker(pi: ExtensionAPI): void {
         });
         record("gate_eval", {
           rules: [failure ? "verify_failed" : "verify_passed"],
-          cmd: config.verifyCmd,
+          cmd: verifyCommand,
           cwd: state.gitCwd,
         });
       } else {
         evidence.verifyPassed = true;
       }
-    } else if (hasChanges && policy.verify === "block" && !config.verifyCmd) {
+    } else if (hasChanges && policy.verify === "block" && !verifyCommand) {
       failures.push({
         gate: "verify",
         rule: "no_test_run",
-        detail: `changed ${state.changedCount} files, but this level requires a configured verify command. set verifyCmd (or OMP_VERIFY_CMD).`,
+        detail: `changed ${state.changedCount} files, but this level requires a configured verify command. configure the repository with /gates-verify.`,
       });
     }
 
@@ -1361,15 +1435,11 @@ export default function gateChecker(pi: ExtensionAPI): void {
   });
   pi.on("session_start", (event, context) => {
     if (!parseEvent(eventSchema, event)) return;
-    restoreJournal(context);
-    let status = armingStatus();
+    const cwdRoot = restoreJournal(context);
+    const verifyCommand = requestId ? evidence.verifyCommand : policy.enabled ? verifyForRoot(cwdRoot ?? null).command : null;
+    let status = armingStatus(verifyCommand);
     if (requestId) status = `${status} · resumed`;
-    else if (policy.enabled)
-      try {
-        if (reporoot(context.cwd) === null) status = `${status} · low: no git`;
-      } catch (error) {
-        logFailure("the session repository could not be resolved", error);
-      }
+    else if (policy.enabled && cwdRoot === null) status = `${status} · low: no git`;
     setStatus(context, status);
   });
   pi.on("session_branch", (event, context) => {
@@ -1408,6 +1478,9 @@ export default function gateChecker(pi: ExtensionAPI): void {
     evidence.baselineSha = baseline.sha;
     evidence.baselineDirty = baseline.dirty;
     evidence.repoRoot = baseline.repo_root;
+    const verify = verifyForRoot(baseline.repo_root);
+    evidence.verifyCommand = verify.command;
+    evidence.verifyError = verify.error;
     evidence.baselineSnapshots = baseline.snapshots;
     evidence.baselineError = baseline.error;
     appendJournal("request_start", {
@@ -1415,7 +1488,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       baseline_sha: baseline.sha,
       baseline_dirty: [...baseline.dirty].sort(),
       baseline_snapshots_hash: baselineSnapshotHash(),
-      policy_fingerprint: policyFingerprint(),
+      policy_fingerprint: policyFingerprint(evidence.verifyCommand, evidence.verifyError),
     });
     if (baseline.sha === null && baseline.error === null) {
       setStatus(context, `${armingStatus()} · low: no git`);

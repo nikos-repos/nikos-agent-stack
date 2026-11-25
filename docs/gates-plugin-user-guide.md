@@ -122,6 +122,16 @@ source: [declared extension entries and package contents](../package.json)
 
 with no argument, this command prints the active level, the marker, claim, manifest, subagent, snapshot, verification, complexity, commit, runtime, and runaway status lines, plus the configuration source. it prints no separate lines for the inline notice, `no-absolute-home-path`, missing interrogation, or advisory risk; see [engagement levels](#engagement-levels) for those modes.
 
+### configure verification for this repository
+
+```text
+/gates-verify
+/gates-verify bun test
+/gates-verify off
+```
+
+with no argument, `/gates-verify` shows the stored command for the session's repository, or says none is set, and shows the config path. pass a command to set it, or `off` to clear it. the command must name one program with plain arguments, and the session must be in a git work tree.
+
 ### use the normal coding profile
 
 ```text
@@ -136,7 +146,7 @@ medium blocks unfinished added lines, home paths left after a `no-absolute-home-
 /gates-engage high
 ```
 
-high blocks the completion, citation, snapshot, manifest, subagent-claim, verification, commit, and runtime families. a configured complexity command stays warning-only at every level, and scope risk findings stay advisory at every level. it blocks a failing configured verification command, but it does not invent a verifier. configure verification with `OMP_VERIFY_CMD` before a session or with `verifyCmd` in persisted configuration; trailing command text is rejected.
+high blocks the completion, citation, snapshot, manifest, subagent-claim, verification, commit, and runtime families. a configured complexity command stays warning-only at every level, and scope risk findings stay advisory at every level. use `/gates-verify` to configure a verifier; `/gates-engage` only takes a level.
 
 ### use warnings only
 
@@ -154,7 +164,7 @@ low keeps delivery findings advisory.
 
 `/gates-disable` stops enforcement. the extension still opens a `request_start` journal entry and a terminal journal entry for each request, and still records a `no_git` ledger entry when the working directory is not a git repository.
 
-slash level changes apply in the current session and persist for later sessions. direct edits to persisted configuration are not reloaded by a live slash call: restart omp before a slash level change after an edit, or set the relevant `OMP_*` environment before the session.
+slash level changes apply in the current session and persist for later sessions. they read the config file before saving, so changing the level does not discard verification commands set for other repositories.
 
 ### update the running plugin
 
@@ -188,7 +198,7 @@ source: [command registration and live policy updates](../gate-checker/index.ts)
 | telemetry | off | on | on | on |
 | stalemate release and continuation cap | not applicable | on | on | on |
 
-medium and high emit blocking `no_test_run` when files changed and no verification command is configured. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a destructive operation, not at session stop: a live lease conflict blocks that operation at every enabled level, except when the holder is an ancestor session, independent of this warning and block matrix.
+medium and high emit blocking `no_test_run` when files changed and no verification command is configured for the request's repository. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a destructive operation, not at session stop: a live lease conflict blocks that operation at every enabled level, except when the holder is an ancestor session, independent of this warning and block matrix.
 
 `auto` means:
 
@@ -289,14 +299,14 @@ source: [journal reducer](../gate-checker/journal.js), [journal lifecycle and pr
 | `no-absolute-home-path` | an added line still carries an absolute home path after an interruption, or the installed rule or its conditions could not be loaded | remove the absolute home path or restore the installed rule and fix its conditions |
 | `missing_interrogation` | the changed generation has no interrogate call | call `interrogate` for this generation |
 | `fabricated_modification` | the final response claims a backticked file changed, but the observed diff does not contain it | change the file or remove the claim |
-| `unverified_test_claim` | the final response claims tests passed but the gate did not verify the current tree | configure a verify command or remove the claim |
+| `unverified_test_claim` | the final response claims tests passed but the gate did not verify the current tree | configure verification with `/gates-verify` or remove the claim |
 | `ungrounded_snapshot_tag` | the response cites a four-hex read or edit snapshot tag that this request did not receive | use a current tool result or remove the tag |
 | `subagent_missing_manifest` | a referenced subagent report has no literal or json changed-file manifest | add the manifest or verify the work without relying on the report |
 | `subagent_manifest_mismatch` | a manifest lists a file outside the observed diff | correct the manifest or the work |
 | `subagent_fabricated_modification` | subagent prose claims a file changed outside the observed diff | verify and correct the report |
-| `subagent_unverified_test` | a referenced subagent claims tests passed but the parent gate did not verify the current tree | configure a verify command or do not repeat the claim |
+| `subagent_unverified_test` | a referenced subagent claims tests passed but the parent gate did not verify the current tree | configure verification with `/gates-verify` or do not repeat the claim |
 | `verify_failed` | the configured verification command is refused, fails to start, exits nonzero, times out, or does not verify an unchanged tree | fix the failure; do not weaken the check or let it change the tree |
-| `no_test_run` | medium or high sees changed files without a configured verifier | configure a verify command |
+| `no_test_run` | medium or high sees changed files without a verifier for the request's repository | configure verification with `/gates-verify`, or use low outside a repository |
 | `complexity_failed` | the configured complexity command was refused, failed, or reported findings on the changed paths | warning only |
 | `uncommitted_changes` | high mode finds tracked unstaged or staged changes | commit the logical unit or lower the engagement level |
 | `recovery_required` | the request journal is malformed, stale, policy-incompatible, or lacks a readable baseline snapshot blob | start a fresh request |
@@ -320,7 +330,7 @@ source: [advisory risk rules](../gate-checker/risks.js), [risk integration](../g
 
 ### persisted configuration
 
-by default, slash commands atomically save configuration through a temporary file and rename: readers see the previous complete file or the new one, and failed saves leave the previous file intact. an absent file falls through to the environment and the default level. if the file cannot be read or does not contain a valid json object, the gate stays armed on the environment or default level: the status shows `⚠ config unreadable`, and the omp log names the file and error. fix the file and restart omp, or rewrite it with a successful slash level change to clear the warning. the path is:
+by default, slash commands save configuration atomically through a temporary file and rename: readers see the previous complete file or the new one, and failed saves leave the previous file intact. an absent file falls back to the environment and the default level. if the file is unreadable or invalid at startup, the gate stays armed on the environment or default level, the status shows `⚠ config unreadable`, and the omp log names the file and error. a slash command that updates the config refuses to replace an unreadable or invalid file. fix the file and restart omp, or retry the command after fixing the file. the path is:
 
 ```text
 ~/.omp/gate-checker/config.json
@@ -331,16 +341,16 @@ format:
 ```json
 {
   "level": "medium",
-  "verifyCmd": "bun test",
+  "verify": { "/path/to/repo/.git": "bun test" },
   "complexityCmd": "bun run lint:complexity"
 }
 ```
 
-set `verifyCmd` to the program and arguments that verify your project.
+verification is configured per repository. the `verify` object maps absolute git common-directory paths to non-empty commands. linked worktrees share an entry. use `/gates-verify` to show, set, or clear the current repository's command.
 
 set `complexityCmd` to the program and arguments that check complexity, such as the `lint:complexity` package script in the example. when a request changed files, the gate appends their paths and reports any `complexity_failed` findings as warnings.
 
-both commands name one program with plain arguments, started directly in the request's root without a shell. surrounding whitespace is ignored and runs of whitespace separate arguments. a blank value does not configure a command. the gate refuses a program named `cd` (including a path ending in `/cd`), embedded line breaks, and tokens containing `|`, `&`, `;`, `<`, `>`, `(`, `)`, `$`, `` ` ``, `\`, `"`, `'`, `*`, or `~`.
+both commands name one program with plain arguments, started directly in the request's root without a shell. surrounding whitespace is ignored and runs of whitespace separate arguments. the gate refuses a program named `cd` (including a path ending in `/cd`), embedded line breaks, and tokens containing `|`, `&`, `;`, `<`, `>`, `(`, `)`, `$`, `` ` ``, `\`, `"`, `'`, `*`, or `~`.
 
 put compound steps or arguments that need shell quoting in an executable script or package script and name it in the configuration. an environment-assignment prefix such as `CI=1 bun test` tries to start `CI=1` as a program and fails; set the variable in the environment or in the script instead. a program that needs a shell wrapper to start, such as a Windows `.cmd` shim, cannot be used as the gate command.
 
@@ -350,8 +360,6 @@ put compound steps or arguments that need shell quoting in an executable script 
 2. `OMP_GATES_LEVEL`.
 3. the default level, medium.
 
-`OMP_VERIFY_CMD` supplies a verification command when the persisted configuration does not contain one.
-
 `OMP_COMPLEXITY_CMD` supplies a complexity command when the persisted configuration does not contain one.
 
 ### environment variables
@@ -359,7 +367,6 @@ put compound steps or arguments that need shell quoting in an executable script 
 | variable | purpose |
 |---|---|
 | `OMP_GATES_LEVEL` | selects `off`, `low`, `medium`, or `high` when no persisted config takes precedence |
-| `OMP_VERIFY_CMD` | sets the verification command when the config file does not set one |
 | `OMP_COMPLEXITY_CMD` | sets the complexity command when the config file does not set one |
 | `OMP_GATE_CONFIG` | redirects the persisted configuration file |
 | `OMP_GATE_LEDGER` | redirects the telemetry ledger |
@@ -371,11 +378,10 @@ shell examples:
 
 ```sh
 export OMP_GATES_LEVEL=medium
-export OMP_VERIFY_CMD='bun test'
 omp
 ```
 
-because the persisted file has higher precedence, remove or edit it before an environment-only override can change the level. slash commands preserve the in-memory verification and complexity commands. after editing the persisted file, restart omp before any slash level change; a live slash call does not reload disk and can rewrite the stale verifier. alternatively, set the relevant `OMP_*` environment before the session, subject to persisted-config precedence. `/gates-disable` also preserves the verifier for later re-engagement.
+because the persisted file has higher precedence, remove or edit it before an environment-only override can change the level. slash commands that change a setting read the file before writing it. `/gates-disable` preserves the verification map for later re-engagement.
 
 source: [configuration loading, saving, and precedence](../gate-checker/config.js), [slash command behavior](../gate-checker/index.ts)
 
@@ -472,13 +478,12 @@ when the working directory is outside every git work tree (including a bare repo
 - compares the first-touch snapshot with final content.
 - judges only watched paths.
 - uses a 2 mib snapshot-reader limit and skips non-regular or oversized files before reading.
-- still runs a configured verification command.
-- does not run the commit gate.
+- has no verification command and does not run the commit gate.
 
 before each tool effect, the extension checks an explicit tool working directory,
 an explicit file path, and the current harness working directory. the first
 repository found becomes authoritative for the request. its commit, dirty paths,
-snapshots, root, lease, verification directory, and commit policy apply as if the
+snapshots, root, lease, verification command, and commit policy apply as if the
 request started there. earlier no-git evidence stays in the final scope.
 
 a request never binds to a second repository. when later tool activity points to
@@ -497,7 +502,7 @@ source: [no-git diff and repository binding](../gate-checker/index.ts), [snapsho
 
 ## verification command behavior
 
-when verification is enabled and a command is configured, the extension runs it if it observes changed files or an assistant or subagent report claims tests passed. it runs in the repository root, or the current working directory in no-git mode.
+the extension selects the verification command when the request binds its repository. when verification is enabled and a command is configured, the extension runs it in the request's repository root if it observes changed files or an assistant or subagent report claims tests passed. setting or clearing a command applies to new requests in the current session, not to an open request that has already selected its command. other sessions load the change when they restart or update a setting.
 
 behavior:
 
@@ -505,14 +510,14 @@ behavior:
 - timeout: 15 minutes; kills the whole process group and waits for it to close.
 - output capture: the last 64 kib per stream; large successful output does not fail verification.
 - standard input: closed.
-- an invalid command produces `verify_failed` with a refusal reason before any process starts. a spawn error, nonzero exit, or timeout produces `verify_failed` with error or output details (up to the last 20 lines). a successful exit does not count if the tree fingerprint differs before and after the run.
+- `/gates-verify` refuses shell syntax before saving. an invalid command set directly in the config file produces `verify_failed` with a refusal reason before any process starts. a spawn error, nonzero exit, or timeout produces `verify_failed` with error or output details (up to the last 20 lines). a successful exit does not count if the tree fingerprint differs before and after the run.
 - only passing results at an unchanged tree are cached, within the same request.
-- the cache key changes with the git tree state, including untracked status, or with watched-file content in no-git mode.
+- the cache key changes with the git tree state, including untracked status.
 - git fingerprint errors are logged once per request within one session process, and the fingerprint stays unknown. a fresh process that resumes the request can log the error again. a watched-file fingerprint read error produces `scope_unavailable` at stop, or an error from `interrogate` if called directly. fix the repository or file access and retry.
 - failures are not cached; the command is checked again after a continuation.
 - only a passing gate-run verification at the current tree backs a “tests passed” claim. a manual test run does not count.
 
-the plugin does not guess a default test command. when medium or high sees changed files and no `verifyCmd` (or `OMP_VERIFY_CMD`), it emits blocking `no_test_run`.
+the plugin does not guess a default test command. when medium or high sees changed files and the request has no repository command, it emits blocking `no_test_run`.
 
 source: [verification execution and cache](../gate-checker/index.ts), [level display](../gate-checker/config.js)
 
@@ -861,22 +866,19 @@ source: [declared executable](../package.json), [cli entry point](../gate-checke
 
 ### a level change does not take effect
 
-slash level changes apply live, but they use configuration loaded when the extension started. if you edit the persisted file, restart omp before a slash level change. or set the relevant `OMP_*` environment before the session, subject to persisted-config precedence. a live slash call never reloads disk.
+slash level changes apply live and read the file before saving. if the config is unreadable, the command reports the error and leaves the level unchanged. an environment setting takes effect on startup only when the persisted config does not take precedence.
 
 source: [configuration precedence](../gate-checker/config.js)
 
-### high says verification is off
+### high reports no verification command
 
-high does not invent a test command. with changed files and no configured verify command, medium and high emit blocking `no_test_run`. set `OMP_VERIFY_CMD` before starting omp when the persisted config has no verifier, or edit `verifyCmd` in the persisted configuration, restart omp, then run:
+high does not invent a test command. with changed files and no configured repository command, medium and high emit blocking `no_test_run`. in the repository, set a command with `/gates-verify bun test` or name the program that verifies your project.
 
-```text
-/gates-engage high
-```
 source: [high-level description](../gate-checker/config.js), [no-test-run check](../gate-checker/index.ts)
 
 ### a test-success statement is rejected
 
-configure a verification command with `verifyCmd` or `OMP_VERIFY_CMD`, or remove the claim. only the gate's own passing verification for the current tree counts; a manual run or a subagent report is not gate verification.
+configure a verification command with `/gates-verify` or remove the claim. only the gate's own passing verification for the current tree counts; a manual run or a subagent report is not gate verification.
 
 source: [test evidence checks](../gate-checker/index.ts)
 
@@ -921,8 +923,8 @@ source: [commit routing activation](../gate-checker/index.ts)
 ### the plugin reports low: no git
 
 the current tool context does not identify a git repository. the plugin still
-watches `write` and `edit` paths and runs verification. the first later tool call
-with a repository `cwd` or path binds that repository automatically. until then,
-the plugin cannot prove changes made outside watched hooks or enforce commits.
+watches `write` and `edit` paths. the first later tool call with a repository
+`cwd` or path binds that repository automatically. until then, the plugin cannot
+run verification, enforce commits, or prove changes made outside watched hooks.
 
 source: [baseline and automatic repository binding](../gate-checker/index.ts)
