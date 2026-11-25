@@ -12,6 +12,7 @@
 
 ### added
 
+- testing: `docs/testing.md` is the testing guide, adopted from the testing kit, and `docs/test-map.md` lists each module's owning test file (all untested today). `bun run lint` now runs `landmines.mjs`, which runs oxlint with the `@interfere/landmines` rules and holds each test file to an exact count in `landmines.allow` in `package.json`. `bunfig.toml` preloads `offline.mjs` into `bun test`: a `node:net`, `node:tls` or `node:dns` call off the machine fails the test; `fetch`, `node:http`, `Bun.connect` and `Bun.dns` are not covered under Bun. `bun run verify` runs the check and the owning test files of the changed modules and prints the `Verified:` line for the commit body; `--full` adds the whole suite. `REVIEW.md` holds diff-triggered review rows, none yet.
 - gates: `/gates verify` shows, sets or clears the verify command for the session's repository. a level change keeps other repositories' entries.
 - gates: `gate-checker replay <rule>` judges a rule against recorded transcript cases with the gate's own function and prints caught, allowed, missed, wrongly blocked and unevaluable. a record is written only when every case matched and the run held both a catch and an allow. predicates exist for `raw_commit` and `ncm_admit`.
 - gates: every ledger row carries `request_id` and `session_id`; lease rows keep the holder's ids as `holder_request_id` and `holder_session_id`. each gate verify run writes one receipt (`verify_id`, root, tree key, command, outcome) to the journal and the ledger.

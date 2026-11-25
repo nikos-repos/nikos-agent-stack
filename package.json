@@ -108,7 +108,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "lint": "node landmines.mjs",
-    "check": "bun run typecheck && bun run lint"
+    "check": "bun run typecheck && bun run lint",
+    "verify": "bun verify.ts"
   },
   "devDependencies": {
     "@interfere/landmines": "0.3.1",

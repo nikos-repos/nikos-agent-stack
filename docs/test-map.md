@@ -2,7 +2,7 @@
 
 Each source module and the one test file that owns it. A module's guards live in its owning file and nowhere else (`docs/testing.md`, "What a test asserts"). An owning test file sits beside its module as `<module>.test.ts`. `untested` means no test file owns the module yet.
 
-`verify.ts` reads the table below to pick the test files a change must run, so keep one row per module, with both paths in backticks and relative to the repo root. The checks themselves (`landmines.mjs`, `offline.mjs`, `verify.ts`) are judges, not modules, and have no row.
+`verify.ts` reads the table below to pick the test files a change must run, so keep one row per source file, with both paths in backticks and relative to the repo root.
 
 |Module|Owning test file|
 |---|---|
@@ -26,10 +26,12 @@ Each source module and the one test file that owns it. A module's guards live in
 |`gate-checker/risks.js`|untested|
 |`gate-checker/scope.js`|untested|
 |`gate-checker/settlement.ts`|untested|
+|`landmines.mjs`|untested|
 |`n-code-mode/hooks/stop.ts`|untested|
 |`n-code-mode/hooks/turn-start.ts`|untested|
 |`n-code-mode/index.ts`|untested|
 |`n-code-mode/ncm.ts`|untested|
+|`offline.mjs`|untested|
 |`omnipotence/api.ts`|untested|
 |`omnipotence/blueprints.ts`|untested|
 |`omnipotence/cli.ts`|untested|
@@ -47,3 +49,4 @@ Each source module and the one test file that owns it. A module's guards live in
 |`orchestrate-prompt/index.ts`|untested|
 |`stop-slot.ts`|untested|
 |`token-efficiency/measure.ts`|untested|
+|`verify.ts`|untested|
