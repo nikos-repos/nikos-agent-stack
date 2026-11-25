@@ -25,6 +25,7 @@ test("a block family needs a current record for every rule, not just the one fou
         state: "unknown", blocking: [], unsettled: [{ ...verifyFailure, severity: "warn" }],
         unproven: true, status: "⚠ 1 unsettled finding(s): verify_failed",
       });
+    expect(statusText(unknown, { ...statusOptions, hasGit: false })).toBe("⚠ 1 unsettled finding(s): verify_failed · low: no git");
   }
 
   const records = [verified, record("no_test_run", "no-test-hash")];

@@ -81,7 +81,7 @@ export function statusText(settlement: Settlement, options: StatusOptions): stri
     case "contradicted":
       return `⚠ ${blocking.length} gate failure(s) — forcing continuation (${options.continuationCount}/${options.maxContinuations})`;
     case "unknown":
-      return `⚠ ${unsettled.length} unsettled finding(s): ${ruleNames(unsettled)}`;
+      return `⚠ ${unsettled.length} unsettled finding(s): ${ruleNames(unsettled)}${options.hasGit ? "" : " · low: no git"}`;
     case "released": {
       const rules = `${ruleNames(blocking)}${unsettled.length ? `; ${unsettled.length} unsettled finding(s): ${ruleNames(unsettled)}` : ""}`;
       if (options.releaseReason === "continuation_cap")

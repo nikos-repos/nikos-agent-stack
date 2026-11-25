@@ -120,7 +120,7 @@ source: [declared extension entries and package contents](../package.json)
 /gates-engage
 ```
 
-with no argument, this command prints the active level, the marker, claim, manifest, subagent, snapshot, verification, complexity, commit, runtime, and runaway status lines, plus the configuration source. it prints no separate lines for the inline notice, `no-absolute-home-path`, missing interrogation, or advisory risk; see [engagement levels](#engagement-levels) for those modes.
+with no argument, this command prints the active level, the marker, claim, manifest, subagent, snapshot, verification, complexity, commit, runtime, and runaway status lines, plus the configuration source. `blocks only after replay` lists families that currently warn because their replay evidence is missing or stale. it prints no separate lines for the inline notice, `no-absolute-home-path`, missing interrogation, or advisory risk; see [engagement levels](#engagement-levels) for those modes.
 
 ### configure verification for this repository
 
@@ -138,7 +138,7 @@ with no argument, `/gates-verify` shows the stored command for the session's rep
 /gates-engage medium
 ```
 
-medium blocks unfinished added lines, home paths left after a `no-absolute-home-path` interruption, unsupported file or test claims, contradicted subagent reports, missing interrogation, missing test evidence, failing verification, runtime or scope recovery failures. it does not require a commit.
+medium is set to block unfinished added lines, absolute home paths in added lines, unsupported file or test claims, contradicted subagent reports, missing interrogation, missing test evidence, failing verification, and runtime or scope recovery failures. families marked `block` require [current replay evidence](#engagement-levels). medium does not require a commit.
 
 ### use strict delivery checks
 
@@ -146,7 +146,7 @@ medium blocks unfinished added lines, home paths left after a `no-absolute-home-
 /gates-engage high
 ```
 
-high blocks the completion, citation, snapshot, manifest, subagent-claim, verification, commit, and runtime families. a configured complexity command stays warning-only at every level, and scope risk findings stay advisory at every level. use `/gates-verify` to configure a verifier; `/gates-engage` only takes a level.
+high is set to block the completion, citation, snapshot, manifest, subagent-claim, verification, commit, and runtime families when they have [current replay evidence](#engagement-levels). a configured complexity command stays warning-only at every level, and scope risk findings stay advisory at every level. use `/gates-verify` to configure a verifier; `/gates-engage` only takes a level.
 
 ### use warnings only
 
@@ -185,7 +185,7 @@ source: [command registration and live policy updates](../gate-checker/index.ts)
 |---|---:|---:|---:|---:|
 | inline marker notice after `write` or `edit` | off | on | on | on |
 | forbidden markers in added lines | off | warn | block | block |
-| absolute home path left in an added line after a `no-absolute-home-path` interruption | off | warn | block | block |
+| absolute home path in an added line | off | warn | block | block |
 | missing interrogate call for a changed generation (`missing_interrogation`) | off | warn | block | block |
 | parent file and test claims | off | warn | block | block |
 | snapshot tag references | off | off | warn | block |
@@ -198,7 +198,9 @@ source: [command registration and live policy updates](../gate-checker/index.ts)
 | telemetry | off | on | on | on |
 | stalemate release and continuation cap | not applicable | on | on | on |
 
-medium and high emit blocking `no_test_run` when files changed and no verification command is configured for the request's repository. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a destructive operation, not at session stop: a live lease conflict blocks that operation at every enabled level, except when the holder is an ancestor session, independent of this warning and block matrix.
+`block` is the configured grade. a block-graded family warns instead unless every rule in it has a replay record matching the current source hash. each extension instance, including a subagent's, reads records and hashes at startup. if either cannot be read, the error goes to the omp log and the instance proceeds without replay evidence. restart the session to pick up new records. see [replay](#replay).
+
+medium and high report `no_test_run` when files changed and no verification command is configured for the request's repository; it follows the verification family's replay grade. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a destructive operation, not at session stop: a live lease conflict blocks that operation at every enabled level, except when the holder is an ancestor session, independent of this warning and block matrix.
 
 `auto` means:
 
@@ -207,7 +209,7 @@ medium and high emit blocking `no_test_run` when files changed and no verificati
 
 warnings appear in the user interface and ledger, but they never force another model turn. blocking failures can force a continuation.
 
-source: [policy matrix and rule mapping](../gate-checker/config.js), [policy application and severity handling](../gate-checker/index.ts)
+source: [policy matrix and rule mapping](../gate-checker/config.js), [settlement grading](../gate-checker/settlement.ts)
 
 ## automatic extension behavior
 
@@ -230,7 +232,7 @@ tool result
 session stop
   -> derive changed files and added lines
   -> run configured verification and commit gates
-  -> check claims, manifests, snapshots, and markers
+  -> check claims, manifests, snapshots, markers, and added home paths
   -> warn, release, or force a continuation
 ```
 
@@ -244,20 +246,24 @@ source: [inline additions and tool-result hook](../gate-checker/index.ts), [comp
 
 ### interrogate tool
 
-the extension registers an `interrogate` tool with write approval and three required string fields: `unnecessary`, `deleted`, and `simplified`. while gates are enabled and the request changed files, one call is required when the generation adds a file, renames a file, creates an untracked file, or changes a dependency manifest or lockfile. a missing call warns at low and blocks at medium and high with rule `missing_interrogation`. the answer is recorded against the generation fingerprint, so a later changed generation needs a new call.
+the extension registers an `interrogate` tool with write approval and three required string fields: `unnecessary`, `deleted`, and `simplified`. while gates are enabled and the request changed files, one call is required when the generation adds a file, renames a file, creates an untracked file, or changes a dependency manifest or lockfile. a missing call produces `missing_interrogation`, which follows the completion family's grade. the answer is recorded against the generation fingerprint, so a later changed generation needs a new call.
 
 source: [interrogate tool and trigger checks](../gate-checker/index.ts)
 
 ### final response enforcement
 
-at session stop, the plugin partitions findings into warnings and blocks:
+at session stop, the plugin grades findings and renders the status line from one settlement:
 
-- warnings are recorded and shown, then the response is released.
-- blocks return `continue: true` with deterministic failure details, so the agent must continue work.
-- an identical blocking result after one forced continuation is a stalemate. the plugin releases the response and records the outcome.
-- the plugin allows at most three forced continuations. unresolved failures then release for manual review.
+| state | stop decision and status |
+|---|---|
+| `satisfied` | no remaining findings; the response is released and the status says `✓ gates passed` |
+| `unknown` | warnings only; the response is released and the status shows the unsettled count and rule names, not a pass |
+| `contradicted` | at least one blocking finding; the status shows the failure count and continuation progress, and the agent receives deterministic details to fix |
+| `released` | blocking findings remain after a stalemate or the continuation cap; the status shows the reason, count, and rule names, not a pass |
 
-source: [session-stop enforcement and runaway protection](../gate-checker/index.ts)
+an identical blocking result after one forced continuation is a stalemate. the plugin allows at most three forced continuations. warnings and unresolved releases are recorded in the ledger and journal; `passed_with_warnings` remains the journal outcome for `unknown`.
+
+source: [settlement and status text](../gate-checker/settlement.ts), [session-stop enforcement and runaway protection](../gate-checker/index.ts)
 
 ### session-stop decision order
 
@@ -296,7 +302,7 @@ source: [journal reducer](../gate-checker/journal.js), [journal lifecycle and pr
 | rule id | condition | resolution |
 |---|---|---|
 | `forbidden_marker` | an added line contains a default or project marker, or the project marker file exists but cannot be read | implement the behavior or remove the marker; make the marker file readable |
-| `no-absolute-home-path` | an added line still carries an absolute home path after an interruption, or the installed rule or its conditions could not be loaded | remove the absolute home path or restore the installed rule and fix its conditions |
+| `no-absolute-home-path` | an added line contains an absolute home path, or the installed rule or its conditions could not be loaded while checking added lines | remove the absolute home path or restore the installed rule and fix its conditions |
 | `missing_interrogation` | the changed generation has no interrogate call | call `interrogate` for this generation |
 | `fabricated_modification` | the final response claims a backticked file changed, but the observed diff does not contain it | change the file or remove the claim |
 | `unverified_test_claim` | the final response claims tests passed but the gate did not verify the current tree | configure verification with `/gates-verify` or remove the claim |
@@ -370,6 +376,7 @@ put compound steps or arguments that need shell quoting in an executable script 
 | `OMP_COMPLEXITY_CMD` | sets the complexity command when the config file does not set one |
 | `OMP_GATE_CONFIG` | redirects the persisted configuration file |
 | `OMP_GATE_LEDGER` | redirects the telemetry ledger |
+| `OMP_GATE_REPLAY` | redirects the replay directory for case files and replay records |
 | `OMP_GATE_FRUSTRATIONS` | redirects the scratchpad record file |
 | `OMP_GATE_MUTATION_LEASE` | enables the mutation lease at startup by default; set it to `0`, `false`, or `off` to disable it at startup |
 | `OMP_GATE_MUTATION_LEASE_WAIT_MS` | sets how long a destructive tool call waits for a cooperative lease; the default is 5000 ms and negative values become zero |
@@ -410,7 +417,7 @@ rules:
 - matching is case-insensitive.
 - checks apply only to added lines in code files: `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.rs`, `.go`, `.java`, `.rb`, `.sh`, `.c`, `.h`, `.cpp`, `.cs`, `.swift`, and `.kt`.
 
-an added marker in markdown, html, or any other path produces no completion finding. the inline notice, the final check, and the cutover command share this predicate. a marker file that exists but cannot be read is never replaced by the defaults: the final check reports it as a `forbidden_marker` finding, the inline notice fails with an extension error, and cutover exits with status 2.
+an added marker in markdown, html, or any other path produces no completion finding. the inline notice, the final check, and the cutover command share this predicate. a marker file that exists but cannot be read is never replaced by the defaults: the final check reports it as a `forbidden_marker` finding, the inline notice logs a warning and emits no notice, and cutover exits with status 2.
 
 ### default markers
 
@@ -443,7 +450,7 @@ source: [marker list and loading](../gate-checker/predicates.js)
 
 the installed `<agent-dir>/rules/no-absolute-home-path.md` is the only source of path conditions; `<agent-dir>` is `PI_CODING_AGENT_DIR` when set and `~/.omp/agent` otherwise. the file needs yaml front matter with a nonempty `condition:` list of valid javascript regular expressions. a missing or unreadable file, missing front matter or list, empty list, or invalid condition produces a `no-absolute-home-path` finding. restore or fix the rule file and retry.
 
-when native TTSR reports the `no-absolute-home-path` rule during the request, the final check applies these conditions to added lines. a remaining match warns at low and blocks at medium and high. use a relative path, an environment variable, or configuration instead of writing a machine-specific home path into source.
+on every enabled stop with added lines to judge, the final check applies these conditions to those lines, even if native TTSR did not fire. findings follow the completion family's grade. use a relative path, an environment variable, or configuration instead of writing a machine-specific home path into source.
 
 source: [home-path conditions and matching](../gate-checker/predicates.js), [rule application](../gate-checker/index.ts)
 
@@ -517,7 +524,9 @@ behavior:
 - failures are not cached; the command is checked again after a continuation.
 - only a passing gate-run verification at the current tree backs a “tests passed” claim. a manual test run does not count.
 
-the plugin does not guess a default test command. when medium or high sees changed files and the request has no repository command, it emits blocking `no_test_run`.
+while the request remains current, each verification attempt records the same receipt in the request journal's `verify` entry and the ledger's `gate_eval` row: `verify_id`, `root`, `tree_key` (the fingerprint before the command), `command`, and `passed`. join the two records by `verify_id`; both report the same `passed` or `failed` outcome. older journal entries with `verify_id`, `outcome`, and `tree_fingerprint` remain readable.
+
+the plugin does not guess a default test command. when medium or high sees changed files and the request has no repository command, it emits `no_test_run`, graded by the verification family.
 
 source: [verification execution and cache](../gate-checker/index.ts), [level display](../gate-checker/config.js)
 
@@ -538,16 +547,16 @@ the canonical agent directory is `PI_CODING_AGENT_DIR` when set, otherwise
 <agent-dir>/skills/git-commit/SKILL.md
 ```
 
-the extension resolves this path once at module load. while gates are enabled, a bash call that runs a non-amend `git commit` at a shell command boundary is blocked before execution, including forms with `command`, `VAR=value` prefixes, or git global options such as `-C <dir>` and `-c <key>=<value>`. the block reason names the replacement, the eval `commit` namespace:
+the extension checks for this file once at startup. while gates are enabled, a bash call matching a raw `git commit`, including `git commit --amend`, is blocked before execution. routing uses the same predicate as replay; it recognizes forms with `command`, `VAR=value` prefixes, and Git global options such as `-C <dir>` and `-c <key>=<value>`. the block reason names the replacement, the eval `commit` namespace:
 
 ```text
 d = await commit.draft()
 await d.commit('<type(scope): message>')
 ```
 
-the draft selects only the lines the agent and its subagents wrote, and commits them through a private index. the extension never rewrites the shell command, so operators such as `||` and flags such as `-a` or `-F` cannot silently change meaning. `git commit --amend` passes through unchanged. the block grants no publication authority; a push still needs niko's express permission.
+the draft selects only the lines the agent and its subagents wrote, and commits them through a private index. the extension never rewrites the shell command, so operators such as `||` and flags such as `-a` or `-F` cannot silently change meaning. the block grants no publication authority; a push still needs niko's express permission.
 
-source: [commit routing implementation](../gate-checker/index.ts)
+source: [commit routing implementation](../gate-checker/index.ts), [raw commit predicate and limits](../gate-checker/predicates.js)
 
 ## subagent contract
 
@@ -680,7 +689,7 @@ nikos-gates <command>
 omnipotence --help
 ```
 
-supported `nikos-gates` commands are `audit`, `cutover`, `lease`, and `stats`. an
+supported `nikos-gates` commands are `audit`, `cutover`, `lease`, `replay`, and `stats`. an
 unknown command prints the usage summary. terra advisor setup is separate: the `nikos-advisor install`
 command and the `/advisor-install` slash command. see the [advisor role user guide](advisor-role-user-guide.md)
 for what terra does.
@@ -723,6 +732,14 @@ exit codes:
 - `2`: unknown command, unavailable baseline, or scope collection failure.
 
 source: [cutover cli](../gate-checker/gate-cli.js)
+
+### replay
+
+Run `nikos-gates replay <rule> [--cases <file>]` to compare the current rule with historical transcript cases. The default case file is `cases/<rule>.jsonl` under `OMP_GATE_REPLAY` or `~/.omp/gate-checker/replay`. Exit `0` means all cases matched and the rule's record was published. Exit `1` means a case did not match, could not be evaluated, or the record could not be updated. A failed evaluation removes any existing record for that rule. Exit `2` means invalid usage or an unusable case file.
+
+a successful replay also needs at least one caught case and one allowed case. replay currently supports `raw_commit` and `ncm_admit`; these are tool-call rules, not stop-time families. the CLI does not yet produce records for the stop-time families listed under `blocks only after replay`.
+
+source: [replay predicates and record publication](../gate-checker/replay.js)
 
 ### stats
 
@@ -815,6 +832,8 @@ normal path:
 
 the ledger is best-effort jsonl with append-only records. before an append would exceed 16 mib, the current file rotates to `.1`, replacing the older generation; only those two generations are retained, and a single oversized record may exceed the limit. malformed lines, including a torn final record, are skipped and counted rather than treated as read failures. no repair is required for a torn line; use the count when interpreting totals. a failed write does not block the agent; the extension writes the error to the omp log instead. an absent generation counts as empty, but a generation that exists and cannot be read makes `stats` exit with status 2 rather than report partial totals.
 
+every row written by the extension includes `request_id` (the open request's id, or `null` if none is open) and a non-empty `session_id` (the observing session's id, or `unknown` when the host id is unavailable). use those ids to find the row's request and session transcript; `unknown` has no transcript to join. older rows are not rewritten.
+
 record types:
 
 | event | purpose |
@@ -872,7 +891,7 @@ source: [configuration precedence](../gate-checker/config.js)
 
 ### high reports no verification command
 
-high does not invent a test command. with changed files and no configured repository command, medium and high emit blocking `no_test_run`. in the repository, set a command with `/gates-verify bun test` or name the program that verifies your project.
+high does not invent a test command. with changed files and no configured repository command, medium and high report `no_test_run` under the verification family's grade. in the repository, set a command with `/gates-verify bun test` or name the program that verifies your project.
 
 source: [high-level description](../gate-checker/config.js), [no-test-run check](../gate-checker/index.ts)
 
@@ -916,7 +935,7 @@ source: [commit policy](../gate-checker/config.js), [clean-tree predicate](../ga
 
 ### raw git commit is not blocked
 
-confirm that the git-commit skill exists at `skills/git-commit/SKILL.md` under `PI_CODING_AGENT_DIR` when set, otherwise under `~/.omp/agent/`. routing is disabled when the skill is absent, and when the active level is off. amend commits are intentionally never blocked.
+confirm that the git-commit skill exists at `skills/git-commit/SKILL.md` under `PI_CODING_AGENT_DIR` when set, otherwise under `~/.omp/agent/`. routing is disabled when the skill is absent or the active level is off. `--amend` is not exempt.
 
 source: [commit routing activation](../gate-checker/index.ts)
 

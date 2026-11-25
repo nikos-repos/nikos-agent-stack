@@ -11,12 +11,13 @@ import { installOmnipotenceStop } from "../omnipotence/stop-decision.ts";
 import gateChecker from "./index.ts";
 import { acquirelease, identity, inspectlease, releaselease, releasestalelease } from "./lease.js";
 import { auditscope } from "./risks.js";
+import { ruleHashes } from "./replay.js";
 import { getbaselineblob, resolvescope } from "./scope.js";
 
 // end-to-end probes: each test drives the extension's registered handlers the way omp does and checks the
 // observable decision, journal, ledger, or lease state.
 
-const isolatedEnv = ["OMP_GATE_CONFIG", "OMP_GATES_LEVEL", "OMP_GATE_LEDGER", "OMP_GATE_FRUSTRATIONS", "OMP_GATE_MUTATION_LEASE", "PI_CODING_AGENT_DIR"];
+const isolatedEnv = ["OMP_GATE_CONFIG", "OMP_GATES_LEVEL", "OMP_GATE_LEDGER", "OMP_GATE_FRUSTRATIONS", "OMP_GATE_MUTATION_LEASE", "OMP_GATE_REPLAY", "PI_CODING_AGENT_DIR"];
 const priorEnv = Object.fromEntries(isolatedEnv.map((key) => [key, process.env[key]]));
 const roots: string[] = [];
 const temp = (prefix: string): string => {
@@ -26,6 +27,8 @@ const temp = (prefix: string): string => {
 };
 const stateRoot = temp("gates-test-state-");
 const agentRoot = temp("gates test agent-");
+const replayRoot = temp("gates-test-replay-");
+const replayRecords = [...ruleHashes()].map(([rule, ruleHash]) => ({ rule, ruleHash, at: new Date().toISOString(), caught: 1 }));
 const commitSkill = join(agentRoot, "skills/git-commit/SKILL.md");
 mkdirSync(join(commitSkill, ".."), { recursive: true });
 writeFileSync(commitSkill, "---\nname: git-commit\n---\n");
@@ -42,6 +45,7 @@ process.env.OMP_GATES_LEVEL = "low";
 process.env.OMP_GATE_LEDGER = join(stateRoot, "ledger.jsonl");
 process.env.OMP_GATE_FRUSTRATIONS = join(stateRoot, "frustrations.jsonl");
 process.env.OMP_GATE_MUTATION_LEASE = "off";
+process.env.OMP_GATE_REPLAY = replayRoot;
 process.env.PI_CODING_AGENT_DIR = agentRoot;
 
 const stopReleases: Array<() => void> = [];
@@ -79,9 +83,10 @@ const config = (cwd: string, level: string, verifyCommand: string | null): void 
   writeFileSync(path, `${JSON.stringify({ level, verify })}\n`);
 };
 
-const harness = (cwd: string, level: string | null, verifyCommand: string | null = null, leaseEnabled = false) => {
+const harness = (cwd: string, level: string | null, verifyCommand: string | null = null, leaseEnabled = false, records = replayRecords) => {
   process.env.OMP_GATE_MUTATION_LEASE = leaseEnabled ? "on" : "off";
   if (level !== null) config(cwd, level, verifyCommand);
+  writeFileSync(join(replayRoot, "records.json"), JSON.stringify(records));
   type HandlerResult = { decision?: string; reason: string; continue?: boolean; additionalContext: string; block?: boolean; systemPrompt?: string[] };
   type EventHandler = (event: unknown, context: ExtensionContext) => unknown;
   type ToolResult = { isError?: boolean; additionalContext?: string; content?: Array<{ type: string; text?: string }> };
@@ -228,6 +233,12 @@ test("restoring a request keeps its unreadable first-touch evidence", async () =
   writeFileSync(path, "new content\n");
   const first = await finish(probe, "updated the external file");
   probe.session.branch = probe.entries.map((entry) => ({ type: "custom", ...entry }));
+  probe.session.branch.push({
+    type: "custom", customType: probe.entries[0].customType, data: {
+      version: 1, kind: "verify", request_id: probe.entries[0].data.request_id,
+      verify_id: "legacy-verifier", outcome: "failed", tree_fingerprint: "legacy-tree",
+    }
+  });
   await probe.handlers.session_tree({}, probe.context);
   await probe.handlers.session_stop({}, probe.context);
   assert(
@@ -235,6 +246,17 @@ test("restoring a request keeps its unreadable first-touch evidence", async () =
     probe.entries.at(-1)?.data.outcome === "released_with_failures",
     "restoring the same request must not pass when its first-touch evidence is missing",
   );
+
+  const live = harness(repository(), "medium");
+  const external = join(temp("gates-test-external-"), "live.ts");
+  writeFileSync(external, "export const value = 1;\n");
+  await start(live);
+  await live.handlers.tool_call({ toolName: "write", toolCallId: "write-live", input: { path: external } }, live.context);
+  writeFileSync(external, `export const value = 2;\n// ${"TO" + "DO"}: implement\n`);
+  live.session.branch = live.entries.map((entry) => ({ type: "custom", ...entry }));
+  await live.handlers.session_switch({}, live.context);
+  const restored = await finish(live, "updated the external file");
+  assert(restored?.additionalContext.includes("forbidden_marker"), "restoring the live request must retain readable first-touch snapshots");
 });
 
 test("record_frustration validates records and binds session identity on the server", async () => {
@@ -375,15 +397,47 @@ test("a manual test run does not back a test-success claim", async () => {
 });
 
 test("low warns instead of blocking and records gate telemetry", async () => {
+  const ledgerPath = process.env.OMP_GATE_LEDGER;
+  assert(ledgerPath, "OMP_GATE_LEDGER is not set");
+  const offset = existsSync(ledgerPath) ? readFileSync(ledgerPath).length : 0;
   const probe = harness(repository(), "low", "false");
   await start(probe);
   await writeChange(probe, "two\n");
   const result = await finish(probe, "updated the file");
   assert(result === undefined, "low must warn instead of blocking failed delivery gates");
   assert(probe.notices.some((notice: { message: string }) => notice.message.includes("warning")), "low must surface warnings");
-  const ledgerPath = process.env.OMP_GATE_LEDGER;
-  assert(ledgerPath, "OMP_GATE_LEDGER is not set");
-  assert(readFileSync(ledgerPath, "utf8").includes("gate_eval"), "warnings must write gate telemetry");
+  const rows = readFileSync(ledgerPath).subarray(offset).toString("utf8").trim().split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const request = probe.entries.find(({ data }) => data.kind === "request_start")?.data;
+  assert(rows.some(({ event, severity }) => event === "gate_eval" && severity === "warn") &&
+    typeof request?.request_id === "string" &&
+    rows.every(({ session_id, request_id }) => session_id === probe.session.id && request_id === request.request_id),
+    "warnings must write telemetry and every row must carry the active session and request ids");
+  const receipt = probe.entries.find(({ data }) => data.kind === "verify")?.data;
+  assert(typeof receipt?.verify_id === "string" && receipt.root === request.repo_root &&
+    typeof receipt.tree_key === "string" && receipt.command === "false" && receipt.passed === false &&
+    rows.some((row) => row.verify_id === receipt.verify_id && row.root === receipt.root && row.tree_key === receipt.tree_key &&
+      row.command === receipt.command && row.passed === receipt.passed && row.outcome === "failed"),
+    "the failed verification must have the same receipt in the journal and ledger");
+});
+
+test("medium warns for a family without current replay and blocks with it", async () => {
+  const unproven = harness(repository(), "medium", null, false,
+    replayRecords.filter(({ rule }) => rule !== "unverified_test_claim"));
+  const proven = harness(repository(), "medium");
+  await start(unproven);
+  await unproven.commands["gates-engage"]("", unproven.context);
+  assert(unproven.notices.at(-1)?.message.includes("blocks only after replay: citation"),
+    "the level description must show the unproven family even after records change on disk");
+  const claim = "modified `src/missing.ts`";
+  const result = await finish(unproven, claim);
+  const status = unproven.statuses.at(-1)?.text;
+  assert(result === undefined && status?.includes("unsettled") && status.includes("fabricated_modification") &&
+    !status.includes("passed") && unproven.entries.at(-1)?.data.outcome === "passed_with_warnings",
+    "a current rule in an unproven family must warn without a passing status");
+  await start(proven);
+  assert((await finish(proven, claim))?.additionalContext.includes("fabricated_modification"),
+    "a new extension with all family records must still block the same finding");
 });
 
 test("off skips fabricated-claim enforcement", async () => {
@@ -435,9 +489,12 @@ test("no-git first-touch snapshots catch added markers", async () => {
   writeFileSync(join(cwd, "src/a.ts"), "export const value = 1;\n");
   const probe = harness(cwd, "medium");
   await start(probe);
-  await writeChange(probe, `export const value = 2;\n// ${"TO" + "DO"}: implement\n`, "write-1", "src/a.ts");
+  const fixtureHome = join("/home", "gate-fixture", "example");
+  await writeChange(probe, `export const value = 2;\n// ${"TO" + "DO"}: implement\n// ${fixtureHome}\n`, "write-1", "src/a.ts");
   const result = await finish(probe, "updated the file");
+  if (!result) throw new Error("expected a continuation for the no-git findings");
   assert(result?.additionalContext.includes("forbidden_marker"), "no-git first-touch snapshots must catch added markers");
+  assert(result.additionalContext.includes("no-absolute-home-path"), "stop must catch added home paths without a native rule event");
   assert(result?.additionalContext.includes("no_test_run"), "a no-git request must have no verifier");
   assert(probe.statuses.some((status) => status.text.includes("low: no git")), "no-git mode must be visible");
 });
@@ -445,7 +502,7 @@ test("no-git first-touch snapshots catch added markers", async () => {
 test("raw git commit is blocked and routed to the eval commit namespace", async () => {
   const probe = harness(repository(), "medium", "true");
   await start(probe);
-  for (const command of ["git diff --cached --quiet || git commit -am 'msg'", "git -C . commit -m msg", "git -c user.name=x commit -m msg", "command git commit -m msg"]) {
+  for (const command of ["git diff --cached --quiet || git commit -am 'msg'", "git -C . commit -m msg", "git -c user.name=x commit -m msg", "command git commit -m msg", "git commit --amend --no-edit"]) {
     const routed = await probe.handlers.tool_call({ toolName: "bash", toolCallId: "bash-1", input: { command } }, probe.context);
     assert(routed?.block === true && routed.reason.includes("commit.draft()"), `raw git commit must be routed to the eval commit namespace: ${command}`);
   }

@@ -1,4 +1,4 @@
-import { isRecord, isText } from "./predicates.js";
+import { isRecord, isText, nonempty } from "./predicates.js";
 
 export const journal_type = "omp.gate-checker.journal";
 export const journal_version = 1;
@@ -69,7 +69,12 @@ function reduceevent(state, event) {
     return { ...state, unreadable_snapshots: [...state.unreadable_snapshots, { path: event.path, error: event.error }] };
   }
   if (event.kind === "verify") {
-    if (!isText(event.verify_id)) return recovery("invalid verify event", state);
+    const hasReceipt = "root" in event || "tree_key" in event || "command" in event || "passed" in event;
+    const validReceipt = hasReceipt
+      ? nonempty(event.root) && nonempty(event.tree_key) && nonempty(event.command) && typeof event.passed === "boolean" &&
+      event.outcome === (event.passed ? "passed" : "failed")
+      : nonempty(event.outcome) && nonempty(event.tree_fingerprint);
+    if (!nonempty(event.verify_id) || !validReceipt) return recovery("invalid verify event", state);
     return { ...state, verify_ids: [...state.verify_ids, event.verify_id] };
   }
   if (event.kind === "terminal") {
@@ -91,6 +96,9 @@ function reduceevent(state, event) {
  * Every request_start opens a fresh request: neither an open request nor a recovery before it carries over.
  * A recovery holds the rest of its own request. The gate closes a request it still tracks as superseded before the
  * next start; a request a restore dropped as unrestorable stays open in the journal until a later start replaces it.
+ * @cc [label:product] gate.journal-verify-receipt
+ * Verify events restore receipt ids, not cached passes. Events with the older outcome and tree fingerprint,
+ * including interrogation entries, remain readable; a partial new receipt requires recovery.
  * @returns {JournalState}
  */
 export function reducejournal(events) {
