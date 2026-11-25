@@ -1,3 +1,16 @@
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+
+const statedirectory = ".omp/nikos-agent-stack";
+
+export function omnipotencedbpath(override?: string): string {
+	return resolve(override ?? process.env.OMNIPOTENCE_DB ?? join(homedir(), statedirectory, "omnipotence.sqlite"));
+}
+
+export function omnipotenceblueprintroot(override?: string): string {
+	return resolve(override ?? process.env.OMNIPOTENCE_BLUEPRINTS ?? join(homedir(), statedirectory, "blueprints"));
+}
+
 export type jsonprimitive = string | number | boolean | null;
 export type jsonvalue = jsonprimitive | jsonvalue[] | { [key: string]: jsonvalue };
 export type jsontype = "null" | "boolean" | "number" | "integer" | "string" | "array" | "object";

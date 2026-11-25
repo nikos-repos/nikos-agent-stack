@@ -1,10 +1,16 @@
 #!/usr/bin/env bun
 
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { blueprintservice } from "./blueprints.ts";
-import { errormessage, jsonvalueof, parsejson } from "./contracts.ts";
+import {
+	emptyprofile,
+	errormessage,
+	jsonvalueof,
+	omnipotenceblueprintroot,
+	omnipotencedbpath,
+	parsejson,
+} from "./contracts.ts";
 import type { jsonvalue, orchestrationmode } from "./contracts.ts";
 import { orchestrationengine } from "./engine.ts";
 import type { advanceresult } from "./engine.ts";
@@ -134,14 +140,8 @@ export async function runcli(argv: readonly string[], options: clioptions = {}):
 	const stdout = options.stdout ?? ((text: string) => process.stdout.write(text));
 	const stderr = options.stderr ?? ((text: string) => process.stderr.write(text));
 	const cwd = resolve(options.cwd ?? process.cwd());
-	const dbpath = resolve(
-		options.dbpath ?? process.env.OMNIPOTENCE_DB ?? join(homedir(), ".omp", "nikos-agent-stack", "omnipotence.sqlite"),
-	);
-	const blueprintroot = resolve(
-		options.blueprintroot ??
-			process.env.OMNIPOTENCE_BLUEPRINTS ??
-			join(homedir(), ".omp", "nikos-agent-stack", "blueprints"),
-	);
+	const dbpath = omnipotencedbpath(options.dbpath);
+	const blueprintroot = omnipotenceblueprintroot(options.blueprintroot);
 
 	if (pullboolean(args, "--help") || args.length === 0) {
 		stdout(`${usage}\n`);
@@ -204,7 +204,7 @@ export async function runcli(argv: readonly string[], options: clioptions = {}):
 				const processid = required(args, 2, "process id");
 				const mode = parsemode(pullflag(args, "--mode"));
 				const input = jsonargument(args, "--input", {});
-				const profilepatch = jsonargument(args, "--profile", { schema: 1 });
+				const profilepatch = jsonargument(args, "--profile", emptyprofile());
 				const processversion = pullflag(args, "--process-version");
 				const sessionid = pullflag(args, "--session") ?? null;
 				const start = engine.prepare(
@@ -445,14 +445,14 @@ export async function runcli(argv: readonly string[], options: clioptions = {}):
 				const input = jsonargument(args, "--input", {});
 				if (dryrun) {
 					const document = profiles.validate(action === "merge"
-						? mergepatch(profiles.read(scope, root)?.document ?? { schema: 1 }, input)
+						? mergepatch(profiles.read(scope, root)?.document ?? emptyprofile(), input)
 						: input);
 					emit({ action: `profile_${action}`, scope, root, document });
 					return 0;
 				}
 				const written = action === "merge"
 					? store.writeprofile(scope, scope === "user" ? "" : resolve(root),
-						(current) => profiles.validate(mergepatch(current?.document ?? { schema: 1 }, input)))
+						(current) => profiles.validate(mergepatch(current?.document ?? emptyprofile(), input)))
 					: profiles.write(scope, root, input);
 				emit(jsonvalueof(written));
 				return 0;
