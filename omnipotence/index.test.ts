@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -1030,9 +1030,11 @@ describe("omnipotence omp extension", () => {
 		process.env.OMNIPOTENCE_DB = paths.dbpath;
 		process.env.OMNIPOTENCE_BLUEPRINTS = paths.blueprintroot;
 		const completions: unknown[] = [];
+		const completed = Promise.withResolvers<void>();
 		const fake = fakepi(undefined, (_type, data) => {
 			if (data && typeof data === "object" && "status" in data && data.status === "completed") {
 				completions.push(data);
+				completed.resolve();
 			}
 		});
 		Reflect.apply(activate, undefined, [fake.api]);
@@ -1051,38 +1053,59 @@ describe("omnipotence omp extension", () => {
 		const effect = store.geteffectbykey(run.id, "pause");
 		if (!effect) throw new Error("expected sleep lease effect");
 		const epoch = store.claimrun(run.id, "old-engine", 60_000);
-		await new Promise<void>((resolve) => setTimeout(resolve, 300));
-		expect(store.getrun(run.id)).toMatchObject({
-			status: "waiting_effect",
-			blockedreason: null,
-			leaseowner: "old-engine",
-			leaseepoch: epoch,
-		});
-		expect(store.geteffect(run.id, effect.id)).toMatchObject({
-			kind: "sleep",
-			status: "requested",
-			fence: effect.fence,
-		});
-		expect(completions).toHaveLength(0);
-		expect(fake.messages).toEqual([]);
-		expect(store.releaserun(run.id, "old-engine", epoch)).toBe(true);
-		await new Promise<void>((resolve) => setTimeout(resolve, 200));
+		const refused = Promise.withResolvers<void>();
+		const claim = spyOn(orchestrationstore.prototype, "claimrun");
+		const deadline = Promise.withResolvers<never>();
+		const timeout = setTimeout(() => deadline.reject(new Error("timed out waiting for the sleep lease retry")), 3_000);
+		try {
+			const claimrun = claim.getMockImplementation();
+			if (!claimrun) throw new Error("expected the spy to retain the original lease claim");
+			claim.mockImplementation(function(this: orchestrationstore, runid, owner, ttlms) {
+				try {
+					return claimrun.call(this, runid, owner, ttlms);
+				} catch (error) {
+					if (runid === run.id && error instanceof Error && error.message === `run ${runid} is leased by another engine`) {
+						refused.resolve();
+					}
+					throw error;
+				}
+			});
+			await Promise.race([refused.promise, deadline.promise]);
+			expect(store.getrun(run.id)).toMatchObject({
+				status: "waiting_effect",
+				blockedreason: null,
+				leaseowner: "old-engine",
+				leaseepoch: epoch,
+			});
+			expect(store.geteffect(run.id, effect.id)).toMatchObject({
+				kind: "sleep",
+				status: "requested",
+				fence: effect.fence,
+			});
+			expect(completions).toHaveLength(0);
+			expect(fake.messages).toEqual([]);
+			expect(store.releaserun(run.id, "old-engine", epoch)).toBe(true);
+			await Promise.race([completed.promise, deadline.promise]);
 
-		expect(completions).toHaveLength(1);
-		expect(store.events(run.id).filter((entry) => entry.type === "effect_resolved")).toHaveLength(1);
-		expect(store.geteffect(run.id, effect.id)).toMatchObject({
-			kind: "sleep",
-			status: "resolved_ok",
-			fence: effect.fence,
-		});
-		expect(store.getrun(run.id)).toMatchObject({
-			status: "completed",
-			blockedreason: null,
-		});
-		expect(store.getsessionrun(sessionid)).toBeNull();
-		expect(fake.messages).toEqual([]);
-		await fire(fake.handlers, "session_shutdown", { type: "session_shutdown" }, ctx);
-		store.close();
+			expect(completions).toHaveLength(1);
+			expect(store.events(run.id).filter((entry) => entry.type === "effect_resolved")).toHaveLength(1);
+			expect(store.geteffect(run.id, effect.id)).toMatchObject({
+				kind: "sleep",
+				status: "resolved_ok",
+				fence: effect.fence,
+			});
+			expect(store.getrun(run.id)).toMatchObject({
+				status: "completed",
+				blockedreason: null,
+			});
+			expect(store.getsessionrun(sessionid)).toBeNull();
+			expect(fake.messages).toEqual([]);
+			await fire(fake.handlers, "session_shutdown", { type: "session_shutdown" }, ctx);
+		} finally {
+			clearTimeout(timeout);
+			claim.mockRestore();
+			store.close();
+		}
 	});
 
 	// drives the registered handler, not the exported helpers: re-exports satisfy importers
