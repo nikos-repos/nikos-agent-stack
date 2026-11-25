@@ -43,6 +43,7 @@ const expectedFiles = [
 	"gate-checker/risks.js",
 	"gate-checker/provenance.js",
 	"gate-checker/journal.js",
+	"gate-checker/contract.ts",
 	"stop-slot.ts",
 	"omnipotence/index.ts",
 	"omnipotence/factory.ts",
