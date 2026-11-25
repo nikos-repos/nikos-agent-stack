@@ -1,7 +1,15 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { assertenginecompatibility, hashcontent, hashfiles } from "./blueprints.ts";
-import { defineprocess, isterminal, jsonvalueof, objectrecord, stablejson, stringfield } from "./contracts.ts";
+import {
+	defineprocess,
+	emptyprofile,
+	isterminal,
+	jsonvalueof,
+	objectrecord,
+	stablejson,
+	stringfield,
+} from "./contracts.ts";
 import type { jsonschema, jsonvalue, processcontext, processdefinition } from "./contracts.ts";
 import type { orchestrationengine } from "./engine.ts";
 import { definehook } from "./hooks.ts";
@@ -78,7 +86,7 @@ function hookvalue(
 		version: stringfield(record, "version", `hook ${manifestid}`),
 		phase: stringfield(record, "phase", `hook ${manifestid}`) as hookphase,
 		priority: typeof record.priority === "number" ? record.priority : undefined,
-		timeoutms: typeof record.timeoutms === "number" ? record.timeoutms : 5_000,
+		timeoutms: record.timeoutms as number,
 		blueprint: { name: blueprintname, version: blueprintversion },
 		active,
 		run,
@@ -126,7 +134,10 @@ export async function loadactiveblueprints(
 	for (const blueprint of required) {
 		blueprintcount += 1;
 		const manifest = objectrecord<unknown>(blueprint.manifest, "blueprint.manifest");
-		const profiledefaults = jsonvalueof(manifest.profile ?? { schema: 1 }, "blueprint.profile");
+		const profile = manifest.profile;
+		const profiledefaults = profile === undefined || profile === null
+			? emptyprofile()
+			: jsonvalueof(profile, "blueprint.profile");
 		const sourcehash = verifiedsourcehash(blueprint);
 		for (const entry of entries(blueprint.manifest, "processes")) {
 			const id = stringfield(entry, "id", "blueprint process");

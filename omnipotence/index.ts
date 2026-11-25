@@ -1,11 +1,11 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename } from "node:path";
 import {
 	errormessage,
 	isterminal,
 	jsonvalueof,
 	objectrecord,
+	omnipotencedbpath,
 	parsejson,
 	stablejson,
 	stringfield,
@@ -157,10 +157,7 @@ function pendingmessage(rootrunid: string, effects: effectrecord[], profile: jso
 }
 
 export default function omnipotence(pi: ExtensionAPI): void {
-	const dbpath = resolve(
-		process.env.OMNIPOTENCE_DB ?? join(homedir(), ".omp", "nikos-agent-stack", "omnipotence.sqlite"),
-	);
-	const store = new orchestrationstore(dbpath);
+	const store = new orchestrationstore(omnipotencedbpath());
 	try {
 		initialize(pi, store);
 	} catch (error) {

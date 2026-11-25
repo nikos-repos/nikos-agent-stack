@@ -172,7 +172,9 @@ source: [blueprints.ts](../omnipotence/blueprints.ts), [loader.ts](../omnipotenc
 
 hooks run in these phases: `run_start`, `before_advance`, `effect_requested`, `effect_resolved`, `run_blocked`, `run_completed`, `run_failed`, `run_halted`, and `recovery`.
 
-`definehook` validates a lowercase id, semantic version, phase, optional blueprint identity, integer priority, timeout, and run function. priority defaults to `100`. priority accepts `-10000` through `10000`. timeout accepts `1` through `60000` milliseconds. hooks in one phase run sequentially by priority, then id. each hook receives normalized json input and an abort signal. a timeout aborts the hook and reports a hook dispatch error.
+`definehook` validates a lowercase id, semantic version, phase, optional blueprint identity, integer priority, timeout, and run function. priority defaults to `100`. priority accepts `-10000` through `10000`. blueprint hook exports must specify `timeoutms` as an integer from `1` through `60000` milliseconds; a missing or invalid value fails at load with `hook.timeoutms: expected integer from 1 to 60000`.
+
+hooks in one phase run sequentially by priority, then id. each hook receives normalized json input and an abort signal. a timeout aborts the hook and reports a hook dispatch error.
 
 selection is active, versioned, and blueprint-aware. process hook effects store the selected hook version. `effect_resolved` delivery is durable for every resolved effect, including internally resolved sleep, hook, and subprocess effects. completed deliveries are skipped. a failed delivery stays pending and resume retries it without posting the effect again or rerunning completed deliveries.
 

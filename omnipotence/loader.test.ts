@@ -1,5 +1,6 @@
 import packagejson from "../package.json" with { type: "json" };
 import { afterEach, expect, test } from "bun:test";
+import { rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,4 +94,32 @@ test("loader rejects an incompatible legacy active blueprint", () => {
 	store.writeblueprint({ ...installed, contenthash, manifest: manifestvalue, active: true });
 	expect(loadactiveblueprints(store, new orchestrationengine(store))).rejects.toThrow(`blueprint pinned-pack@1.0.0 requires engine >=999.0.0, current engine ${packagejson.version}`);
 	store.close();
+});
+
+test("loader rejects a blueprint hook without a timeout", async () => {
+	const root = mkdtempSync(join(tmpdir(), "omnipotence-loader-"));
+	roots.push(root);
+	const path = join(root, "source");
+	mkdirSync(path);
+	const hook = `export default { id: "audit.no-timeout", version: "1.0.0", phase: "run_start", async run() { return null; } };`;
+	writeFileSync(join(path, "audit.ts"), hook);
+	writeFileSync(join(path, "omnipotence.blueprint.json"), JSON.stringify({
+		schema: 1,
+		name: "audit-pack",
+		version: "1.0.0",
+		engine: ">=1.0.0",
+		processes: [],
+		hooks: [{ id: "audit.no-timeout", entry: "audit.ts" }],
+		files: { "audit.ts": createHash("sha256").update(hook).digest("hex") },
+		migrations: [],
+	}));
+	const store = new orchestrationstore(join(root, "state.sqlite"));
+	try {
+		new blueprintservice(store, join(root, "installed")).install(path);
+		await rejects(loadactiveblueprints(store, new orchestrationengine(store)), {
+			message: "hook.timeoutms: expected integer from 1 to 60000",
+		});
+	} finally {
+		store.close();
+	}
 });
