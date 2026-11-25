@@ -38,23 +38,32 @@ export function readTurnBaseline(root: string, sessionId: string): string | null
 	}
 }
 
+function git(args: string[], cwd: string): SpawnSyncReturns<string> {
+	const result = spawnSync("git", args, { cwd, env: { ...process.env, LC_ALL: "C" }, encoding: "utf8" });
+	if (result.error) throw result.error;
+	return result;
+}
+
 function gitOutput(result: SpawnSyncReturns<string>, failure: string): string {
 	if (result.status !== 0) throw new Error(result.stderr.trim() || failure);
 	return result.stdout.trim();
 }
 
+/** Null means Git reported that cwd is outside a work tree, not that the lookup failed. */
+export function resolveGitRoot(cwd: string): string | null {
+	const top = git(["rev-parse", "--show-toplevel"], cwd);
+	if (top.status === 128 && (
+		top.stderr.startsWith("fatal: not a git repository (or any ")
+		|| top.stderr.trimEnd() === "fatal: this operation must be run in a work tree"
+	)) return null;
+	return gitOutput(top, "could not resolve the repository root");
+}
+
 function recordTurnStart(): void {
 	const input = JSON.parse(readFileSync(0, "utf8"));
 	if (typeof input?.cwd !== "string" || !input.cwd) throw new Error("missing cwd");
-	const env = { ...process.env, LC_ALL: "C" };
-	const git = (args: string[], cwd: string) => {
-		const result = spawnSync("git", args, { cwd, env, encoding: "utf8" });
-		if (result.error) throw result.error;
-		return result;
-	};
-	const top = git(["rev-parse", "--show-toplevel"], input.cwd);
-	if (top.status === 128 && top.stderr.startsWith("fatal: not a git repository (or any ")) return;
-	const root = gitOutput(top, "could not resolve the repository root");
+	const root = resolveGitRoot(input.cwd);
+	if (root === null) return;
 	const path = baselinePath(root, input.session_id);
 
 	const result = git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], root);

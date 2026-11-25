@@ -2,12 +2,13 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { scan, type finding } from "../ncm.ts";
-import { readTurnBaseline } from "./turn-start.ts";
+import { readTurnBaseline, resolveGitRoot } from "./turn-start.ts";
 
 // @cc [label:product] stop-gate
 // checks tracked files against the session's turn-start commit (an empty tree before the first commit),
 // plus untracked-unignored files. if the baseline is absent, checks the files `git status` lists instead.
-// exits 2 with findings so Claude keeps working; exits 0 when none, outside git, or continuing from a stop hook.
+// exits 2 with findings or a repository discovery failure so Claude keeps working;
+// exits 0 when clean, outside a Git work tree, or continuing from a stop hook.
 // each changed file is checked on its own, so a collision an edited CONTRACTS file causes
 // is reported on that file. A disappearing file is skipped without dropping later files;
 // a failed git listing and other file inspection or scan failures block the stop rather than passing unchecked files.
@@ -22,12 +23,14 @@ try {
 if (input?.stop_hook_active === true) process.exit(0);
 
 const cwd = input?.cwd || process.env.CLAUDE_PROJECT_DIR || process.cwd();
-let root: string;
+let root: string | null;
 try {
-	root = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" }).trim();
-} catch {
-	process.exit(0);
+	root = resolveGitRoot(cwd);
+} catch (cause) {
+	console.error(`ncm could not find the repository: ${cause instanceof Error ? cause.message : String(cause)}`);
+	process.exit(2);
 }
+if (root === null) process.exit(0);
 
 const changed = new Set<string>();
 try {

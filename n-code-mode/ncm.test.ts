@@ -235,6 +235,9 @@ describe("n-code-mode checker", () => {
 			expect(lines).toEqual([`ncm ${version}`]);
 			expect(await runcli(["nope"], () => { }, () => { })).toBe(2);
 			expect(await runcli(["list"], () => { }, () => { })).toBe(2);
+
+			writeFileSync(resolve(root, ".git/config"), "\n[\n", { flag: "a" });
+			expect(spawnSync("bun", [stopHook], { encoding: "utf8", input: JSON.stringify({ cwd: root }) }).status).toBe(2);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 			rmSync(plain, { recursive: true, force: true });
