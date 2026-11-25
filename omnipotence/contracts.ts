@@ -416,6 +416,11 @@ export function parsejson(text: string, path = "value"): jsonvalue {
 	return jsonvalueof(parsed, path);
 }
 
+/** The profile document a run, blueprint or scope has before anything is set. A fresh object each call. */
+export function emptyprofile(): jsonvalue {
+	return { schema: 1 };
+}
+
 export function stablejson(value: unknown): string {
 	return JSON.stringify(jsonvalueof(value));
 }
