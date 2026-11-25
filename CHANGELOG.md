@@ -31,6 +31,7 @@
 - gates: a path that cannot be canonicalized or a session file that cannot be resolved refuses the mutation with the reason. an unreadable file at first touch or at stop is `scope_unavailable`, and that state survives a session restore.
 - `nikos-gates`: `cutover` with an explicit `--base` that is not a commit exits 2. options accept `--key=value`; an empty value, or a value on `--json`, `--force` or `--stale-only`, exits 2. `stats` reports how many malformed ledger lines it skipped. an invalid taxonomy file is an error.
 - omnipotence (breaking): a blueprint hook must declare `timeoutms`; the loader no longer substitutes 5000 ms. doctor reports events that lack required fields and projection columns that are not valid json; repair refuses to rebuild over incomplete events. a run snapshot shows the stored lease fields. a stored hook effect without its pinned selectors fails the run.
+- omnipotence: the extension no longer arms a sleep timer, dispatches an effect or blocks a stop for a waiting result whose run was blocked, halted or rebound before the result came back; it records the run's real status instead.
 - observer: an internal transport error and a startup failure seen at teardown are logged. the viewer takes its schema and routes from the wire contract at startup, so a stale viewer template fails startup instead of serving.
 - n-code-mode: the Stop hook exits 2 when the repository cannot be read for a reason other than "not a repository". edit notices give the reason when a scan or a contract listing fails.
 
