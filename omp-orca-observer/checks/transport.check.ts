@@ -514,7 +514,9 @@ async function checkGrants(directory: string): Promise<void> {
     let concurrentReads = 0;
     let peakReads = 0;
     const readCalls: { release: Deferred<void> }[] = [];
-    const beganCalls = Array.from({ length: 8 }, () => deferred<void>());
+    const beganCalls = Array.from({ length: 3 }, () => deferred<void>());
+    const queuedCallsAdmitted = deferred<void>();
+    let admittedCalls = 0;
     const serializedGrants = createFakeGrants(snapshot.epoch);
     const serializedEndpoint = await serve({
       epoch: snapshot.epoch,
@@ -522,12 +524,16 @@ async function checkGrants(directory: string): Promise<void> {
       grants: serializedGrants,
       snapshot: () => scopedSnapshot,
       state: () => ({ state: "ready" }),
-      admittedSessionFile: () => sessionFile,
+      admittedSessionFile() {
+        // Replacements queue synchronously after admission and may never reach read().
+        if (++admittedCalls === 5) queuedCallsAdmitted.resolve();
+        return sessionFile;
+      },
       async read(request) {
         const index = readCalls.length;
         const read = { release: deferred<void>() };
         readCalls.push(read);
-        beganCalls[index]!.resolve();
+        beganCalls[index]?.resolve();
         concurrentReads++;
         peakReads = Math.max(peakReads, concurrentReads);
         await read.release.promise;
@@ -555,7 +561,7 @@ async function checkGrants(directory: string): Promise<void> {
       const secondARequest = serializedPage("A");
       const thirdARequest = serializedPage("A");
       const fourthARequest = serializedPage("A");
-      await new Promise(resolve => setTimeout(resolve, 20));
+      await within(queuedCallsAdmitted.promise);
       const callsBeforeFirstSettles = readCalls.length;
       readCalls[0]!.release.resolve();
       await within(beganCalls[2]!.promise);

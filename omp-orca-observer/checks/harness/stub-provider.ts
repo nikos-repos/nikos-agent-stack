@@ -105,15 +105,15 @@ export async function startStub(options: {
     const signal = AbortSignal.any([stopController.signal, request.signal, requestController.signal]);
     const path = new URL(request.url).pathname;
     let body: { model?: unknown; messages?: unknown; stream?: unknown } = {};
-    let raw = "";
     let malformed = false;
     if (request.method === "POST" && path === "/v1/chat/completions") {
+      const raw = await request.text();
       try {
-        raw = await request.text();
         const parsed: unknown = JSON.parse(raw);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as typeof body;
         else malformed = true;
-      } catch {
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
         malformed = true;
       }
     }

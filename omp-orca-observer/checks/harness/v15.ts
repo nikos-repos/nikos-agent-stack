@@ -14,9 +14,11 @@ const childId = "synthetic-child";
 const file = fileURLToPath(new URL("./fixtures/small.jsonl", import.meta.url));
 const known = <T>(value: T) => ({ known: true as const, value });
 
-function source(): SnapshotSource {
+function source(): SnapshotSource & { collected: Promise<void> } {
+  const { promise: collected, resolve } = Promise.withResolvers<void>();
   let disposed = false;
   return {
+    collected,
     collect() {
       assert.equal(disposed, false);
       const now = new Date().toISOString();
@@ -36,6 +38,8 @@ function source(): SnapshotSource {
         },
         completeness: { state: "complete" }, observedAt: now, grantScope: "none",
       };
+      // The coordinator publishes synchronously after collect returns, before the waiter resumes.
+      resolve();
       return { rootSession: known("synthetic-root"), inventory: { state: "complete" as const }, rows: [row] };
     },
     admittedSessionFile(id) { return !disposed && id === childId ? file : null; },
@@ -43,14 +47,16 @@ function source(): SnapshotSource {
   };
 }
 
-async function snapshotReady(coordinator: Coordinator): Promise<void> {
+async function snapshotReady(coordinator: Coordinator, collected: Promise<void>): Promise<void> {
   coordinator.markDirty();
-  let snapshot = coordinator.snapshot();
-  for (let attempt = 0; attempt < 100 && !snapshot; attempt++) {
-    await Bun.sleep(20);
-    snapshot = coordinator.snapshot();
+  const { promise: expired, resolve: expire } = Promise.withResolvers<void>();
+  const timer = setTimeout(expire, 2000);
+  try {
+    await Promise.race([collected, expired]);
+    assert.ok(coordinator.snapshot(), "Synthetic coordinator did not produce a snapshot");
+  } finally {
+    clearTimeout(timer);
   }
-  assert.ok(snapshot, "Synthetic coordinator did not produce a snapshot");
 }
 
 async function exchange(endpoint: Endpoint, grants: Grants): Promise<{ Authorization: string }> {
@@ -72,7 +78,7 @@ async function main(): Promise<void> {
     const firstSource = source();
     coordinator = startCoordinator({ source: firstSource, outcomes: null, limit: 8 });
     assert.strictEqual(processCoordinator(), coordinator);
-    await snapshotReady(coordinator);
+    await snapshotReady(coordinator, firstSource.collected);
     const initial = coordinator;
     grants = createGrants(Date.now, initial.epoch());
     endpoint = await serve({
@@ -112,7 +118,7 @@ async function main(): Promise<void> {
     const restartedSource = source();
     coordinator = startCoordinator({ source: restartedSource, outcomes: null, limit: 8 });
     assert.notEqual(coordinator.epoch(), snapshot.epoch);
-    await snapshotReady(coordinator);
+    await snapshotReady(coordinator, restartedSource.collected);
     const restarted = coordinator;
     grants = createGrants(Date.now, restarted.epoch());
     endpoint = await serve({

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat, writeFile, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { holdNextRead, reads, releaseHeldRead, waitForHeldRead } from "./harness/fs-probe.ts";
 import { startGitSource } from "./harness/git-source.ts";
@@ -107,7 +108,7 @@ try {
     const observed = await waitForHeldRead();
     assert.deepEqual(observed, { path: input, offset: 4, length: 3 });
     assert.deepEqual(reads.at(-1), observed);
-    await Bun.sleep(20);
+    await setImmediate();
     assert.equal(finished, false);
     releaseHeldRead();
     held = false;
