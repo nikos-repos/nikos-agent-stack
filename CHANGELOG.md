@@ -25,6 +25,14 @@
 - omnipotence (breaking): a context call a process starts and never awaits now fails the run when it rejects with a real error; before, the error vanished.
 - omnipotence (breaking): `/omnipotence` and `/omnipotence-resume` parse their json argument as typed. a line break inside a string value is an error; it is no longer collapsed to a space.
 - n-code-mode: a `UserPromptSubmit` hook records the turn-start commit, and the Stop hook checks every file changed since it, including files committed during the turn.
+- gates (breaking): `OMP_DELIVERY_GATES` no longer sets the level; use `OMP_GATES_LEVEL`. a `config.json` that is not a json object keeps the gate armed on the environment level and shows `⚠ config unreadable`.
+- gates (breaking): a `task` result without structured records no longer counts as evidence of a subagent's work; the subagent rules do not fire for it. the parent's own file and test claims are still checked.
+- gates (breaking): the home-path check reads only the installed `rules/no-absolute-home-path.md`; a missing or unusable rule file is a finding. the built-in fallback patterns are gone.
+- gates: a path that cannot be canonicalized or a session file that cannot be resolved refuses the mutation with the reason. an unreadable file at first touch or at stop is `scope_unavailable`, and that state survives a session restore.
+- `nikos-gates`: `cutover` with an explicit `--base` that is not a commit exits 2. options accept `--key=value`; an empty value, or a value on `--json`, `--force` or `--stale-only`, exits 2. `stats` reports how many malformed ledger lines it skipped. an invalid taxonomy file is an error.
+- omnipotence (breaking): a blueprint hook must declare `timeoutms`; the loader no longer substitutes 5000 ms. doctor reports events that lack required fields and projection columns that are not valid json; repair refuses to rebuild over incomplete events. a run snapshot shows the stored lease fields. a stored hook effect without its pinned selectors fails the run.
+- observer: an internal transport error and a startup failure seen at teardown are logged. the viewer takes its schema and routes from the wire contract at startup, so a stale viewer template fails startup instead of serving.
+- n-code-mode: the Stop hook exits 2 when the repository cannot be read for a reason other than "not a repository". edit notices give the reason when a scan or a contract listing fails.
 
 ### fixed
 
