@@ -1,7 +1,7 @@
 {
   "name": "nikos-agent-stack",
   "version": "3.0.0",
-  "description": "niko's deterministic omp delivery gates, native orchestration engine, advisor, questionnaire tooling, orchestration prompt extension, n-code-mode contract checker, and the omp-orca task observer",
+  "description": "niko's deterministic omp delivery gates, native orchestration engine, advisor, questionnaire tooling, orchestration prompt extension, and n-code-mode contract checker",
   "type": "module",
   "keywords": [
     "omp",
@@ -16,8 +16,7 @@
     "omnipotence",
     "n-code-mode",
     "code-contracts",
-    "orca",
-    "omp-orca-observer"
+    "orca"
   ],
   "homepage": "https://github.com/nikos-repos/nikos-agent-stack#readme",
   "repository": {
@@ -50,8 +49,7 @@
       "./ask-questionnaire/index.ts",
       "./orchestrate-prompt/index.ts",
       "./n-code-mode/index.ts",
-      "./advisor/index.ts",
-      "./omp-orca-observer/index.ts"
+      "./advisor/index.ts"
     ]
   },
   "files": [
@@ -102,19 +100,6 @@
     "advisor/cli.js",
     "advisor/install.js",
     "advisor/WATCHDOG.yml",
-    "omp-orca-observer/index.ts",
-    "omp-orca-observer/contract.ts",
-    "omp-orca-observer/compat.ts",
-    "omp-orca-observer/coordinator.ts",
-    "omp-orca-observer/reader.ts",
-    "omp-orca-observer/stock-source.ts",
-    "omp-orca-observer/outcomes.ts",
-    "omp-orca-observer/auth.ts",
-    "omp-orca-observer/transport.ts",
-    "omp-orca-observer/commands.ts",
-    "omp-orca-observer/guidance.ts",
-    "omp-orca-observer/viewer/index.html",
-    "docs/omp-orca-observer-user-guide.md",
     "README.md"
   ],
   "scripts": {

@@ -2,6 +2,10 @@
 
 ## unreleased
 
+### removed
+
+- omp-orca observer (breaking): the extension, its `/observer` commands, the viewer and its user guide are gone; an omp update made it redundant. run `/observer revoke all` in any session that is still publishing, then restart omp. the routing paragraph it injected into every session ("use native task to create subagents; orca orchestration only when asked") is no longer sent.
+
 ### changed
 
 - gates: the worktree mutation lease now covers only `edit`, `write`, and `bash` commands that run `rm`, `rmdir`, `unlink`, or `mv` (including `git rm`, `git mv`, and `sh -c 'rm …'`). other `bash` calls run unleased, which removes the source of nearly every lease timeout between agents in one repo. the lease drops at each call's `tool_execution_end`, so denied, blocked, skipped, and backgrounded calls release it too. nothing renews it: it goes stale 30 s after the turn's first leased call, approval prompts included, so a crashed holder stops blocking after 30 s.
@@ -12,7 +16,6 @@
 - omnipotence: blueprints install to `<name>/<version>/<content hash>`, so changed content loads without restarting omp. records installed under the old `<name>/<version>` layout still load. a second installer of the same name and version with different content is refused with `content changed`.
 - omnipotence: a new store is built in a temp file and hard-linked into place, so its directory must support hard links. an existing database that is not in wal mode is refused.
 - n-code-mode: the Stop hook blocks (exit 2) when git cannot list changed files, exits 1 on input it cannot read, and also checks files staged before the first commit.
-- observer: a session header that cannot be read shows `session header unreadable: <code>` for that child and is read again after the next collection. the viewer rejects snapshots with duplicate ids or parent cycles.
 - `token-efficiency/measure.ts` runs `omp stats -s` itself unless `OMP_STATS_DB` names another database.
 - comments that excused a shortcut are now `@cc [label:ceiling]` contracts with an `until:` condition, listed by `ncm ledger`. new lines containing `ponytail:` are flagged through `.omp/gates-markers.txt`.
 - gates: failures that used to pass silently now show. a git failure other than "no repository" or "no first commit" is a `scope_unavailable` finding, and so is a failed commit check. an unreadable marker file or home-path rule file is a finding. a lease that cannot be inspected blocks the tool call. ledger and status-line failures go to the omp log. `nikos-gates stats` and `cutover` exit 2 instead of printing partial numbers.
@@ -32,7 +35,6 @@
 - `nikos-gates`: `cutover` with an explicit `--base` that is not a commit exits 2. options accept `--key=value`; an empty value, or a value on `--json`, `--force` or `--stale-only`, exits 2. `stats` reports how many malformed ledger lines it skipped. an invalid taxonomy file is an error.
 - omnipotence (breaking): a blueprint hook must declare `timeoutms`; the loader no longer substitutes 5000 ms. doctor reports events that lack required fields and projection columns that are not valid json; repair refuses to rebuild over incomplete events. a run snapshot shows the stored lease fields. a stored hook effect without its pinned selectors fails the run.
 - omnipotence: the extension no longer arms a sleep timer, dispatches an effect or blocks a stop for a waiting result whose run was blocked, halted or rebound before the result came back; it records the run's real status instead.
-- observer: an internal transport error and a startup failure seen at teardown are logged. the viewer takes its schema and routes from the wire contract at startup, so a stale viewer template fails startup instead of serving.
 - n-code-mode: the Stop hook exits 2 when the repository cannot be read for a reason other than "not a repository". edit notices give the reason when a scan or a contract listing fails.
 
 ### fixed
@@ -41,7 +43,6 @@
 - omnipotence: a subprocess whose input fails the child's schema no longer breaks every run in the database. a failing sleep timer no longer crashes omp. sleep timers no longer start turns in another session after `/new`, `/resume` or a fork. concurrent `omnipotence_result` calls no longer fail with "leased by another engine". session rebinding and `repair` refuse while another engine holds a live lease. `/omnipotence-stop` halts even when blueprints fail to load. blueprint install, remove, `profile merge` and config migration are safe against concurrent changes.
 - gates: a lease taken after its call was cancelled is released at once. a subagent is no longer blocked by its parent's lease. a failed acquisition no longer leaves a stuck `lease.init`. verify and complexity commands run without freezing omp and kill their whole process group on timeout. a new prompt after a dropped forced continuation starts a fresh request. oversized or special files and huge untracked trees no longer exhaust memory. background git no longer takes `index.lock`. the ledger and frustration files rotate at 16 MiB, and config saves are atomic.
 - n-code-mode: `ncm` runs off the event loop and honors Esc, contract notices are per session, and the Stop hook no longer passes when a changed file disappears mid-check.
-- observer: a stalled session request body times out with 408 after 2 s instead of holding a request slot, `orca-ide` calls time out after 15 s, and removed subagents no longer accumulate in the viewer cache.
 - advisor install and `token-efficiency/measure.ts` no longer lose or skew data when another omp process writes at the same time.
 - ask: `ask` works again in interactive sessions. omp 18.x replaced the native `questions` schema with one `html` form, but `ask-questionnaire` still re-registered `ask` and read `params.questions`, so every call failed with `undefined is not an object (evaluating 'params.questions.map')` before the dialog opened. the full-question reader is removed: the native html form dialog paginates long content, and the transcript shows the native ask card again.
 

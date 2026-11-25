@@ -12,7 +12,6 @@ the plugin ships seven parts:
 | ask questionnaire | omp extension         | keeps an explicitly declared questionnaire open until the native `ask` tool returns successfully   |
 | terra advisor     | native omp advisor    | a read-only passive watchdog that sends source-backed notes through omp's advisor system           |
 | n-code-mode       | omp extension, claude code plugin, and cli | injects the Lazy Ladder and @cc contract rules into OMP; local contracts with optional deletes: and required ceiling until:, one Claude Code review skill, and the ncm checker |
-| omp-orca observer | omp extension         | a read-only viewer of native `task` children, opened as a tab in orca's embedded browser            |
 
 ## requirements
 
@@ -103,12 +102,6 @@ if you installed `nikos-gates` or `omnipotence` globally with bun, update those 
 
 ```sh
 bun add --global nikos-agent-stack@3.0.0
-```
-
-3.0.0 bundles the omp-orca observer. if you installed or linked the standalone `omp-orca-observer` package before, remove it so omp does not load the observer twice:
-
-```sh
-omp plugin uninstall omp-orca-observer
 ```
 
 then run `/advisor-install` in an omp session and restart the session.
@@ -270,17 +263,6 @@ Install the package with `omp plugin install nikos-agent-stack@3.0.0`, then star
 
 the [n-code-mode user guide](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/n-code-mode-user-guide.md) covers OMP activation, Claude wiring, the grammar, the checker, and the review pass.
 
-## omp-orca observer
-
-the observer is a read-only viewer of native omp `task` children. `/observer open` opens it as a tab in orca's embedded browser. omp keeps execution, cancellation, workspace, and transcript authority; the observer never launches, resumes, stops, or controls children.
-
-```text
-/observer grant all --ttl 30
-/observer open all
-```
-
-the [omp-orca observer user guide](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/omp-orca-observer-user-guide.md) covers prerequisites, commands, the viewer, agent routing, and troubleshooting.
-
 ## behavior boundaries
 
 gates:
@@ -346,9 +328,6 @@ terra advisor:
 | [`n-code-mode/skills/review/SKILL.md`](n-code-mode/skills/review/SKILL.md)                                                               | separate Claude Code review pass: deletions, contract violations, contracts to kill, and ledger |
 | [`n-code-mode/doctrine.md`](n-code-mode/doctrine.md)                                                                                     | Lazy Ladder and Contracts; injected into OMP, wired manually into Claude Code                 |
 | [`docs/n-code-mode-user-guide.md`](docs/n-code-mode-user-guide.md)                                                                       | install, wiring, grammar, checker, and review guide                                            |
-| [`omp-orca-observer/index.ts`](omp-orca-observer/index.ts)                                                                               | observer extension: publisher binding, grants, `/observer` commands, and routing guidance |
-| [`omp-orca-observer/viewer/index.html`](omp-orca-observer/viewer/index.html)                                                             | self-contained read-only viewer page served to orca's embedded browser                   |
-| [`docs/omp-orca-observer-user-guide.md`](docs/omp-orca-observer-user-guide.md)                                                           | observer install, commands, viewer, routing, and troubleshooting guide                   |
 | [`docs/gates-plugin-user-guide.md`](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/gates-plugin-user-guide.md)           | complete gate user and operator guide                                                 |
 | [`docs/ask-questionnaire-user-guide.md`](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/ask-questionnaire-user-guide.md) | questionnaire declaration, native ask behavior, policy, settings, and limits                            |
 | [`docs/advisor-role-user-guide.md`](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/advisor-role-user-guide.md)           | advisor setup, passive behavior, evidence-note rules, and limitations                 |
