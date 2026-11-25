@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { stablejson } from "./contracts.ts";
+import { objectrecord, stablejson } from "./contracts.ts";
 import { orchestrationstore } from "./store.ts";
 
 const roots: string[] = [];
@@ -508,7 +508,7 @@ describe("authoritative orchestration store", () => {
 		const effect = store.requesteffect(run.id, {
 			key: "projection-check",
 			kind: "task",
-			input: { value: 1 },
+			input: "unquoted",
 		});
 
 		const external = new Database(path);
@@ -516,8 +516,8 @@ describe("authoritative orchestration store", () => {
 			.query("update runs set process_hash = ?, input_json = ?, fence = fence + 1 where id = ?")
 			.run("corrupt-process-hash", stablejson({ value: "corrupt" }), run.id);
 		external
-			.query("update effects set input_hash = ?, fence = fence + 1 where id = ?")
-			.run("corrupt-effect-input-hash", effect.id);
+			.query("update effects set input_hash = ?, input_json = ?, fence = fence + 1 where id = ?")
+			.run("corrupt-effect-input-hash", "unquoted", effect.id);
 		external.close();
 
 		const report = store.doctor();
@@ -532,6 +532,7 @@ describe("authoritative orchestration store", () => {
 		expect(report.issues).toContain(
 			`effect ${effect.id} projection inputhash corrupt-effect-input-hash does not match ${effect.inputhash}`,
 		);
+		expect(report.issues).toContain(`effect ${effect.id} projection input_json: invalid json`);
 		expect(report.issues).toContain(
 			`effect ${effect.id} projection fence ${effect.fence + 1} does not match ${effect.fence}`,
 		);
@@ -654,51 +655,43 @@ describe("authoritative orchestration store", () => {
 		store.close();
 	});
 
-	test("repair replays legacy run events with default profile and lease fields", () => {
+	test("doctor locates missing event fields and repair refuses to rebuild", () => {
 		const { store, path } = openstore();
-		const run = store.createrun({
-			processid: "delivery.legacy",
-			processversion: "1.0.0",
-			processhash: "legacy-hash",
-			sessionid: null,
-			mode: "babysit",
-			input: {},
-			maxturns: 10,
-		});
-		const external = new Database(path);
-		const event = external.query("select seq, type, payload_json from events where run_id = ?").get(run.id) as {
-			seq: number;
-			type: string;
-			payload_json: string;
-		} | null;
-		if (!event) throw new Error("expected legacy event");
-		const parsed: unknown = JSON.parse(event.payload_json);
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-			throw new Error("expected legacy event object");
-		}
-		const payload = parsed as Record<string, unknown>;
+		const run = createrun(store, null);
+		const [event] = store.events(run.id);
+		const payload = objectrecord(event.payload, "run event payload");
 		delete payload.profile;
 		delete payload.userprofileversion;
 		delete payload.projectprofileversion;
 		delete payload.leaseowner;
-		delete payload.leaseepoch;
-		delete payload.leaseexpiresat;
 		const payloadjson = stablejson(payload);
 		const hash = createHash("sha256").update(`${run.id}\n${event.seq}\n${event.type}\n${payloadjson}\n`).digest("hex");
+		const external = new Database(path);
 		external
 			.query("update events set payload_json = ?, hash = ? where run_id = ? and seq = ?")
 			.run(payloadjson, hash, run.id, event.seq);
-		external
-			.query('update runs set profile_json = \'{"schema":1,"metadata":{"corrupt":true}}\' where id = ?')
-			.run(run.id);
 		external.close();
-		store.repair();
-		const repaired = store.getrun(run.id);
-		expect(repaired?.mode).toBe("babysit");
-		expect(repaired?.profile).toEqual({ schema: 1 });
-		expect(repaired?.leaseowner).toBeNull();
-		expect(repaired?.leaseepoch).toBe(0);
-		expect(store.doctor()).toEqual({ ok: true, issues: [] });
+
+		const effect = store.requesteffect(run.id, { key: "work", kind: "task", input: {} });
+		const { dispatchingat: _, ...incomplete } = effect;
+		const invalid = store.recordevent(run.id, "effect_requested", incomplete);
+		store.posteffect({
+			runid: run.id,
+			effectid: effect.id,
+			fence: effect.fence,
+			inputhash: effect.inputhash,
+			status: "ok",
+		});
+
+		const issues = [
+			`run ${run.id} event ${event.seq} missing field profile`,
+			`run ${run.id} event ${event.seq} missing field userprofileversion`,
+			`run ${run.id} event ${event.seq} missing field projectprofileversion`,
+			`run ${run.id} event ${event.seq} missing field leaseowner`,
+			`run ${run.id} event ${invalid.seq} missing field dispatchingat`,
+		];
+		expect(store.doctor()).toEqual({ ok: false, issues });
+		expect(() => store.repair()).toThrow(`repair event verification failed: ${issues.join("; ")}`);
 		store.close();
 	});
 

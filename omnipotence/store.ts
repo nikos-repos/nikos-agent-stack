@@ -6,6 +6,7 @@ import {
 	asserteffectkey,
 	assertprocessid,
 	assertversion,
+	emptyprofile,
 	errormessage,
 	isterminal,
 	jsonvalueof,
@@ -433,6 +434,9 @@ const runprojectionfields = [
 	"updatedat",
 ] as const;
 
+// Run snapshots include lease data, but only lease_claimed events determine the durable epoch.
+const runeventfields = [...runprojectionfields, "leaseowner", "leaseepoch", "leaseexpiresat"] as const;
+
 const effectprojectionfields = [
 	"id",
 	"runid",
@@ -450,16 +454,16 @@ const effectprojectionfields = [
 	"updatedat",
 ] as const;
 
-function projectionjson(value: string | null, path: string): unknown {
-	if (value === null) return null;
+function projectionjson(value: string | null, path: string, issues: string[]): jsonvalue | undefined {
 	try {
-		return parsejson(value, path);
+		return nullablejson(value, path);
 	} catch {
-		return value;
+		issues.push(`${path}: invalid json`);
+		return undefined;
 	}
 }
 
-function runprojection(row: runrow): projectionrecord {
+function runprojection(row: runrow, issues: string[]): projectionrecord {
 	return {
 		id: row.id,
 		sessionid: row.session_id,
@@ -468,13 +472,13 @@ function runprojection(row: runrow): projectionrecord {
 		processhash: row.process_hash,
 		blueprintname: row.blueprint_name,
 		blueprintversion: row.blueprint_version,
-		profile: projectionjson(row.profile_json, `run ${row.id} profile`),
+		profile: projectionjson(row.profile_json, `run ${row.id} projection profile_json`, issues),
 		userprofileversion: row.user_profile_version,
 		projectprofileversion: row.project_profile_version,
 		mode: row.mode,
 		status: row.status,
-		input: projectionjson(row.input_json, `run ${row.id} input`),
-		output: projectionjson(row.output_json, `run ${row.id} output`),
+		input: projectionjson(row.input_json, `run ${row.id} projection input_json`, issues),
+		output: projectionjson(row.output_json, `run ${row.id} projection output_json`, issues),
 		blockedreason: row.blocked_reason,
 		maxturns: row.max_turns,
 		turns: row.turns,
@@ -484,18 +488,18 @@ function runprojection(row: runrow): projectionrecord {
 	};
 }
 
-function effectprojection(row: effectrow): projectionrecord {
+function effectprojection(row: effectrow, issues: string[]): projectionrecord {
 	return {
 		id: row.id,
 		runid: row.run_id,
 		key: row.effect_key,
 		kind: row.kind,
-		input: projectionjson(row.input_json, `effect ${row.id} input`),
+		input: projectionjson(row.input_json, `effect ${row.id} projection input_json`, issues),
 		inputhash: row.input_hash,
 		status: row.status,
 		fence: row.fence,
-		value: projectionjson(row.value_json, `effect ${row.id} value`),
-		error: projectionjson(row.error_json, `effect ${row.id} error`),
+		value: projectionjson(row.value_json, `effect ${row.id} projection value_json`, issues),
+		error: projectionjson(row.error_json, `effect ${row.id} projection error_json`, issues),
 		dispatchingat: row.dispatching_at,
 		dispatchedat: row.dispatched_at,
 		createdat: row.created_at,
@@ -503,52 +507,20 @@ function effectprojection(row: effectrow): projectionrecord {
 	};
 }
 
-function eventrunprojection(payload: Record<string, jsonvalue>): projectionrecord {
-	return {
-		id: payload.id,
-		sessionid: payload.sessionid === undefined ? null : payload.sessionid,
-		processid: payload.processid,
-		processversion: payload.processversion,
-		processhash: payload.processhash,
-		blueprintname: payload.blueprintname === undefined ? null : payload.blueprintname,
-		blueprintversion: payload.blueprintversion === undefined ? null : payload.blueprintversion,
-		profile: payload.profile === undefined ? { schema: 1 } : payload.profile,
-		userprofileversion: payload.userprofileversion === undefined ? null : payload.userprofileversion,
-		projectprofileversion: payload.projectprofileversion === undefined ? null : payload.projectprofileversion,
-		mode: payload.mode,
-		status: payload.status,
-		input: payload.input,
-		output: payload.output === undefined ? null : payload.output,
-		blockedreason: payload.blockedreason === undefined ? null : payload.blockedreason,
-		maxturns: payload.maxturns,
-		turns: payload.turns,
-		fence: payload.fence,
-		createdat: payload.createdat,
-		updatedat: payload.updatedat,
-	};
-}
-
-function eventeffectprojection(payload: Record<string, jsonvalue>): projectionrecord {
-	return {
-		id: payload.id,
-		runid: payload.runid,
-		key: payload.key,
-		kind: payload.kind,
-		input: payload.input,
-		inputhash: payload.inputhash,
-		status: payload.status,
-		fence: payload.fence,
-		value: payload.value === undefined ? null : payload.value,
-		error: payload.error === undefined ? null : payload.error,
-		dispatchingat: payload.dispatchingat === undefined ? null : payload.dispatchingat,
-		dispatchedat: payload.dispatchedat === undefined ? null : payload.dispatchedat,
-		createdat: payload.createdat,
-		updatedat: payload.updatedat,
-	};
+function hasprojectionfields(
+	payload: Record<string, jsonvalue>,
+	fields: readonly string[],
+	path: string,
+	issues: string[],
+): boolean {
+	const before = issues.length;
+	for (const field of fields) {
+		if (!Object.hasOwn(payload, field)) issues.push(`${path} missing field ${field}`);
+	}
+	return issues.length === before;
 }
 
 function sameprojectionvalue(left: unknown, right: unknown): boolean {
-	if (left === undefined || right === undefined) return left === right;
 	if ((left !== null && typeof left === "object") || (right !== null && typeof right === "object")) {
 		return stablejson(left) === stablejson(right);
 	}
@@ -556,7 +528,6 @@ function sameprojectionvalue(left: unknown, right: unknown): boolean {
 }
 
 function projectiondisplay(value: unknown): string {
-	if (value === undefined) return "<missing>";
 	if (typeof value === "string") return value;
 	return stablejson(value);
 }
@@ -571,6 +542,7 @@ function compareprojection(
 ): void {
 	for (const field of fields) {
 		const actualvalue = actual[field];
+		if (actualvalue === undefined) continue; // malformed JSON was already reported
 		const expectedvalue = expected[field];
 		if (sameprojectionvalue(actualvalue, expectedvalue)) continue;
 		issues.push(
@@ -787,11 +759,12 @@ export class orchestrationstore {
 				);
 				if (event.hash !== expectedhash) replay.issues.push(`run ${event.run_id} event ${event.seq} hash mismatch`);
 				previousbyrun.set(event.run_id, event.hash);
+				const path = `run ${event.run_id} event ${event.seq}`;
 				const payload = parsejson(event.payload_json, `event ${event.run_id}/${event.seq}`);
 				if (isrunprojectionevent(event.type)) {
-					const projectionpayload = objectrecord(payload, "event payload");
-					assertstatus(stringfield(projectionpayload, "status", "event payload"));
-					const projection = eventrunprojection(projectionpayload);
+					const projection = objectrecord(payload, path);
+					if (!hasprojectionfields(projection, runeventfields, path, replay.issues)) continue;
+					assertstatus(stringfield(projection, "status", path));
 					if (projection.id !== event.run_id) {
 						replay.issues.push(`run ${event.run_id} event ${event.seq} run identity mismatch`);
 					}
@@ -807,10 +780,11 @@ export class orchestrationstore {
 					replay.leaseepochs.set(event.run_id, Math.max(replay.leaseepochs.get(event.run_id) ?? 0, leaseepoch));
 				}
 				if (event.type.startsWith("effect_")) {
-					const projectionpayload = objectrecord(payload, "event payload");
-					const effectid = stringfield(projectionpayload, "id", "event payload");
-					asserteffectstatus(stringfield(projectionpayload, "status", "event payload"));
-					replay.effects.set(effectid, eventeffectprojection(projectionpayload));
+					const projection = objectrecord(payload, path);
+					if (!hasprojectionfields(projection, effectprojectionfields, path, replay.issues)) continue;
+					const effectid = stringfield(projection, "id", path);
+					asserteffectstatus(stringfield(projection, "status", path));
+					replay.effects.set(effectid, projection);
 				}
 			}
 		} catch (error) {
@@ -994,7 +968,7 @@ export class orchestrationstore {
 			assertversion(blueprintversion, "run.blueprintversion");
 		}
 		const runinput = jsonvalueof(input.input, "run.input");
-		const profile = jsonvalueof(input.profile ?? { schema: 1 }, "run.profile");
+		const profile = jsonvalueof(input.profile ?? emptyprofile(), "run.profile");
 		for (const [path, version] of [
 			["run.userprofileversion", input.userprofileversion],
 			["run.projectprofileversion", input.projectprofileversion],
@@ -1932,12 +1906,13 @@ export class orchestrationstore {
 		using runrows = this.data.prepare<runrow, []>("select * from runs order by id");
 		for (const row of runrows.iterate()) {
 			runbyid.set(row.id, row);
+			const actual = runprojection(row, issues);
 			const expected = replay.runs.get(row.id);
 			if (!expected) {
 				issues.push(`run ${row.id} projection has no event record`);
 				continue;
 			}
-			compareprojection("run", row.id, runprojection(row), expected, runprojectionfields, issues);
+			compareprojection("run", row.id, actual, expected, runprojectionfields, issues);
 			const durableleaseepoch = replay.leaseepochs.get(row.id) ?? 0;
 			if (row.lease_epoch !== durableleaseepoch) {
 				issues.push(
@@ -1953,12 +1928,13 @@ export class orchestrationstore {
 		using effectrows = this.data.prepare<effectrow, []>("select * from effects order by id");
 		for (const row of effectrows.iterate()) {
 			seeneffects.add(row.id);
+			const actual = effectprojection(row, issues);
 			const expected = replay.effects.get(row.id);
 			if (!expected) {
 				issues.push(`effect ${row.id} projection has no event record`);
 				continue;
 			}
-			compareprojection("effect", row.id, effectprojection(row), expected, effectprojectionfields, issues);
+			compareprojection("effect", row.id, actual, expected, effectprojectionfields, issues);
 		}
 		for (const effectid of replay.effects.keys()) {
 			if (!seeneffects.has(effectid)) issues.push(`effect ${effectid} projection is missing`);
@@ -2129,7 +2105,7 @@ export class orchestrationstore {
 							stringfield(payload, "processhash", "event payload"),
 							typeof payload.blueprintname === "string" ? payload.blueprintname : null,
 							typeof payload.blueprintversion === "string" ? payload.blueprintversion : null,
-							stablejson(payload.profile ?? { schema: 1 }),
+							stablejson(payload.profile),
 							typeof payload.userprofileversion === "number" ? payload.userprofileversion : null,
 							typeof payload.projectprofileversion === "number" ? payload.projectprofileversion : null,
 							mode,
