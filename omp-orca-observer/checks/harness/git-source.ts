@@ -59,8 +59,9 @@ export async function startGitSource(): Promise<GitSource> {
         try {
           const body = await readFile(path);
           return new Response(request.method === "HEAD" ? null : body);
-        } catch {
-          return new Response(null, { status: 404 });
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException)?.code;
+          return new Response(null, { status: code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR" ? 404 : 500 });
         }
       },
     });
