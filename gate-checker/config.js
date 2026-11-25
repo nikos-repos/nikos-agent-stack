@@ -79,26 +79,24 @@ export function environmentConfig(env = process.env) {
   const complexityCmd = environmentCommand(env, "OMP_COMPLEXITY_CMD");
   const envLevel = String(env.OMP_GATES_LEVEL ?? "").trim().toLowerCase();
   if (LEVELS.includes(envLevel)) return { level: envLevel, verifyCmd, complexityCmd, source: "OMP_GATES_LEVEL" };
-  const legacy = String(env.OMP_DELIVERY_GATES ?? "").trim().toLowerCase();
-  if (legacy && !["0", "false", "off"].includes(legacy))
-    return { level: "high", verifyCmd, complexityCmd, source: "OMP_DELIVERY_GATES" };
   return { level: DEFAULT_LEVEL, verifyCmd, complexityCmd, source: "default" };
 }
 
 /**
- * An absent config file falls back to environmentConfig; any other read error throws.
+ * An absent config file falls back to environmentConfig; unreadable or invalid content throws.
  * @returns {GateConfig}
  */
 export function loadConfig(env = process.env, path = configPath(env)) {
   const fallback = environmentConfig(env);
-  let source = null;
+  let source;
   try {
     source = readFileSync(path, "utf8");
   } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return fallback;
+    throw error;
   }
-  const raw = source === null ? null : parseJsonObject(source);
-  if (!raw) return fallback;
+  const raw = parseJsonObject(source);
+  if (!raw) throw new Error(`${path}: gate config must contain a JSON object`);
   const level = LEVELS.includes(raw.level) ? raw.level : DEFAULT_LEVEL;
   const verifyCmd = isText(raw.verifyCmd) && raw.verifyCmd.trim()
     ? raw.verifyCmd.trim() : fallback.verifyCmd;

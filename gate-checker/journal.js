@@ -6,13 +6,14 @@ export const journal_version = 1;
  * @typedef {{ status: "idle" | "active" | "terminal" | "recovery_required", reason: string | null,
  *   request_id: string | null, repo_root: string | null, baseline_sha: string | null, baseline_dirty: string[],
  *   baseline_snapshots_hash: string | null, policy_fingerprint: string | null, continuation: number, failure_hash: string | null,
- *   verify_ids: string[], outcome: string | null, release_reason: string | null }} JournalState
+ *   verify_ids: string[], unreadable_snapshots: UnreadableSnapshot[], outcome: string | null, release_reason: string | null }} JournalState
+ * @typedef {{ path: string, error: string }} UnreadableSnapshot
  */
 /** @type {JournalState} */
 const idle = {
   status: "idle", reason: null, request_id: null, repo_root: null, baseline_sha: null, baseline_dirty: [],
   baseline_snapshots_hash: null, policy_fingerprint: null, continuation: 0, failure_hash: null, verify_ids: [],
-  outcome: null, release_reason: null,
+  unreadable_snapshots: [], outcome: null, release_reason: null,
 };
 /**
  * @param {string} reason
@@ -42,7 +43,7 @@ function reduceevent(state, event) {
       baseline_dirty: event.baseline_dirty.filter(isText),
       baseline_snapshots_hash: isText(event.baseline_snapshots_hash) ? event.baseline_snapshots_hash : null,
       policy_fingerprint: event.policy_fingerprint, continuation: 0, failure_hash: null,
-      verify_ids: [], outcome: null, release_reason: null,
+      verify_ids: [], unreadable_snapshots: [], outcome: null, release_reason: null,
     };
   }
   if (state.status !== "active" || event.request_id !== state.request_id)
@@ -59,6 +60,11 @@ function reduceevent(state, event) {
       baseline_dirty: event.baseline_dirty.filter(isText),
       baseline_snapshots_hash: isText(event.baseline_snapshots_hash) ? event.baseline_snapshots_hash : null
     };
+  }
+  if (event.kind === "snapshot_unreadable") {
+    if (!isText(event.path) || !event.path || !isText(event.error) || !event.error)
+      return recovery("invalid unreadable snapshot event", state);
+    return { ...state, unreadable_snapshots: [...state.unreadable_snapshots, { path: event.path, error: event.error }] };
   }
   if (event.kind === "verify") {
     if (!isText(event.verify_id)) return recovery("invalid verify event", state);

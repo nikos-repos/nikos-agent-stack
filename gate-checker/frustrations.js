@@ -17,11 +17,14 @@ export function loadTaxonomy(repoRoot) {
   const types = [...FIXED_TYPES];
   const severities = [...FIXED_SEVERITIES];
   if (isText(repoRoot) && repoRoot) {
+    const path = resolvePath(repoRoot, ".omp/gates-frustrations.json");
     let data = null;
     try {
-      data = parseJsonObject(readFileSync(resolvePath(repoRoot, ".omp/gates-frustrations.json"), "utf8"));
+      const source = readFileSync(path, "utf8");
+      data = parseJsonObject(source);
+      if (!data) throw new Error(`${path}: frustration taxonomy must contain a JSON object`);
     } catch (error) {
-      if (error.code !== "ENOENT") throw error;
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
     }
     for (const [key, values] of [["types", types], ["severities", severities]]) {
       if (!data || !Array.isArray(data[key])) continue;

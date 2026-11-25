@@ -261,7 +261,7 @@ final checks do not run when:
 
 - the active level is off.
 - no final assistant text exists, the request did not use the user-question tool, changed no file, had no tool error, and no journal recovery exists.
-- the request used the user-question tool, changed no file, and has no journal recovery.
+- the request used the user-question tool, changed no file, and has no journal recovery, unavailable scope, or home-path finding.
 
 a `write` or `edit`, or any failed tool call, keeps the final checks running even with no final assistant text.
 
@@ -272,6 +272,8 @@ source: [session-stop early returns and change gate](../gate-checker/index.ts)
 ### request journal
 
 the extension writes `omp.gate-checker.journal` custom session entries for request start, repository binding, verification, continuation, and terminal outcome. it reconstructs active request state after session start, branch, and tree navigation by reading every entry in order. each `request_start` opens a fresh request, so neither a request left open by a crash nor a malformed earlier request affects later requests. a malformed, stale, or policy-incompatible latest request closes as `recovery_required` instead of guessing the request state. the journal stores a baseline snapshot blob hash, not the snapshot map. a missing snapshot blob, a blob that is not valid json, or an active request without a blob hash requires journal recovery; a blob or repository that exists but cannot be read requires journal recovery with that read error as the reason. finished requests read as terminal whatever baseline they carry. if a journal entry cannot be written, the next session stop reports `recovery_required` with the write error.
+
+an unreadable first-touch snapshot also records its path and error in the journal. restoring that request preserves the finding; start a fresh request after restoring file access.
 
 the snapshot map and baseline-dirty text are stored by content hash under `<git common dir>/omp-gates/blobs/<request id>/`. a resumed request uses that same directory until the gate records its terminal event. the gate removes the directory on a terminal event or when it abandons an unrestorable request; cleanup errors are logged without blocking the stop. a session that crashes and is never resumed leaves its request directory behind. older flat blobs under `omp-gates/blobs/` are not read, migrated or removed.
 
@@ -284,7 +286,7 @@ source: [journal reducer](../gate-checker/journal.js), [journal lifecycle and pr
 | rule id | condition | resolution |
 |---|---|---|
 | `forbidden_marker` | an added line contains a default or project marker, or the project marker file exists but cannot be read | implement the behavior or remove the marker; make the marker file readable |
-| `no-absolute-home-path` | an added line still carries an absolute home path after an interruption, or a home-path condition from the rule file does not compile | remove the absolute home path from the added line; fix the condition |
+| `no-absolute-home-path` | an added line still carries an absolute home path after an interruption, or the installed rule or its conditions could not be loaded | remove the absolute home path or restore the installed rule and fix its conditions |
 | `missing_interrogation` | the changed generation has no interrogate call | call `interrogate` for this generation |
 | `fabricated_modification` | the final response claims a backticked file changed, but the observed diff does not contain it | change the file or remove the claim |
 | `unverified_test_claim` | the final response claims tests passed but the gate did not verify the current tree | configure a verify command or remove the claim |
@@ -298,7 +300,7 @@ source: [journal reducer](../gate-checker/journal.js), [journal lifecycle and pr
 | `complexity_failed` | the configured complexity command was refused, failed, or reported findings on the changed paths | warning only |
 | `uncommitted_changes` | high mode finds tracked unstaged or staged changes | commit the logical unit or lower the engagement level |
 | `recovery_required` | the request journal is malformed, stale, policy-incompatible, or lacks a readable baseline snapshot blob | start a fresh request |
-| `scope_unavailable` | git is present but the repository scope or the commit state could not be read; a git failure in the request repository other than an absent repository or a missing first commit also lands here | repair the repository, then retry |
+| `scope_unavailable` | the gate could not read the repository scope, commit state, or watched-file evidence | repair the repository or file access, then retry; start a fresh request if the first-touch snapshot was unreadable |
 
 advisory `risk.*` ids — `risk.auth_permissions`, `risk.dependencies`, `risk.migration`, `risk.public_contract`, `risk.file_deletion`, `risk.rename`, `risk.mode_change`, `risk.binary`, `risk.submodule`, `risk.nested_repo`, `risk.destructive_operation` — are listed under [advisory risk rules](#advisory-risk-rules).
 
@@ -318,7 +320,7 @@ source: [advisory risk rules](../gate-checker/risks.js), [risk integration](../g
 
 ### persisted configuration
 
-by default, slash commands atomically save configuration through a temporary file and rename: readers see the previous complete file or the new one, and failed saves leave the previous file intact. an absent file falls through to the environment and the default level. a file that exists but cannot be read also leaves the gate armed on the environment or default level: the status shows `⚠ config unreadable`, the omp log carries the read error, and a successful slash level change, which rewrites the file, clears the warning. the path is:
+by default, slash commands atomically save configuration through a temporary file and rename: readers see the previous complete file or the new one, and failed saves leave the previous file intact. an absent file falls through to the environment and the default level. if the file cannot be read or does not contain a valid json object, the gate stays armed on the environment or default level: the status shows `⚠ config unreadable`, and the omp log names the file and error. fix the file and restart omp, or rewrite it with a successful slash level change to clear the warning. the path is:
 
 ```text
 ~/.omp/gate-checker/config.json
@@ -346,8 +348,7 @@ put compound steps or arguments that need shell quoting in an executable script 
 
 1. the persisted configuration file.
 2. `OMP_GATES_LEVEL`.
-3. `OMP_DELIVERY_GATES`, which maps any enabled value to high.
-4. the default level, medium.
+3. the default level, medium.
 
 `OMP_VERIFY_CMD` supplies a verification command when the persisted configuration does not contain one.
 
@@ -360,7 +361,6 @@ put compound steps or arguments that need shell quoting in an executable script 
 | `OMP_GATES_LEVEL` | selects `off`, `low`, `medium`, or `high` when no persisted config takes precedence |
 | `OMP_VERIFY_CMD` | sets the verification command when the config file does not set one |
 | `OMP_COMPLEXITY_CMD` | sets the complexity command when the config file does not set one |
-| `OMP_DELIVERY_GATES` | maps an enabled value to high |
 | `OMP_GATE_CONFIG` | redirects the persisted configuration file |
 | `OMP_GATE_LEDGER` | redirects the telemetry ledger |
 | `OMP_GATE_FRUSTRATIONS` | redirects the scratchpad record file |
@@ -435,7 +435,7 @@ source: [marker list and loading](../gate-checker/predicates.js)
 
 ### absolute home-path rule
 
-the extension reads path conditions from `<agent-dir>/rules/no-absolute-home-path.md`, where `<agent-dir>` is `PI_CODING_AGENT_DIR` when set and `~/.omp/agent` otherwise. it reads the `condition` list from yaml front matter. when that file is absent, malformed, or lists no condition, the built-in conditions match user-specific linux `/home/...`, macos `/Users/...`, and windows `Users` paths. a rule file that exists but cannot be read, or a listed condition that is not a valid javascript regular expression, is reported as a `no-absolute-home-path` finding instead of falling back to the built-in conditions.
+the installed `<agent-dir>/rules/no-absolute-home-path.md` is the only source of path conditions; `<agent-dir>` is `PI_CODING_AGENT_DIR` when set and `~/.omp/agent` otherwise. the file needs yaml front matter with a nonempty `condition:` list of valid javascript regular expressions. a missing or unreadable file, missing front matter or list, empty list, or invalid condition produces a `no-absolute-home-path` finding. restore or fix the rule file and retry.
 
 when native TTSR reports the `no-absolute-home-path` rule during the request, the final check applies these conditions to added lines. a remaining match warns at low and blocks at medium and high. use a relative path, an environment variable, or configuration instead of writing a machine-specific home path into source.
 
@@ -488,7 +488,8 @@ with the authoritative and ignored roots.
 limitations:
 
 - a file changed only through bash or an unobserved external process is not watched unless the tool exposes its repository through `cwd`.
-- a deleted, unreadable, non-regular, or oversized final file cannot produce an added-line comparison.
+- a deleted, non-regular, or oversized final file cannot produce an added-line comparison.
+- an unreadable first-touch snapshot is logged and cannot stand in for an absent file. that error or a failure reading a final snapshot produces `scope_unavailable` at session stop. fix file access; if the initial snapshot failed, start a fresh request to capture it before making further edits.
 - line-set comparison can identify newly present text but is less exact than a git hunk.
 - one request has one authoritative repository.
 
@@ -507,6 +508,7 @@ behavior:
 - an invalid command produces `verify_failed` with a refusal reason before any process starts. a spawn error, nonzero exit, or timeout produces `verify_failed` with error or output details (up to the last 20 lines). a successful exit does not count if the tree fingerprint differs before and after the run.
 - only passing results at an unchanged tree are cached, within the same request.
 - the cache key changes with the git tree state, including untracked status, or with watched-file content in no-git mode.
+- git fingerprint errors are logged once per request within one session process, and the fingerprint stays unknown. a fresh process that resumes the request can log the error again. a watched-file fingerprint read error produces `scope_unavailable` at stop, or an error from `interrogate` if called directly. fix the repository or file access and retry.
 - failures are not cached; the command is checked again after a continuation.
 - only a passing gate-run verification at the current tree backs a “tests passed” claim. a manual test run does not count.
 
@@ -544,7 +546,7 @@ source: [commit routing implementation](../gate-checker/index.ts)
 
 ## subagent contract
 
-before every `task` call, the extension injects instructions that require a changed-file manifest and truthful test and modification claims.
+while gates are enabled, the extension adds instructions to each child agent's system prompt requiring a changed-file manifest and truthful test and modification claims.
 
 ### prose report form
 
@@ -575,7 +577,7 @@ accepted manifest keys are `changed`, `changedFiles`, `changed_files`, and `mani
 
 subagent adjudication starts only when the parent response refers to delegated or reviewed work. if the parent does not rely on a subagent report, parent claims and the actual diff still receive normal checks. each report is judged once per request, including across forced continuations.
 
-the extension reads each subagent report and its structured changed-file manifest from native `task` result details and subagent message events; a text manifest remains the fallback. a finished child's lifecycle event only triggers stale-lease recovery for that child session. the extension does not register or replace `task`.
+the extension collects provenance from native `task` result details and child message events. it can read a text manifest inside an identified child's report, but the outer `task` result text never supplies provenance. if neither native source supplied a record, the four subagent citation rules have no report to check; parent claims and the diff are still checked. use native task evidence or verify the work yourself before relying on a report. a finished child's lifecycle event only triggers stale-lease recovery for that child session. the extension does not register or replace `task`.
 
 source: [subagent injection and citation checks](../gate-checker/index.ts), [manifest parser](../gate-checker/predicates.js)
 
@@ -617,7 +619,7 @@ a project can add, but cannot remove, values in `.omp/gates-frustrations.json`:
 }
 ```
 
-the extension loads this file from the git repository root. without a git root, it resolves it from `ctx.cwd`, the active request working directory. a taxonomy file that exists but cannot be read fails `record_frustration` validation with the read error, and `stats` exits with status 2.
+the extension loads this file from the git repository root. without a git root, it resolves it from `ctx.cwd`, the active request working directory. an unreadable file or invalid json object fails `record_frustration` validation. `stats` exits with status 2 if it encounters that error while reading stored frustration records. fix the file or remove it to use the fixed taxonomy, then retry.
 
 ### clean self-certification
 
@@ -698,6 +700,8 @@ options:
 | `--base <ref>` | `HEAD~1` | baseline for committed additions |
 | `--markers <file>` | project marker file | explicit extra-marker file |
 
+options that take a value also accept `--key=value`, for example `--base=HEAD~1`. empty values are rejected. flags such as `--json`, `--stale-only`, and `--force` take no value.
+
 cutover scans:
 
 - committed additions between the base and the current commit.
@@ -705,7 +709,7 @@ cutover scans:
 - staged additions.
 - non-ignored untracked files, with their text content read as added lines; oversized text fails scope collection.
 
-cutover resolves the request scope for these paths and uses the same fail-closed untracked-file limits. if the base does not resolve, cutover falls back to the root commit. the explicit marker file still extends the default marker list.
+cutover resolves the request scope for these paths and uses the same fail-closed untracked-file limits. an explicit base must resolve to a commit. only an omitted `--base` with an unavailable `HEAD~1` falls back to the root commit, as in a one-commit repository. for an invalid base, supply a valid commit ref; for another git failure, fix the reported problem before retrying. the explicit marker file still extends the default marker list.
 
 exit codes:
 
@@ -736,7 +740,7 @@ nikos-gates stats \
   --ledger /path/to/ledger.jsonl
 ```
 
-stats cover the current ledger and frustrations files plus each retained `.1` generation, not all-time history. they include record count, continuation chains, resolved chains, cap hits, cap-hit rate, forced retries, inline flags, low: no git runs, counts by rule, `clean_under_errors`, and frustration counts by type and source (`agent`, `auto`, or `legacy`). `--json` returns the ledger path, record count, every ledger summary field, `clean_under_errors`, and a nested `frustrations` object with its record count, `byType`, and `bySource` maps.
+stats cover the current ledger and frustrations files plus each retained `.1` generation, not all-time history. they include valid record count, skipped malformed ledger lines, continuation chains, resolved chains, cap hits, cap-hit rate, forced retries, inline flags, low: no git runs, counts by rule, `clean_under_errors`, and frustration counts by type and source (`agent`, `auto`, or `legacy`). `--json` returns the ledger path, record count, every ledger summary field including `malformedLines`, `clean_under_errors`, and a nested `frustrations` object with its record count, `byType`, and `bySource` maps.
 
 source: [stats cli](../gate-checker/gate-cli.js), [ledger aggregation](../gate-checker/ledger.js), [scratchpad reader](../gate-checker/frustrations.js)
 
@@ -765,6 +769,8 @@ the extension lease is enabled at startup by default and applies only while gate
 the default acquisition wait is 5000 ms. polling uses a 50 ms interval with up to 5 ms jitter. a child that finds a fresh ancestor-session holder proceeds immediately without owning or releasing that lease. failed acquisitions clean up only their own `lease.init` when no lease record was published. lease removal first renames the directory to a unique tombstone, then deletes it. nothing renews a held lease: it becomes stale 30000 ms after acquisition, approval prompts and queued calls included, and the next contender reclaims it. a crashed holder therefore blocks nobody past 30 s, and a turn whose leased calls run longer than that can lose exclusivity. dead maintenance claimants become recoverable after a 2000 ms grace. maintenance uses an atomic winner record, exact identity rereads, and a monotonically increasing fence so a stale owner cannot release a successor.
 
 the last sharing operation's `tool_execution_end` releases the lease. omp emits it for every prepared call: finished, moved to the background, denied at the approval prompt, blocked by another extension, or skipped by an interrupt. an acquisition that finishes after its tool end or a session reset releases the acquired lease immediately. automatic operation release retries once when it loses contention; a release that fails with an error records that error on its `lease_released` ledger event. a call whose lease state cannot be inspected is blocked with the inspection error. `/gates-lease status`, `/gates-lease on`, and `/gates-lease off` inspect or change only the current session; an uninspectable lease shows as `current holder: unknown` followed by the error. `off` refuses while this gate instance tracks an active operation and otherwise releases only its idle lease. external editors and processes that do not use gate-aware native tools remain outside this cooperative guarantee.
+
+if a mutation path or a session file used to check an ancestor holder cannot be resolved due to an error other than a missing path, the tool is refused with the cause instead of running without a proven lease or ancestry. repair the path or file access, then retry the tool. `/gates-lease status` reports an ancestry read error as `current holder: unknown` with the cause.
 
 source: [lease cli](../gate-checker/gate-cli.js), [lease records and recovery](../gate-checker/lease.js), [tool-call lease integration](../gate-checker/mutation-lease.ts), [ledger](../gate-checker/ledger.js)
 
@@ -802,7 +808,7 @@ normal path:
 ~/.omp/gate-checker/ledger.jsonl
 ```
 
-the ledger is best-effort jsonl with append-only records. before an append would exceed 16 mib, the current file rotates to `.1`, replacing the older generation; only those two generations are retained, and a single oversized record may exceed the limit. a malformed line is skipped when read. a failed write does not block the agent; the extension writes the error to the omp log instead. an absent generation counts as empty, but a generation that exists and cannot be read makes `stats` exit with status 2 rather than report partial totals.
+the ledger is best-effort jsonl with append-only records. before an append would exceed 16 mib, the current file rotates to `.1`, replacing the older generation; only those two generations are retained, and a single oversized record may exceed the limit. malformed lines, including a torn final record, are skipped and counted rather than treated as read failures. no repair is required for a torn line; use the count when interpreting totals. a failed write does not block the agent; the extension writes the error to the omp log instead. an absent generation counts as empty, but a generation that exists and cannot be read makes `stats` exit with status 2 rather than report partial totals.
 
 record types:
 
