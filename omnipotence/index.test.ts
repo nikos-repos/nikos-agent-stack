@@ -693,6 +693,51 @@ describe("omnipotence omp extension", () => {
 		store.close();
 	});
 
+	test("a run that leaves waiting after lease release neither dispatches effects nor arms sleep timers", async () => {
+		const root = mkdtempSync(join(tmpdir(), "omnipotence-blocked-before-schedule-"));
+		roots.push(root);
+		const paths = installfixture(root);
+		process.env.OMNIPOTENCE_DB = paths.dbpath;
+		process.env.OMNIPOTENCE_BLUEPRINTS = paths.blueprintroot;
+		const fake = fakepi();
+		Reflect.apply(activate, undefined, [fake.api]);
+		const command = fake.commands.get("omnipotence");
+		if (!command) throw new Error("omnipotence command was not registered");
+
+		const release = spyOn(orchestrationstore.prototype, "releaserun");
+		const timer = spyOn(globalThis, "setTimeout");
+		try {
+			const releaserun = release.getMockImplementation();
+			if (!releaserun) throw new Error("expected the spy to retain the original lease release");
+			let snapshotstatus: "blocked" | "halted" = "blocked";
+			release.mockImplementation(function(this: orchestrationstore, runid, owner, epoch) {
+				const released = releaserun.call(this, runid, owner, epoch);
+				if (released && this.getrun(runid)?.status === "waiting_effect") {
+					this.transitionrun(runid, snapshotstatus, null, `${snapshotstatus} after release`);
+				}
+				return released;
+			});
+			const until = new Date(Date.now() + 60_000).toISOString();
+			for (const [status, processid, input] of [
+				["blocked", "delivery.extension", {}],
+				["blocked", "delivery.sleep", { until }],
+				["halted", "delivery.extension", {}],
+			] as const) {
+				snapshotstatus = status;
+				const ctx = context(`session-${status}-${processid}`, root);
+				await fire(fake.handlers, "session_start", { type: "session_start" }, ctx);
+				await command.handler(`${processid} ${JSON.stringify(input)}`, ctx);
+				expect(fake.entries.at(-1)?.data).toMatchObject({ status, runstatus: status });
+			}
+			expect(fake.entries).toHaveLength(3);
+			expect(fake.messages).toEqual([]);
+			expect(timer).not.toHaveBeenCalled();
+		} finally {
+			timer.mockRestore();
+			release.mockRestore();
+		}
+	});
+
 	test("a future sleep wakes without a model effect turn", async () => {
 		const root = mkdtempSync(join(tmpdir(), "omnipotence-sleep-"));
 		roots.push(root);

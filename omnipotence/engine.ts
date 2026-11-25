@@ -212,6 +212,11 @@ export class orchestrationengine {
 		return await operation(lease.owner, lease.epoch);
 	}
 
+	/**
+	 * @cc [label:product] engine-post-release-run-snapshot
+	 * `run` is the stored run read after the root lease is released. It is at least as new as
+	 * the operation's `status` and may be newer. Callers must check `run` before acting on `status`.
+	 */
 	private async withrunsnapshot<result extends { run: runrecord }>(
 		runid: string,
 		operation: () => Promise<result>,

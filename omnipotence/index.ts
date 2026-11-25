@@ -201,17 +201,23 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 		return pending;
 	}
 
-	const appendstate = (result: advanceresult): void => {
-		if (closed || result.run.sessionid !== activesessionid) return;
+	const appendstate = (run: runrecord, status: runrecord["status"] | "waiting" = run.status): void => {
+		if (closed || run.sessionid !== activesessionid) return;
 		pi.appendEntry(stateentry, {
-			runid: result.run.id,
-			status: result.status,
-			runstatus: result.run.status,
+			runid: run.id,
+			status,
+			runstatus: run.status,
 		});
+	};
+	const appendsupersededstate = (result: advanceresult): void => {
+		if (waiting(result) && (result.run.status === "blocked" || isterminal(result.run.status))) {
+			appendstate(result.run);
+		}
 	};
 	const stale = (result: advanceresult): boolean =>
 		closed ||
 		result.run.sessionid !== activesessionid ||
+		(result.status === "waiting" && result.run.status !== "waiting_effect" && result.run.status !== "waiting_for_user") ||
 		(!isterminal(result.status) && isterminal(store.getrun(result.run.id)?.status));
 	// the one question every dispatch retry path asks: is this effect still worth acting on?
 	const effectstillpending = (rootrunid: string, effect: effectrecord): boolean => {
@@ -286,7 +292,6 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 					status: "ok",
 					value: null,
 				});
-				if (closed || result.run.sessionid !== activesessionid) return;
 				schedule(result);
 			} catch (error) {
 				if (closed || ownersessionid !== activesessionid) return;
@@ -318,9 +323,12 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 	}
 
 	function schedule(result: advanceresult): boolean {
-		if (closed || result.run.sessionid !== activesessionid) return false;
-		if (result.status !== "waiting") {
-			appendstate(result);
+		if (!waiting(result)) {
+			appendstate(result.run, result.status);
+			return false;
+		}
+		if (stale(result)) {
+			appendsupersededstate(result);
 			return false;
 		}
 		let scheduled = false;
@@ -335,7 +343,7 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 			const blockdispatch = (reason: string): boolean => {
 				const run = blockrun(result.run.id, reason);
 				if (!run) return false;
-				appendstate({ status: "blocked", run, reason: run.blockedreason ?? reason });
+				appendstate(run);
 				return true;
 			};
 			const revertclaims = (): void => {
@@ -385,8 +393,7 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 				scheduled = true;
 			}
 		}
-		if (closed) return scheduled;
-		appendstate(result);
+		appendstate(result.run, result.status);
 		return scheduled;
 	}
 
@@ -518,7 +525,7 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 			if (!run) throw new Error("this session has no active omnipotence run");
 			const reason = args.trim() || "halted by user";
 			const halted = await engine.halt(run.id, reason);
-			if (closed || halted.run.sessionid !== activesessionid) return;
+			if (stale(halted)) return;
 			pi.appendEntry(stateentry, { runid: halted.run.id, status: halted.run.status });
 			announce(context, halted.run);
 		}),
@@ -560,22 +567,17 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 		if (!run) return;
 		await ensureloaded();
 		const result = await engine.advance(run.id);
-		if (closed || result.run.sessionid !== activesessionid) return;
-		if (isterminal(result.status)) {
-			appendstate(result);
+		if (stale(result)) {
+			appendsupersededstate(result);
 			return;
 		}
-		if (result.status === "blocked") {
-			appendstate(result);
-			if (event.stop_hook_active) return;
-			return { decision: "block", reason: result.reason };
-		}
-		if (result.run.status === "waiting_for_user") {
-			appendstate(result);
+		if (!waiting(result) || result.run.status === "waiting_for_user") {
+			appendstate(result.run, result.status);
+			if (result.status === "blocked" && !event.stop_hook_active) {
+				return { decision: "block", reason: result.reason };
+			}
 			return;
 		}
-		// terminal and blocked already returned, so this only narrows the union for the reads below.
-		if (!waiting(result)) return;
 		const dispatching = result.effects.find(
 			(effect) =>
 				effect.status === "requested" &&
@@ -638,7 +640,11 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 			if (!iscurrent()) return;
 			try {
 				const result = await engine.advance(run.id);
-				if (!iscurrent() || result.run.sessionid !== activesessionid || result.status !== "waiting") return;
+				if (!iscurrent() || !waiting(result)) return;
+				if (stale(result)) {
+					appendsupersededstate(result);
+					return;
+				}
 				let unsafe = false;
 				for (const effect of result.effects) {
 					if (effect.status !== "requested") continue;
