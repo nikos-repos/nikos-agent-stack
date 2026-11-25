@@ -11,8 +11,9 @@ export function parseJsonObject(source) {
   try {
     const value = JSON.parse(source);
     return isRecord(value) ? value : null;
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
   }
 }
 
@@ -28,55 +29,35 @@ export const CODE_EXTENSIONS = new Set([
   ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs", ".go",
   ".java", ".rb", ".sh", ".c", ".h", ".cpp", ".cs", ".swift", ".kt",
 ]);
-const DEFAULT_HOME_PATH_CONDITIONS = [
-  "/home/(?:[a-z][a-z0-9._-]*)/",
-  "/Users/(?:[A-Za-z][A-Za-z0-9._-]*)/",
-  "[A-Za-z]:[\\\\/]+Users[\\\\/]+[^\\\\/\\s\"']+[\\\\/]",
-];
-let cachedHomePathConditions = null;
-
-function yamlConditionValue(value) {
-  const text = value.trim();
-  if (text.startsWith('"') || text.endsWith('"')) {
-    if (!text.startsWith('"') || !text.endsWith('"')) return null;
-    try { return JSON.parse(text); } catch { return null; }
-  }
-  if (text.startsWith("'") || text.endsWith("'")) {
-    if (!text.startsWith("'") || !text.endsWith("'")) return null;
-    return text.slice(1, -1).replace(/''/g, "'");
-  }
-  return text || null;
-}
-
-function homePathPatterns() {
+export function homePathConditions() {
   const root = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent");
+  const path = join(root, "rules", "no-absolute-home-path.md");
   let raw;
   try {
-    raw = readFileSync(join(root, "rules", "no-absolute-home-path.md"), "utf8");
+    raw = readFileSync(path, "utf8");
   } catch (error) {
-    if (error.code === "ENOENT") return DEFAULT_HOME_PATH_CONDITIONS;
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") throw new Error(`${path}: home-path rule file is missing`);
     throw error;
   }
-  const frontMatter = raw.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-  if (!frontMatter) return DEFAULT_HOME_PATH_CONDITIONS;
-  const lines = frontMatter[1].split(/\r?\n/);
-  const start = lines.findIndex((line) => /^\s*condition:\s*$/.test(line));
-  if (start < 0) return DEFAULT_HOME_PATH_CONDITIONS;
-  const patterns = [];
-  for (let i = start + 1; i < lines.length; i++) {
-    const match = lines[i].match(/^\s*-\s+(.+?)\s*$/);
-    if (!lines[i].trim()) continue;
-    if (!match) break;
-    const value = yamlConditionValue(match[1]);
-    if (value === null) return DEFAULT_HOME_PATH_CONDITIONS;
-    patterns.push(value);
+  const frontMatter = raw.match(/^---[ \t]*\r?\n((?:[^\n]*\n)*?)---[ \t]*(?:\r?\n|$)/);
+  if (!frontMatter) throw new Error(`${path}: missing YAML front matter`);
+  let rule;
+  try {
+    rule = Bun.YAML.parse(frontMatter[1]);
+  } catch (error) {
+    throw new Error(`${path}: cannot parse YAML front matter: ${String(error)}`);
   }
-  return patterns.length ? patterns : DEFAULT_HOME_PATH_CONDITIONS;
-}
-
-export function homePathConditions() {
-  cachedHomePathConditions ??= homePathPatterns().map((pattern) => new RegExp(pattern));
-  return cachedHomePathConditions;
+  const patterns = isRecord(rule) ? rule.condition : undefined;
+  if (!Array.isArray(patterns)) throw new Error(`${path}: missing a YAML condition list`);
+  if (!patterns.length) throw new Error(`${path}: condition list is empty`);
+  return patterns.map((pattern, index) => {
+    if (!nonempty(pattern)) throw new Error(`${path}: condition ${index + 1} must be a nonempty string`);
+    try {
+      return new RegExp(pattern);
+    } catch (error) {
+      throw new Error(`${path}: invalid regular expression in condition ${index + 1}: ${String(error)}`);
+    }
+  });
 }
 
 export function loadForbiddenMarkers(dir, explicitPath = null) {
@@ -259,7 +240,8 @@ export function readSnapshot(path, maxBytes = 2 * 1024 * 1024) {
     if (!stat.isFile() || stat.size > maxBytes) return null;
     const content = readFileSync(path, "utf8");
     return content.length > maxBytes ? null : content;
-  } catch {
-    return null;
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw error;
   }
 }

@@ -8,30 +8,45 @@ import { resolvescope } from "./scope.js";
 import { auditscope } from "./risks.js";
 import { formatleasestatus, inspectlease, leasefields, releaselease, releasestalelease } from "./lease.js";
 
+const booleanFlags = new Set(["json", "stale-only", "force"]);
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (!arg.startsWith("--")) continue;
-    const key = arg.slice(2);
+    const separator = arg.indexOf("=");
+    const key = separator === -1 ? arg.slice(2) : arg.slice(2, separator);
     const next = argv[i + 1];
-    if (next && !next.startsWith("--")) { out[key] = next; i++; }
-    else out[key] = true;
+    if (separator === -1 && (next === undefined || next.startsWith("--"))) {
+      out[key] = true;
+      continue;
+    }
+    if (booleanFlags.has(key)) throw new Error(`--${key} does not take a value`);
+    const value = separator === -1 ? argv[++i] : arg.slice(separator + 1);
+    if (value === "") throw new Error(`--${key} requires a nonempty value`);
+    out[key] = value;
   }
   return out;
 }
 function git(command, cwd) {
-  try { return execFileSync("git", command, { cwd, encoding: "utf8", timeout: 10_000, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] }); }
-  catch { return ""; }
+  return execFileSync("git", command, { cwd, encoding: "utf8", timeout: 10_000, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 }
 function cutover(args) {
   const cwd = String(args.cwd ?? ".");
-  let base = String(args.base ?? "HEAD~1");
-  if (!git(["rev-parse", "--verify", `${base}^{commit}`], cwd).trim()) base = git(["rev-list", "--max-parents=0", "HEAD"], cwd).trim().split("\n")[0];
-  if (!base) { console.error("cutover gate: no git baseline is available"); return 2; }
   const markerPath = isText(args.markers) && existsSync(args.markers) ? args.markers : null;
   let failures;
   try {
+    if (args.base === true) throw new Error("--base requires a commit ref");
+    const ref = String(args.base ?? "HEAD~1");
+    let base;
+    try {
+      base = git(["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`], cwd).trim();
+    } catch (error) {
+      if (error.status !== 1) throw error;
+      if (args.base !== undefined) throw new Error(`--base ${JSON.stringify(ref)} does not resolve to a commit`);
+      base = git(["rev-list", "--max-parents=0", "HEAD"], cwd).trim().split("\n")[0];
+    }
+    if (!base) throw new Error("no git baseline is available");
     const scope = resolvescope({ kind: "request", cwd, baseline_sha: base, baseline_dirty: new Set() });
     failures = checkAddedLines(new Map(Object.entries(scope.added)), loadForbiddenMarkers(cwd, markerPath));
   } catch (error) { console.error(`cutover gate: ${String(error)}`); return 2; }
@@ -72,13 +87,14 @@ function audit(args) {
 }
 function stats(args) {
   const path = isText(args.ledger) ? args.ledger : ledgerPath();
-  let records;
+  let ledger;
   let scratch;
   try {
-    records = read(path);
+    ledger = read(path);
     scratch = readRecords(frustrationPath());
   } catch (error) { console.error(`stats: ${String(error)}`); return 2; }
-  const summary = summarize(records);
+  const { records } = ledger;
+  const summary = summarize(ledger);
   const bytype = Object.create(null);
   const bysource = { agent: 0, auto: 0, legacy: 0 };
   for (const record of scratch) {
@@ -104,8 +120,9 @@ function stats(args) {
   }
   console.log(`gate-checker ledger: ${path}`);
   console.log(`  records          ${records.length}`);
+  console.log(`  malformed lines  ${summary.malformedLines}`);
   if (!records.length) {
-    console.log("  (no gate activity recorded yet)");
+    console.log(summary.malformedLines ? "  (no valid gate records)" : "  (no gate activity recorded yet)");
     console.log(`  clean under errors ${cleanundererrors}`);
     printfrustrations();
     return 0;
@@ -144,7 +161,7 @@ function leaseusage() {
   console.error("       nikos-gates lease release [--cwd <path>] --force --owner-id <id> --tool-call-id <id> --reason <text>");
 }
 function leasestatus(args) {
-  if (hasarg(args, "stale-only") || hasarg(args, "force") || hasarg(args, "owner-id") || hasarg(args, "tool-call-id") || hasarg(args, "reason") || (hasarg(args, "json") && args.json !== true)) return null;
+  if (hasarg(args, "stale-only") || hasarg(args, "force") || hasarg(args, "owner-id") || hasarg(args, "tool-call-id") || hasarg(args, "reason")) return null;
   const cwd = leasecwd(args);
   const status = inspectlease({ cwd });
   if (args.json === true) console.log(JSON.stringify(status, null, 2)); else console.log(formatleasestatus(status, { cwd }));
@@ -153,7 +170,7 @@ function leasestatus(args) {
 function leaserelease(args) {
   const staleonly = args["stale-only"] === true;
   const force = args.force === true;
-  if ((hasarg(args, "stale-only") && !staleonly) || (hasarg(args, "force") && !force) || staleonly === force || hasarg(args, "json")) return null;
+  if (staleonly === force || hasarg(args, "json")) return null;
   if (staleonly && (hasarg(args, "owner-id") || hasarg(args, "tool-call-id") || hasarg(args, "reason"))) return null;
   if (force && (!nonempty(args["owner-id"]) || !nonempty(args["tool-call-id"]) || !nonempty(args.reason))) return null;
   const cwd = leasecwd(args);
@@ -179,9 +196,7 @@ function leaserelease(args) {
   console.log("lease release: released lease");
   return 0;
 }
-function lease(argv) {
-  const subcommand = argv[0];
-  const args = parseArgs(argv.slice(1));
+function lease(subcommand, args) {
   try {
     if (subcommand === "status") { const result = leasestatus(args); if (result !== null) return result; }
     if (subcommand === "release") { const result = leaserelease(args); if (result !== null) return result; }
@@ -190,12 +205,18 @@ function lease(argv) {
   return 2;
 }
 const [, , command, ...rest] = process.argv;
-const args = parseArgs(rest);
+let args;
+try {
+  args = parseArgs(rest);
+} catch (error) {
+  console.error(`${command ?? "nikos-gates"}: ${String(error)}`);
+  process.exit(2);
+}
 let code = 0;
 if (command === "cutover") code = cutover(args);
 else if (command === "audit") code = audit(args);
 else if (command === "stats") code = stats(args);
-else if (command === "lease") code = lease(rest);
+else if (command === "lease") code = lease(rest[0], args);
 else {
   console.log("usage: gate-cli.js <audit|cutover|stats|lease> [options]");
   console.log("  audit   [--kind uncommitted|request|base|commit] [--base <ref>]");

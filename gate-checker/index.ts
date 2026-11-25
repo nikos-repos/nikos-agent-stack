@@ -12,7 +12,6 @@ import {
   checkAddedLines,
   contentToAdded,
   diffByLineSet,
-  extractManifest,
   hashContent,
   homePathConditions,
   loadForbiddenMarkers,
@@ -67,7 +66,6 @@ type StructuredManifest = {
 type AgentResult = { id: string; output?: string; structuredOutput?: { data?: StructuredManifest } };
 export type ToolDetails = {
   diff?: string;
-  async?: object;
   results?: AgentResult[];
 };
 type InterrogationAnswers = { unnecessary: string; deleted: string; simplified: string };
@@ -88,7 +86,7 @@ type TurnEvidence = {
   baselineSnapshots: object;
   baselineError: string | null;
   repoRoot: string | null;
-  preTouch: Map<string, string | null>;
+  preTouch: Map<string, string | null | { error: string }>;
   warnedRepoRoots: Set<string>;
   judgedSubagents: Set<string>;
   verifyPassed: boolean;
@@ -97,6 +95,7 @@ type TurnEvidence = {
   hadtoolerror: boolean;
   interrogations: Map<string, InterrogationAnswers>;
   hadblockingfailure: boolean;
+  fingerprintFailureLogged: boolean;
 };
 // omp's zod validates each untrusted host event before a handler reads it.
 type Schema<T> = { safeParse(value: unknown): { success: true; data: T } | { success: false } };
@@ -117,6 +116,8 @@ type JournalFields = {
   unnecessary?: string;
   deleted?: string;
   simplified?: string;
+  path?: string;
+  error?: string;
 };
 type TerminalFields = { release_reason?: string };
 type RequestState = {
@@ -166,6 +167,7 @@ function freshEvidence(): TurnEvidence {
     hadtoolerror: false,
     interrogations: new Map(),
     hadblockingfailure: false,
+    fingerprintFailureLogged: false,
   };
 }
 function parseEvent<T>(schema: Schema<T>, value: unknown): T | null {
@@ -226,7 +228,7 @@ function checkCitations(state: RequestState, ev: TurnEvidence): GateFailure[] {
       const seen = hashContent(`${subagent.id}\n${subagent.report}`);
       if (ev.judgedSubagents.has(seen)) continue;
       ev.judgedSubagents.add(seen);
-      const manifest = subagent.manifest ?? extractManifest(subagent.report);
+      const manifest = subagent.manifest;
       const contradicts = extractModClaims(subagent.report).some((claim) => canJudge(claim) && !isChanged(claim));
       if (manifest === null)
         failures.push({
@@ -266,10 +268,12 @@ function checkCitations(state: RequestState, ev: TurnEvidence): GateFailure[] {
       });
   return failures;
 }
-function noGitDiff(snapshots: Map<string, string | null>, cwd: string): DiffEvidence {
+function noGitDiff(snapshots: TurnEvidence["preTouch"], cwd: string): DiffEvidence {
   const changed = new Set<string>();
   const added: AddedMap = new Map();
   for (const [path, before] of snapshots) {
+    if (before !== null && typeof before !== "string")
+      throw new Error(`first-touch snapshot for ${path} was unreadable: ${String(before.error)}`);
     const abs = isAbsolute(path) ? path : resolvePath(cwd, path);
     const after = readSnapshot(abs);
     if (after === null) continue;
@@ -348,40 +352,6 @@ function applyPolicy(failures: GateFailure[], policy: Policy): GateFailure[] {
 let unknownStateSequence = 0;
 function unknownState(): string {
   return `unknown:${Date.now()}:${unknownStateSequence++}`;
-}
-function treeStateKey(cwd: string, baselineSha: string | null, touched: Map<string, string | null>): string {
-  if (baselineSha) {
-    // hash the current content of every path changed since the baseline, so committing the work keeps the same key.
-    try {
-      const git = (args: string[], input?: string): string =>
-        execFileSync("git", args, {
-          cwd,
-          input,
-          env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-          encoding: "utf-8",
-          timeout: 5000,
-          maxBuffer: 8 * 1024 * 1024,
-          stdio: ["pipe", "pipe", "ignore"],
-        });
-      const list = (args: string[]): string[] => git(args).split("\0").filter(Boolean);
-      const paths = [
-        ...new Set([
-          ...list(["diff", "--name-only", "-z", baselineSha]),
-          ...list(["ls-files", "-o", "--exclude-standard", "-z"]),
-        ]),
-      ].sort();
-      const files = paths.filter((path) => statSync(resolvePath(cwd, path), { throwIfNoEntry: false })?.isFile());
-      const hashes = files.length ? git(["hash-object", "--stdin-paths"], files.join("\n")).trim().split("\n") : [];
-      const hashOf = new Map(files.map((path, index) => [path, hashes[index]]));
-      return hashContent(paths.map((path) => `${path}:${hashOf.get(path) ?? "absent"}`).join("\n"));
-    } catch {
-      return unknownState();
-    }
-  }
-  const parts = [...touched.keys()]
-    .sort()
-    .map((path) => `${path}:${hashContent(readSnapshot(isAbsolute(path) ? path : resolvePath(cwd, path)) ?? "")}`);
-  return parts.length ? hashContent(parts.join("\n")) : unknownState();
 }
 const COMMAND_OUTPUT_LIMIT = 64 * 1024;
 function appendCommandTail(previous: Buffer, chunk: Buffer): Buffer {
@@ -567,6 +537,45 @@ export default function gateChecker(pi: ExtensionAPI): void {
   // ui, ledger, config and diagnostic-entry failures go to the omp log: they never interrupt a gate transition.
   const logFailure = (what: string, error: unknown): void => pi.logger.warn(`gate-checker: ${what}`, { error: String(error) });
   let evidence = freshEvidence();
+  const treeStateKey = (cwd: string): string => {
+    const { baselineSha, preTouch } = evidence;
+    if (baselineSha) {
+      // hash the current content of every path changed since the baseline, so committing the work keeps the same key.
+      try {
+        const git = (args: string[], input?: string): string =>
+          execFileSync("git", args, {
+            cwd,
+            input,
+            env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+            encoding: "utf-8",
+            timeout: 5000,
+            maxBuffer: 8 * 1024 * 1024,
+            stdio: ["pipe", "pipe", "pipe"],
+          });
+        const list = (args: string[]): string[] => git(args).split("\0").filter(Boolean);
+        const paths = [
+          ...new Set([
+            ...list(["diff", "--name-only", "-z", baselineSha]),
+            ...list(["ls-files", "-o", "--exclude-standard", "-z"]),
+          ]),
+        ].sort();
+        const files = paths.filter((path) => statSync(resolvePath(cwd, path), { throwIfNoEntry: false })?.isFile());
+        const hashes = files.length ? git(["hash-object", "--stdin-paths"], files.join("\n")).trim().split("\n") : [];
+        const hashOf = new Map(files.map((path, index) => [path, hashes[index]]));
+        return hashContent(paths.map((path) => `${path}:${hashOf.get(path) ?? "absent"}`).join("\n"));
+      } catch (error) {
+        if (!evidence.fingerprintFailureLogged) {
+          evidence.fingerprintFailureLogged = true;
+          logFailure(`git tree could not be fingerprinted in ${cwd}`, error);
+        }
+        return unknownState();
+      }
+    }
+    const parts = [...preTouch.keys()]
+      .sort()
+      .map((path) => `${path}:${hashContent(readSnapshot(isAbsolute(path) ? path : resolvePath(cwd, path)) ?? "")}`);
+    return parts.length ? hashContent(parts.join("\n")) : unknownState();
+  };
   let continuationCount = 0;
   // an unreadable config file keeps the gate armed on the environment or default level and shows in the status.
   let configUnreadable = false;
@@ -655,7 +664,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
   });
   const detailsSchema = pi.zod.object({
     diff: pi.zod.string().optional(),
-    async: pi.zod.object({}).optional(),
     results: pi.zod.array(resultItemSchema).optional(),
   });
   const toolResultSchema = pi.zod.object({
@@ -809,13 +817,18 @@ export default function gateChecker(pi: ExtensionAPI): void {
       setStatus(context, "⚠ stale gate journal closed");
       return;
     }
-    if (requestId !== state.request_id) verifyCache = null;
+    const sameRequest = requestId === state.request_id;
+    if (!sameRequest) verifyCache = null;
     requestId = state.request_id;
     continuationCount = state.continuation;
     lastBlockingKey = state.failure_hash;
     const prior = evidence.interrogations;
+    const fingerprintFailureLogged = sameRequest && evidence.fingerprintFailureLogged;
     evidence = freshEvidence();
     for (const [key, answers] of prior) evidence.interrogations.set(key, answers);
+    evidence.fingerprintFailureLogged = fingerprintFailureLogged;
+    for (const { path, error } of state.unreadable_snapshots) evidence.preTouch.set(path, { error });
+    evidence.wroteFiles = evidence.preTouch.size > 0;
     evidence.baselineSha = state.baseline_sha;
     evidence.baselineSnapshots = snapshots;
     evidence.baselineDirty = new Set(state.baseline_dirty);
@@ -973,7 +986,12 @@ export default function gateChecker(pi: ExtensionAPI): void {
     approval: "write",
     parameters: interrogationSchema,
     execute: async (_toolCallId, params, _signal, _onUpdate, context) => {
-      const generationHash = treeStateKey(evidence.repoRoot ?? context.cwd, evidence.baselineSha, evidence.preTouch);
+      let generationHash: string;
+      try {
+        generationHash = treeStateKey(evidence.repoRoot ?? context.cwd);
+      } catch (error) {
+        return { isError: true, content: [{ type: "text", text: `interrogation not recorded: could not fingerprint the tree: ${String(error)}` }] };
+      }
       evidence.interrogations.set(generationHash, params);
       record("gate_eval", {
         rules: ["interrogate"],
@@ -1006,8 +1024,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
     let dayOneTrigger = false;
     let canAdjudicate = true;
 
-    if (hasGit) {
-      try {
+    try {
+      if (hasGit) {
         if (evidence.baselineError) throw new Error(evidence.baselineError);
         const scope = resolvescope({
           kind: "request",
@@ -1036,29 +1054,29 @@ export default function gateChecker(pi: ExtensionAPI): void {
             detail: `${finding.evidence.path}${line}: ${finding.evidence.detail} (scope ${scope.digest.slice(0, 12)})`,
           });
         }
-      } catch (error) {
-        canAdjudicate = false;
-        failures.push({
-          gate: "journal",
-          rule: "scope_unavailable",
-          detail: `repository scope could not be resolved: ${String(error)}`,
+      } else {
+        const scope = noGitDiff(evidence.preTouch, cwd);
+        changedFiles = scope.changed;
+        added = scope.added;
+        const risk = auditscope({
+          files: [...changedFiles].map((path) => ({
+            path,
+            type: evidence.preTouch.get(path) === null ? "added" : "modified",
+          })),
+          added: Object.fromEntries(added),
         });
+        dayOneTrigger =
+          [...changedFiles].some((path) => evidence.preTouch.get(path) === null) ||
+          risk.findings.some((finding) => finding.id === "risk.dependencies");
+        watched = new Set([...evidence.preTouch.keys()].map(normalizePath));
       }
-    } else {
-      const scope = noGitDiff(evidence.preTouch, cwd);
-      changedFiles = scope.changed;
-      added = scope.added;
-      const risk = auditscope({
-        files: [...changedFiles].map((path) => ({
-          path,
-          type: evidence.preTouch.get(path) === null ? "added" : "modified",
-        })),
-        added: Object.fromEntries(added),
+    } catch (error) {
+      canAdjudicate = false;
+      failures.push({
+        gate: "journal",
+        rule: "scope_unavailable",
+        detail: `repository scope could not be resolved: ${String(error)}`,
       });
-      dayOneTrigger =
-        [...changedFiles].some((path) => evidence.preTouch.get(path) === null) ||
-        risk.findings.some((finding) => finding.id === "risk.dependencies");
-      watched = new Set([...evidence.preTouch.keys()].map(normalizePath));
     }
     let markers: string[] = [];
     try {
@@ -1120,7 +1138,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
     if (!state.canAdjudicate) return;
     const hasChanges = state.changedCount > 0;
     if (hasChanges && state.dayOneTrigger) {
-      const generationHash = treeStateKey(state.gitCwd, evidence.baselineSha, evidence.preTouch);
+      const generationHash = treeStateKey(state.gitCwd);
       if (!evidence.interrogations.has(generationHash)) {
         failures.push({
           gate: "completion",
@@ -1135,12 +1153,12 @@ export default function gateChecker(pi: ExtensionAPI): void {
       (hasChanges || claimsTestSuccess(state.assistantText) ||
         evidence.subagents.some(({ report }) => claimsTestSuccess(report)))
     ) {
-      const key = treeStateKey(state.gitCwd, evidence.baselineSha, evidence.preTouch);
+      const key = treeStateKey(state.gitCwd);
       if (!verifyCache || verifyCache.key !== key) {
         setStatus(context, `running verify: ${config.verifyCmd}`);
         let failure = await runVerifyGate(state.hasGit ? state.gitCwd : state.cwd, config.verifyCmd);
         if (requestId !== evaluatedRequestId) return;
-        if (!failure && treeStateKey(state.gitCwd, evidence.baselineSha, evidence.preTouch) !== key)
+        if (!failure && treeStateKey(state.gitCwd) !== key)
           failure = {
             gate: "verify",
             rule: "verify_failed",
@@ -1176,7 +1194,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
         const failure = await runComplexityGate(state.gitCwd, config.complexityCmd, state.changedFiles);
         if (requestId !== evaluatedRequestId) return;
         if (evidence.verifyPassed)
-          evidence.verifyPassed = verifyCache?.key === treeStateKey(state.gitCwd, evidence.baselineSha, evidence.preTouch);
+          evidence.verifyPassed = verifyCache?.key === treeStateKey(state.gitCwd);
         if (failure) failures.push(failure);
       }
       if (policy.commit !== "off" && state.hasGit) {
@@ -1305,9 +1323,22 @@ export default function gateChecker(pi: ExtensionAPI): void {
       failures.push({ gate: "journal", rule: "recovery_required", detail: journalRecovery });
     }
     const state = deriveRequestState(context, assistantText, failures);
-    await collectDeliveryFailures(context, state, failures);
+    try {
+      await collectDeliveryFailures(context, state, failures);
+    } catch (error) {
+      state.canAdjudicate = false;
+      failures.push({
+        gate: "journal",
+        rule: "scope_unavailable",
+        detail: `delivery evidence could not be read: ${String(error)}`,
+      });
+    }
     if (requestId !== evaluatedRequestId) return;
-    if (canSkipUserQuestion(evidence.askedUser, state.changedCount, journalRecovery)) {
+    if (
+      state.canAdjudicate &&
+      canSkipUserQuestion(evidence.askedUser, state.changedCount, journalRecovery) &&
+      !failures.some(({ rule }) => rule === "no-absolute-home-path")
+    ) {
       terminalJournal("skipped_user_question");
       return;
     }
@@ -1413,8 +1444,16 @@ export default function gateChecker(pi: ExtensionAPI): void {
       const abs = isAbsolute(parsed.input.path) ? parsed.input.path : resolvePath(declaredCwd, parsed.input.path);
       const outside = evidence.repoRoot !== null && !isInside(evidence.repoRoot, abs);
       const evidencePath = isInside(context.cwd, abs) ? normalizePath(relative(context.cwd, abs)) : abs;
-      if ((evidence.baselineSha === null || outside) && !evidence.preTouch.has(evidencePath))
-        evidence.preTouch.set(evidencePath, readSnapshot(abs));
+      if ((evidence.baselineSha === null || outside) && !evidence.preTouch.has(evidencePath)) {
+        try {
+          evidence.preTouch.set(evidencePath, readSnapshot(abs));
+        } catch (error) {
+          logFailure(`first-touch snapshot could not be read for ${abs}`, error);
+          const unreadable = { error: String(error) };
+          evidence.preTouch.set(evidencePath, unreadable);
+          appendJournal("snapshot_unreadable", { path: evidencePath, ...unreadable });
+        }
+      }
       evidence.wroteFiles = true;
     }
     // block rather than rewrite: rewriting a shell command changes its meaning (`||`, `-a`, `-F`).
@@ -1463,14 +1502,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
         }
       }
     }
-    if (parsed.toolName === "task" && !parsed.isError) {
-      const records = provenancefromdetails(parsed.details);
-      for (const record of records) recordProvenance(record);
-      if (!records.length && !parsed.details?.async) {
-        const report = extractText(parsed.content);
-        if (report) recordProvenance({ id: `legacy:${parsed.toolCallId}`, report, manifest: extractManifest(report) });
-      }
-    }
+    if (parsed.toolName === "task" && !parsed.isError)
+      for (const record of provenancefromdetails(parsed.details)) recordProvenance(record);
   });
   // omp emits tool_execution_end for every prepared call, including denied, blocked, and skipped ones.
   pi.on("tool_execution_end", (event) => {

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
@@ -16,7 +16,7 @@ import { getbaselineblob, resolvescope } from "./scope.js";
 // end-to-end probes: each test drives the extension's registered handlers the way omp does and checks the
 // observable decision, journal, ledger, or lease state.
 
-const isolatedEnv = ["OMP_GATE_CONFIG", "OMP_GATE_LEDGER", "OMP_GATE_FRUSTRATIONS", "OMP_GATE_MUTATION_LEASE", "OMP_VERIFY_CMD", "PI_CODING_AGENT_DIR"];
+const isolatedEnv = ["OMP_GATE_CONFIG", "OMP_GATES_LEVEL", "OMP_GATE_LEDGER", "OMP_GATE_FRUSTRATIONS", "OMP_GATE_MUTATION_LEASE", "OMP_VERIFY_CMD", "PI_CODING_AGENT_DIR"];
 const priorEnv = Object.fromEntries(isolatedEnv.map((key) => [key, process.env[key]]));
 const roots: string[] = [];
 const temp = (prefix: string): string => {
@@ -29,7 +29,16 @@ const agentRoot = temp("gates test agent-");
 const commitSkill = join(agentRoot, "skills/git-commit/SKILL.md");
 mkdirSync(join(commitSkill, ".."), { recursive: true });
 writeFileSync(commitSkill, "---\nname: git-commit\n---\n");
-process.env.OMP_GATE_CONFIG = join(stateRoot, "config.json");
+const homePathRule = join(agentRoot, "rules/no-absolute-home-path.md");
+mkdirSync(join(homePathRule, ".."), { recursive: true });
+writeFileSync(homePathRule, `---\ncondition:\n${[
+  "/home/(?:[a-z][a-z0-9._-]*)/",
+  "/Users/(?:[A-Za-z][A-Za-z0-9._-]*)/",
+  "[A-Za-z]:[\\\\/]+Users[\\\\/]+[^\\\\/\\s\"']+[\\\\/]",
+].map((pattern) => `  - ${JSON.stringify(pattern)}\n`).join("")}---\n`);
+const configFile = join(stateRoot, "config.json");
+process.env.OMP_GATE_CONFIG = configFile;
+process.env.OMP_GATES_LEVEL = "low";
 process.env.OMP_GATE_LEDGER = join(stateRoot, "ledger.jsonl");
 process.env.OMP_GATE_FRUSTRATIONS = join(stateRoot, "frustrations.jsonl");
 process.env.OMP_GATE_MUTATION_LEASE = "off";
@@ -72,9 +81,9 @@ const config = (level: string, verifyCmd: string | null = null): void => {
   writeFileSync(path, `${JSON.stringify(value)}\n`);
 };
 
-const harness = (cwd: string, level: string, verifyCmd: string | null = null, leaseEnabled = false) => {
+const harness = (cwd: string, level: string | null, verifyCmd: string | null = null, leaseEnabled = false) => {
   process.env.OMP_GATE_MUTATION_LEASE = leaseEnabled ? "on" : "off";
-  config(level, verifyCmd);
+  if (level !== null) config(level, verifyCmd);
   type HandlerResult = { decision?: string; reason: string; continue?: boolean; additionalContext: string; block?: boolean; systemPrompt?: string[] };
   type EventHandler = (event: unknown, context: ExtensionContext) => unknown;
   type ToolResult = { isError?: boolean; additionalContext?: string; content?: Array<{ type: string; text?: string }> };
@@ -88,6 +97,7 @@ const harness = (cwd: string, level: string, verifyCmd: string | null = null, le
   const entries: Array<{ customType: string; data: EntryData }> = [];
   const notices: Array<{ message: string; level: string }> = [];
   const statuses: Array<{ key: string; text: string }> = [];
+  const warnings: Array<{ message: string; error: string }> = [];
   const session = {
     branch: [] as Array<Record<string, unknown>>,
     id: `session-${Math.random()}`,
@@ -108,6 +118,7 @@ const harness = (cwd: string, level: string, verifyCmd: string | null = null, le
   } as unknown as ExtensionContext;
   gateChecker({
     zod,
+    logger: { warn: (message: string, { error }: { error: string }) => warnings.push({ message, error }) },
     on: (name: string, handler: EventHandler) => {
       handlers[name] = async (event, handlerContext) => {
         const result = await handler(event, handlerContext);
@@ -123,7 +134,7 @@ const harness = (cwd: string, level: string, verifyCmd: string | null = null, le
       if (typeof data === "object" && data !== null) entries.push({ customType, data: data as EntryData });
     },
   } as unknown as ExtensionAPI);
-  return { cwd, handlers, commands, tools, events, entries, notices, statuses, session, context };
+  return { cwd, handlers, commands, tools, events, entries, notices, statuses, warnings, session, context };
 };
 type Probe = ReturnType<typeof harness>;
 
@@ -147,6 +158,19 @@ const writeChange = async (probe: Probe, text: string, id = "write-1", path = "s
     isError: false,
   }, probe.context);
 };
+
+test("invalid config JSON warns and keeps the environment level armed", async () => {
+  writeFileSync(configFile, "{");
+  const probe = harness(repository(), null);
+  await start(probe);
+  const result = await finish(probe, "modified `src/missing.ts`");
+  assert(
+    probe.statuses.some(({ text }) => text.includes("gate: low · ⚠ config unreadable")) &&
+    probe.warnings.some(({ error }) => error.includes(configFile)) &&
+    result === undefined && probe.notices.some(({ message }) => message.includes("fabricated_modification")),
+    "invalid config JSON must identify the file and leave low armed, warning instead of blocking",
+  );
+});
 
 test("a no-change user question releases as skipped_user_question", async () => {
   const probe = harness(repository(), "medium");
@@ -175,6 +199,25 @@ test("a request left open by a crash does not poison later restores", async () =
   assert(probe.entries.some((entry) => entry.data.kind === "terminal" && entry.data.outcome === "superseded"), "a request still open at the next agent start must close as superseded");
   await probe.handlers.tool_call({ toolName: "read", toolCallId: "read-restored", input: { path: "src/a.txt" } }, probe.context);
   assert(await finish(probe, "looked again") === undefined, "a request left open by a crash must not force recovery once a later request closed");
+});
+
+test("restoring a request keeps its unreadable first-touch evidence", async () => {
+  const probe = harness(repository(), "medium");
+  const path = join(temp("gates-test-external-"), "unreadable.txt");
+  symlinkSync(path, path);
+  await start(probe);
+  await probe.handlers.tool_call({ toolName: "write", toolCallId: "write-external", input: { path } }, probe.context);
+  rmSync(path);
+  writeFileSync(path, "new content\n");
+  const first = await finish(probe, "updated the external file");
+  probe.session.branch = probe.entries.map((entry) => ({ type: "custom", ...entry }));
+  await probe.handlers.session_tree({}, probe.context);
+  await probe.handlers.session_stop({}, probe.context);
+  assert(
+    first?.additionalContext.includes("scope_unavailable") &&
+    probe.entries.at(-1)?.data.outcome === "released_with_failures",
+    "restoring the same request must not pass when its first-touch evidence is missing",
+  );
 });
 
 test("record_frustration validates records and binds session identity on the server", async () => {
@@ -331,16 +374,27 @@ test("subagents receive the gate contract once and their manifests must match th
   assert(await probe.handlers.before_agent_start({ systemPrompt: ["base"] }, probe.context) === undefined, "the main session must not receive the subagent contract");
   await probe.handlers.tool_result({
     toolName: "task",
+    toolCallId: "task-text",
+    input: taskInput,
+    content: [{ type: "text", text: "changed `src/text-only.ts`\n<changed-files>\nsrc/text-only.ts\n</changed-files>" }],
+    isError: false,
+  }, probe.context);
+  await probe.handlers.tool_result({
+    toolName: "task",
     toolCallId: "task-1",
     input: taskInput,
     content: [
-      { type: "text", text: "changed `src/missing.ts`\n<changed-files>\nsrc/missing.ts\n</changed-files>" },
+      { type: "text", text: "review complete" },
       { type: "image", data: "aGk=", mimeType: "image/png" },
     ],
+    details: { results: [{ id: "reviewer", output: "changed `src/missing.ts`", structuredOutput: { data: { changed_files: ["src/missing.ts"] } } }] },
     isError: false,
   }, probe.context);
   const result = await finish(probe, "the subagent reported its change");
-  assert(result?.additionalContext.includes("subagent_manifest_mismatch"), "subagent manifests must match the request diff");
+  assert(
+    result?.additionalContext.includes("subagent_manifest_mismatch") && !result.additionalContext.includes("src/text-only.ts"),
+    "native subagent manifests must match the request diff; outer task result text is not provenance",
+  );
 });
 
 test("no-git first-touch snapshots catch added markers", async () => {
