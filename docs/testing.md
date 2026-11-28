@@ -10,7 +10,7 @@ A test guards behavior a caller relies on. It changes only when that behavior ch
 
 ## What a test asserts
 
-- What a caller observes through the public surface: stdout, stderr and exit codes of the `gate-checker`, `omnipotence`, `ncm` and `nikos-advisor` CLIs, what each omp extension returns to the host from its hooks, tools and commands, the values `omnipotence/api.ts` returns, and finding and error codes such as `verify_failed`. Callers branch on error codes, so codes are behavior; free-text wording is behavior only where a contract, a UI or an automated client parses it.
+- What a caller observes through the public surface: stdout, stderr and exit codes of the `gate-checker`, `omnipotence`, `ncm` and `nikos-advisor` CLIs, what each omp extension returns to the host from its hooks, tools and commands, the values `omnipotence/api.ts` returns, and finding and error codes such as `verify_command_failed`. Callers branch on error codes, so codes are behavior; free-text wording is behavior only where a contract, a UI or an automated client parses it.
 - Literal expected values (`80`, `"PRIORITY_1"`, `-15`), never values recomputed with the code under test (`CONFIG["penalties"][label]`, `pick_contact(...)`): a recomputed value passes when the code is wrong.
 - Never private attributes or raw storage that a public read covers, internal call order or which helper ran, wording nobody parses, that a removed thing is gone, or what the framework, schema library or type system already guarantees.
 - One guard per behavior, in the test file that owns the module (`docs/test-map.md`). Delete a copy in another file only after confirming the owner's copy is itself anchored to behavior.

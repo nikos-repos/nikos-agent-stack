@@ -127,7 +127,7 @@ export function diffByLineSet(path, before, after) {
   return out;
 }
 
-/** @returns {Array<{ gate: "completion", rule: "forbidden_marker", detail: string }>} */
+/** @returns {Array<{ rule: "unfinished_code_marker", detail: string }>} */
 export function checkAddedLines(added, markers) {
   const failures = [];
   const lowered = markers.map((marker) => [marker, marker.toLowerCase()]);
@@ -138,8 +138,7 @@ export function checkAddedLines(added, markers) {
       const text = entry.text.toLowerCase();
       for (const [marker, needle] of lowered) {
         if (text.includes(needle)) failures.push({
-          gate: "completion",
-          rule: "forbidden_marker",
+          rule: "unfinished_code_marker",
           detail: `\`${path}\` line ${entry.line}: this turn added a forbidden marker "${marker}" — implement it or remove it.`,
         });
       }

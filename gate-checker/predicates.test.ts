@@ -41,8 +41,8 @@ test("adds project markers to defaults, matching case-insensitively only in code
     ...contentToAdded("guide.md", "REPLACE BEFORE RELEASE"),
   ]);
   expect(checkAddedLines(added, loadForbiddenMarkers(workspace))).toMatchObject([
-    { gate: "completion", rule: "forbidden_marker", detail: expect.stringContaining("`src/tool.TS` line 2") },
-    { gate: "completion", rule: "forbidden_marker", detail: expect.stringContaining("`src/tool.TS` line 3") },
+    { rule: "unfinished_code_marker", detail: expect.stringContaining("`src/tool.TS` line 2") },
+    { rule: "unfinished_code_marker", detail: expect.stringContaining("`src/tool.TS` line 3") },
   ]);
 });
 

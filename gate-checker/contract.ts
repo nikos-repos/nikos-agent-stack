@@ -22,7 +22,7 @@ export type LedgerEnvelope = { request_id: string | null; session_id: string };
 export type VerifyReceipt = { verify_id: string; root: string; tree_key: string; command: string; passed: boolean };
 
 /** a gate finding before grading. */
-export type Finding = { gate: string; rule: string; detail: string; severity?: "block" | "warn" };
+export type Finding = { rule: string; detail: string; severity?: "block" | "warn" };
 
 /**
  * satisfied: no finding. contradicted: at least one finding grades to block.

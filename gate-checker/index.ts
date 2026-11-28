@@ -23,7 +23,7 @@ import {
   readSnapshot,
 } from "./predicates.js";
 import * as ledger from "./ledger.js";
-import { LEVELS, configPath, describeLevel, environmentConfig, loadConfig, policyFor, saveConfig, setVerifyFor, verifyFor } from "./config.js";
+import { LEVELS, RULE_FAMILY, configPath, describeLevel, environmentConfig, loadConfig, policyFor, saveConfig, setVerifyFor, verifyFor } from "./config.js";
 import type { Finding, GateConfig, LedgerEnvelope, ReplayRecord, VerifyReceipt } from "./contract.ts";
 import { capturebaseline, getbaselineblob, putbaselineblob, removebaselineblobs, reporoot, resolvescope } from "./scope.js";
 import { mergeprovenance, provenancefromdetails, provenancefromevent } from "./provenance.js";
@@ -199,14 +199,12 @@ function checkCitations(state: RequestState, ev: TurnEvidence): Finding[] {
   for (const claimed of extractModClaims(assistantText))
     if (canJudge(claimed) && !isChanged(claimed))
       failures.push({
-        gate: "citation",
-        rule: "fabricated_modification",
+        rule: "claimed_edit_not_in_diff",
         detail: `assistant text claims modification of \`${claimed}\` but git diff does not include this file. either make the change or remove the claim.`,
       });
   if (claimsTestSuccess(assistantText) && !ev.verifyPassed)
     failures.push({
-      gate: "citation",
-      rule: "unverified_test_claim",
+      rule: "test_claim_unverified",
       detail:
         "assistant text claims tests passed, but the gate did not verify that claim. only the gate's own run of the configured verify command counts. configure it with /gates verify, or remove the claim.",
     });
@@ -221,8 +219,7 @@ function checkCitations(state: RequestState, ev: TurnEvidence): Finding[] {
       const contradicts = extractModClaims(subagent.report).some((claim) => canJudge(claim) && !isChanged(claim));
       if (manifest === null)
         failures.push({
-          gate: "citation",
-          rule: "subagent_missing_manifest",
+          rule: "subagent_no_changed_files_list",
           severity: contradicts ? "block" : "warn",
           detail: `subagent #${index + 1} returned no manifest. it must report the files it changed — either the ${MANIFEST_OPEN}…${MANIFEST_CLOSE} block, or a JSON \`${MANIFEST_JSON_KEYS.join("`/`")}\` field (empty if it changed none). verify its work yourself before repeating its claims.`,
         });
@@ -230,29 +227,25 @@ function checkCitations(state: RequestState, ev: TurnEvidence): Finding[] {
         for (const claimed of manifest)
           if (canJudge(claimed) && !isChanged(claimed))
             failures.push({
-              gate: "citation",
-              rule: "subagent_manifest_mismatch",
+              rule: "subagent_listed_file_not_in_diff",
               detail: `subagent #${index + 1} listed \`${claimed}\` in its manifest but the diff does not include that file.`,
             });
       for (const claimed of extractModClaims(subagent.report))
         if (canJudge(claimed) && !isChanged(claimed))
           failures.push({
-            gate: "citation",
-            rule: "subagent_fabricated_modification",
+            rule: "subagent_claimed_edit_not_in_diff",
             detail: `subagent #${index + 1} claimed modification of \`${claimed}\` but the diff does not include this file.`,
           });
       if (claimsTestSuccess(subagent.report) && !ev.verifyPassed)
         failures.push({
-          gate: "citation",
-          rule: "subagent_unverified_test",
+          rule: "subagent_test_claim_unverified",
           detail: `subagent #${index + 1} claims tests passed, but the gate did not verify that claim. only the parent gate's own run of the configured verify command counts. configure it with /gates verify, or do not repeat the claim.`,
         });
     }
   for (const ref of extractSnapshotRefs(assistantText))
     if (!ev.snapshotTags.has(ref.tag))
       failures.push({
-        gate: "citation",
-        rule: "ungrounded_snapshot_tag",
+        rule: "unknown_snapshot_tag",
         detail: `assistant text references snapshot tag [${ref.path}#${ref.tag}] but this tag was not returned by any read/edit tool call this turn.`,
       });
   return failures;
@@ -399,15 +392,13 @@ async function runVerifyGate(cwd: string, command: string): Promise<Finding | nu
   const parsed = parseGateCommand(command);
   if ("refusal" in parsed)
     return {
-      gate: "verify",
-      rule: "verify_failed",
+      rule: "verify_command_failed",
       detail: `configured verify command ${JSON.stringify(command)}: ${parsed.refusal}`,
     };
   const result = await runGateCommand(cwd, parsed.argv);
   if (result.passed) return null;
   return {
-    gate: "verify",
-    rule: "verify_failed",
+    rule: "verify_command_failed",
     detail: `\`${command}\` exited non-zero. the change is not verified. fix the failure, do not weaken the test.\n   last output:\n   ${result.output.split("\n").slice(-20).join("\n   ")}`,
   };
 }
@@ -438,8 +429,7 @@ async function runComplexityGate(cwd: string, command: string, changedFiles: Set
   const parsed = parseGateCommand(command);
   if ("refusal" in parsed)
     return {
-      gate: "risk",
-      rule: "complexity_failed",
+      rule: "complexity_check_failed",
       severity: "warn",
       detail: `configured complexity command ${JSON.stringify(command)}: ${parsed.refusal}`,
     };
@@ -448,15 +438,13 @@ async function runComplexityGate(cwd: string, command: string, changedFiles: Set
   const detail = complexityOutput(result.passed ? result.stdout : result.output);
   if (!result.passed)
     return {
-      gate: "risk",
-      rule: "complexity_failed",
+      rule: "complexity_check_failed",
       severity: "warn",
       detail: `complexity linter could not complete for changed files:\n   ${(detail ?? "linter failed without output").replace(/\n/g, "\n   ")}`,
     };
   return detail
     ? {
-      gate: "risk",
-      rule: "complexity_failed",
+      rule: "complexity_check_failed",
       severity: "warn",
       detail: `complexity linter reported findings for changed files:\n   ${detail.replace(/\n/g, "\n   ")}`,
     }
@@ -475,21 +463,20 @@ function runCommitGate(cwd: string): Finding | null {
     }).trim();
   } catch (error) {
     return {
-      gate: "commit",
-      rule: "scope_unavailable",
+      rule: "repo_state_unreadable",
       detail: `the working tree's commit state could not be read: ${String(error)}`,
     };
   }
   return dirty
     ? {
-      gate: "commit",
       rule: "uncommitted_changes",
       detail: `the working tree still carries uncommitted changes to tracked files. commit this unit of work before yielding (one logical change = one commit).\n   ${dirty.split("\n").slice(0, 20).join("\n   ")}`,
     }
     : null;
 }
 function formatFailures(failures: Finding[]): string {
-  return `[GATE CHECKER — deterministic post-turn gate]\n\nthe following machine-checked gates failed:\n\n${failures.map((failure, index) => `${index + 1}. ${failure.gate}/${failure.rule}\n   ${failure.detail}`).join("\n\n")}\n\nthese are deterministic checks, not model judgment. fix each failure before yielding. do not repeat the same response.`;
+  const name = (rule: string) => (Object.hasOwn(RULE_FAMILY, rule) ? `${RULE_FAMILY[rule]}/${rule}` : rule);
+  return `[GATE CHECKER — deterministic post-turn gate]\n\nthe following machine-checked gates failed:\n\n${failures.map((failure, index) => `${index + 1}. ${name(failure.rule)}\n   ${failure.detail}`).join("\n\n")}\n\nthese are deterministic checks, not model judgment. fix each failure before yielding. do not repeat the same response.`;
 }
 const GATE_NUDGE = [
   "[GATE CHECKER] your report MUST end with this exact block, listing every file you changed, one path per line:",
@@ -1110,7 +1097,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
         for (const finding of risk.findings) {
           const line = finding.evidence.line ? `:${finding.evidence.line}` : "";
           failures.push({
-            gate: "risk",
             rule: finding.id,
             severity: "warn",
             detail: `${finding.evidence.path}${line}: ${finding.evidence.detail} (scope ${scope.digest.slice(0, 12)})`,
@@ -1125,8 +1111,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
     } catch (error) {
       canAdjudicate = false;
       failures.push({
-        gate: "journal",
-        rule: "scope_unavailable",
+        rule: "repo_state_unreadable",
         detail: `repository scope could not be resolved: ${String(error)}`,
       });
     }
@@ -1135,8 +1120,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       markers = loadForbiddenMarkers(taxonomyRoot);
     } catch (error) {
       failures.push({
-        gate: "completion",
-        rule: "forbidden_marker",
+        rule: "unfinished_code_marker",
         detail: `forbidden markers could not be loaded: ${String(error)}`,
       });
     }
@@ -1167,8 +1151,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
           conditions = homePathConditions();
         } catch (error) {
           failures.push({
-            gate: "completion",
-            rule: "no-absolute-home-path",
+            rule: "hardcoded_home_path",
             detail: `home-path conditions could not be loaded: ${String(error)}`,
           });
           break;
@@ -1178,8 +1161,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
         for (const condition of conditions) {
           if (condition.test(line.text)) {
             failures.push({
-              gate: "completion",
-              rule: "no-absolute-home-path",
+              rule: "hardcoded_home_path",
               detail: `${path} line ${line.line}: added line contains an absolute home path; use a relative path, environment variable or configuration`,
             });
           }
@@ -1195,8 +1177,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       evidence.subagents.some(({ report }) => claimsTestSuccess(report));
     if (evaluatedRequestId && policy.verify !== "off" && verifyDue && verifyError !== null) {
       failures.push({
-        gate: "verify",
-        rule: "verify_failed",
+        rule: "verify_command_failed",
         detail: `verify command could not be resolved: ${verifyError}`,
       });
     } else if (evaluatedRequestId && policy.verify !== "off" && verifyCommand && verifyDue) {
@@ -1207,8 +1188,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
         if (requestId !== evaluatedRequestId) return;
         if (!failure && treeStateKey(state.gitCwd) !== key)
           failure = {
-            gate: "verify",
-            rule: "verify_failed",
+            rule: "verify_command_failed",
             detail: `\`${verifyCommand}\` did not verify an unchanged tree. make sure the verify command leaves files unchanged and the tree can be fingerprinted.`,
           };
         const receipt: VerifyReceipt = {
@@ -1223,14 +1203,13 @@ export default function gateChecker(pi: ExtensionAPI): void {
         if (failure) failures.push(failure);
         const outcome = receipt.passed ? "passed" : "failed";
         appendJournal("verify", { ...receipt, outcome });
-        record("gate_eval", { ...receipt, outcome, rules: [receipt.passed ? "verify_passed" : "verify_failed"] });
+        record("gate_eval", { ...receipt, outcome, rules: [receipt.passed ? "verify_command_passed" : "verify_command_failed"] });
       } else {
         evidence.verifyPassed = true;
       }
     } else if (hasChanges && policy.verify === "block" && !verifyCommand) {
       failures.push({
-        gate: "verify",
-        rule: "no_test_run",
+        rule: "no_verify_command",
         detail: `changed ${state.changedCount} files, but this level requires a configured verify command. configure the repository with /gates verify.`,
       });
     }
@@ -1367,7 +1346,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
 
     const failures: Finding[] = [];
     if (journalRecovery) {
-      failures.push({ gate: "journal", rule: "recovery_required", detail: journalRecovery });
+      failures.push({ rule: "gate_state_unrecoverable", detail: journalRecovery });
     }
     const state = deriveRequestState(context, assistantText, failures);
     try {
@@ -1375,8 +1354,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
     } catch (error) {
       state.canAdjudicate = false;
       failures.push({
-        gate: "journal",
-        rule: "scope_unavailable",
+        rule: "repo_state_unreadable",
         detail: `delivery evidence could not be read: ${String(error)}`,
       });
     }
@@ -1384,7 +1362,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
     if (
       state.canAdjudicate &&
       canSkipUserQuestion(evidence.askedUser, state.changedCount, journalRecovery) &&
-      !failures.some(({ rule }) => rule === "no-absolute-home-path")
+      !failures.some(({ rule }) => rule === "hardcoded_home_path")
     ) {
       terminalJournal("skipped_user_question");
       return;

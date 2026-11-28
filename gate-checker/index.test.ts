@@ -99,16 +99,16 @@ test.each([
   ["touch ../started missing/file", true],
   ["touch ../started || true", false],
   ["cd .. && touch started", false],
-])("a med stop after a change continues with verify_failed and unverified_test_claim for %p (started: %p)", async (command, started) => {
-  prove("verify_failed", "no_test_run", "fabricated_modification", "unverified_test_claim");
+])("a med stop after a change continues with verify_command_failed and test_claim_unverified for %p (started: %p)", async (command, started) => {
+  prove("verify_command_failed", "no_verify_command", "claimed_edit_not_in_diff", "test_claim_unverified");
   configure("med", command);
   const gate = session("main");
   await gate.start();
   writeFileSync(join(repo, "src/a.txt"), "two\n");
   const decision = await gate.stop("tests passed");
   expect(decision?.continue).toBe(true);
-  expect(decision?.additionalContext).toContain("verify_failed");
-  expect(decision?.additionalContext).toContain("unverified_test_claim");
+  expect(decision?.additionalContext).toContain("verify_command_failed");
+  expect(decision?.additionalContext).toContain("test_claim_unverified");
   expect(existsSync(join(workspace, "started"))).toBe(started);
 });
 
@@ -123,17 +123,17 @@ test("a med stop after a change releases as passed when the verify command passe
 });
 
 test("an added forbidden marker forces a continuation, and the identical result after it is released as a stalemate", async () => {
-  prove("forbidden_marker", "no-absolute-home-path");
+  prove("unfinished_code_marker", "hardcoded_home_path");
   const gate = session("main");
   await gate.start();
   writeFileSync(join(repo, "src/b.ts"), `// ${marker}\n`);
-  expect(await gate.stop("added the stub")).toMatchObject({ continue: true, additionalContext: expect.stringContaining("forbidden_marker") });
+  expect(await gate.stop("added the stub")).toMatchObject({ continue: true, additionalContext: expect.stringContaining("unfinished_code_marker") });
   expect(await gate.stop("added the stub")).toBeUndefined();
   expect(gate.journal.at(-1)).toMatchObject({ kind: "terminal", outcome: "released_with_failures", release_reason: "stalemate" });
 });
 
 test("a fourth blocking stop in a row is released at the continuation cap of three", async () => {
-  prove("forbidden_marker", "no-absolute-home-path");
+  prove("unfinished_code_marker", "hardcoded_home_path");
   const gate = session("main");
   await gate.start();
   const decisions: unknown[] = [];
@@ -147,12 +147,12 @@ test("a fourth blocking stop in a row is released at the continuation cap of thr
   expect(gate.journal.at(-1)).toMatchObject({ kind: "terminal", outcome: "released_with_failures", release_reason: "continuation_cap" });
 });
 
-test("a malformed gate journal on resume forces recovery_required at the next stop", async () => {
-  prove("recovery_required", "scope_unavailable");
+test("a malformed gate journal on resume forces gate_state_unrecoverable at the next stop", async () => {
+  prove("gate_state_unrecoverable", "repo_state_unreadable");
   const gate = session("main");
   gate.host.branch = [{ type: "custom", customType: "omp.gate-checker.journal", data: { invalid: true } }];
   await gate.fire("session_start");
-  expect(await gate.stop("done")).toMatchObject({ continue: true, additionalContext: expect.stringContaining("recovery_required") });
+  expect(await gate.stop("done")).toMatchObject({ continue: true, additionalContext: expect.stringContaining("gate_state_unrecoverable") });
 });
 
 test("the questionnaire stop decision wins over omnipotence's when the gate has nothing to stop", async () => {
