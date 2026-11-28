@@ -11,6 +11,7 @@ the plugin ships seven parts:
 | omnipotence       | omp extension and cli | starts one versioned process and advances it through hidden turns with sqlite recovery             |
 | ask questionnaire | omp extension         | keeps an explicitly declared questionnaire open until the native `ask` tool returns successfully   |
 | terra advisor     | native omp advisor    | a read-only passive watchdog that sends source-backed notes through omp's advisor system           |
+| reasoning locks   | omp extension         | keeps each listed subagent profile inside its allowed reasoning levels by dropping an out-of-range `effort` from `task` calls |
 | n-code-mode       | omp extension, claude code plugin, and cli | injects the Lazy Ladder and @cc contract rules into OMP; local contracts with optional deletes: and required ceiling until:, one Claude Code review skill, and the ncm checker |
 
 ## requirements
@@ -235,6 +236,16 @@ it does four things:
 
 the [ask questionnaire user guide](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/ask-questionnaire-user-guide.md) covers declaration, the native ask experience, policy transitions, settings, and limits.
 
+## reasoning locks
+
+the reasoning locks extension gives each listed subagent profile a set of allowed reasoning levels. omp has only per-model level lists and one global ceiling (`task.maxEffort`), and a per-model list would also bind the main session.
+
+- it watches `task` tool calls through the `tool_call` hook, item by item for a non-empty `tasks[]` batch, else the flat single-spawn call. agent names are trimmed and a blank `agent` counts as `task`, as omp resolves them.
+- an item whose `effort` would put a listed agent outside its set loses that `effort` before anything spawns, so the agent runs at the `:level` pinned for it in `task.agentModelOverrides`. other items, unlisted agents and the main session are untouched.
+- the transcript shows the revised call, and once the call succeeds the model gets one note naming each dropped `effort` and the efforts that agent allows.
+- it never blocks a call: omp 19.2.1 saves a blocked `task` call as `details: {}`, and its Task card then crashes the session on the next redraw or resume ([can1357/oh-my-pi#20544](https://github.com/can1357/oh-my-pi/issues/20544)).
+- the allowed sets live in `ALLOWED` in [`reasoning-locks/index.ts`](reasoning-locks/index.ts); keep each agent's pinned level inside its set. omp maps `lo`, `med` and `hi` to a model's lowest, middle and highest level, which is `low`, `high` and `max` for a five-level model, so `medium` and `xhigh` are reachable only as a pinned default.
+
 ## terra advisor
 
 terra is a native passive advisor configured by [`advisor/WATCHDOG.yml`](advisor/WATCHDOG.yml). after `/advisor on`, omp monitors the session and routes terra notes through its native advisor flow.
@@ -310,6 +321,7 @@ terra advisor:
 | [`omnipotence/store.ts`](omnipotence/store.ts)                                                                                            | sqlite event record, projections, fencing, profiles, blueprints, doctor, and repair   |
 | [`omnipotence/cli.ts`](omnipotence/cli.ts)                                                                                                | public `omnipotence` command-line interface                                           |
 | [`ask-questionnaire/index.ts`](ask-questionnaire/index.ts)                                                                                | questionnaire extension around the native `ask` tool                                  |
+| [`reasoning-locks/index.ts`](reasoning-locks/index.ts)                                                                                    | per-profile reasoning levels: drops an out-of-range `effort` from `task` calls          |
 | [`advisor/WATCHDOG.yml`](advisor/WATCHDOG.yml)                                                                                            | native terra advisor watchdog configuration and prompt-enforced evidence rules        |
 | [`advisor/index.ts`](advisor/index.ts)                                                                                                    | `/advisor-install` slash command                                                      |
 | [`advisor/cli.js`](advisor/cli.js)                                                                                                        | `nikos-advisor install` command-line installer                                        |

@@ -1,7 +1,7 @@
 {
   "name": "nikos-agent-stack",
   "version": "3.0.0",
-  "description": "niko's deterministic omp delivery gates, native orchestration engine, advisor, questionnaire tooling, orchestration prompt extension, and n-code-mode contract checker",
+  "description": "niko's deterministic omp delivery gates, native orchestration engine, advisor, questionnaire tooling, orchestration prompt extension, subagent reasoning locks, and n-code-mode contract checker",
   "type": "module",
   "keywords": [
     "omp",
@@ -49,7 +49,8 @@
       "./ask-questionnaire/index.ts",
       "./orchestrate-prompt/index.ts",
       "./n-code-mode/index.ts",
-      "./advisor/index.ts"
+      "./advisor/index.ts",
+      "./reasoning-locks/index.ts"
     ]
   },
   "files": [
@@ -86,6 +87,7 @@
     "docs/omnipotence-user-guide.md",
     "ask-questionnaire/index.ts",
     "ask-questionnaire/stop-decision.ts",
+    "reasoning-locks/index.ts",
     "orchestrate-prompt/index.ts",
     "orchestrate-prompt/prompt.md",
     "docs/orchestrate-prompt-user-guide.md",

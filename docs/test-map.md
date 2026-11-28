@@ -47,6 +47,7 @@ Each source module and the one test file that owns it. A module's guards live in
 |`omnipotence/stop-decision.ts`|`omnipotence/index.test.ts`|
 |`omnipotence/store.ts`|`omnipotence/store.test.ts`|
 |`orchestrate-prompt/index.ts`|untested|
+|`reasoning-locks/index.ts`|untested|
 |`stop-slot.ts`|untested|
 |`test-workspace.ts`|untested|
 |`token-efficiency/measure.ts`|untested|
