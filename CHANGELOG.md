@@ -21,6 +21,7 @@
 
 ### changed
 
+- terra advisor: a note must now change what happens next (code, config, data, an external action, a plan step, a done claim, or your decision). corrections that leave the outcome unchanged (approximations like "around 500 users", rounding, unit or timezone labels, terminology, a wrong detail with the same recommendation, extra caveats, already-reported task status) stay silent. blocker is kept for an irreversible or external action or a ship on a false or unproven basis; a wrong report, claim or plan is a concern. rerun `/advisor-install` and start a new session to pick it up.
 - gates (breaking): `/gates` replaces the separate commands: `[status]`, `enable lo|med|hi`, `disable`, `verify [<command>|off]`, and `lease [status|on|off]`.
 - gates (breaking): levels are now `lo`, `med`, and `hi`; old saved `low`, `medium`, and `high` silently fall back to `med`. run `/gates enable <level>` once to save the new name.
 - gates (breaking): the `nikos-gates` bin is renamed `gate-checker`. `bun link` in a checkout, or a global install of the next release, adds `gate-checker`; release 3.0.0 still installs `nikos-gates`. a `nikos-gates` shim from an earlier global install stays until that install is removed.
