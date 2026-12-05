@@ -1,0 +1,31 @@
+{
+  "ledger": "<ROOT>/ledger.jsonl",
+  "records": 3,
+  "chains": 1,
+  "resolved": 1,
+  "capHits": 0,
+  "capHitRate": 0,
+  "continuations": 1,
+  "releasedWithFailures": 0,
+  "releasedByReason": {},
+  "inlineFlags": 0,
+  "no_git_runs": 0,
+  "byRule": {
+    "subagent_claimed_edit_not_in_diff": 1,
+    "subagent_no_changed_files_list": 1
+  },
+  "inlineByRule": {},
+  "malformedLines": 0,
+  "clean_under_errors": 0,
+  "frustrations": {
+    "records": 1,
+    "byType": {
+      "workflow": 1
+    },
+    "bySource": {
+      "agent": 1,
+      "auto": 0,
+      "legacy": 0
+    }
+  }
+}
