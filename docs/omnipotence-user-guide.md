@@ -2,7 +2,7 @@
 
 omnipotence is a durable workflow engine for omp. it runs one versioned process, records every run state and effect in sqlite, and resumes work from that state. a run can finish, fail, halt, wait for a person, or block until an operator repairs a condition.
 
-source: [package.json](../package.json), [api.ts](../omnipotence/api.ts), [engine.ts](../omnipotence/engine.ts), and [store.ts](../omnipotence/store.ts).
+source: [package.json](../package.json), [api.ts](../omnipotence/api.ts), [engine.ts](../omnipotence/engine.ts), and [store/index.ts](../omnipotence/store/index.ts).
 
 ## requirements and install
 
@@ -40,7 +40,7 @@ PATH="$(bun pm bin -g):$PATH" omnipotence --help
 
 there is no standalone command that registers process code. author process and hook modules with the api, package them in a blueprint, and install the blueprint. the extension and cli load active blueprints and versions pinned by non-terminal runs.
 
-source: [package.json](../package.json), [index.ts](../omnipotence/index.ts), and [cli.ts](../omnipotence/cli.ts).
+source: [package.json](../package.json), [index.ts](../omnipotence/index.ts), [host.ts](../omnipotence/host.ts), and [cli.ts](../omnipotence/cli.ts).
 
 ## product model
 
@@ -59,24 +59,24 @@ the process context exposes:
 - `parent`: `null` for a root run, or a parent record with `runid`, `effectkey`, `processid`, `processversion`, `blueprintname`, and `blueprintversion`.
 - `task`, `parallel`, `subprocess`, `sleep`, `breakpoint`, `hook`, and `halt` methods.
 
-source: [contracts.ts](../omnipotence/contracts.ts) and [status.ts](../omnipotence/status.ts).
+source: [contract.ts](../omnipotence/contract.ts) and [status.ts](../omnipotence/status.ts).
 
 ## authoring api
 
 import the supported subpath:
 
 ```ts
-import { defineprocess } from "nikos-agent-stack/omnipotence";
+import { defineProcess } from "nikos-agent-stack/omnipotence";
 ```
 
-the runtime exports are `defineprocess`, `definehook`, `assertvalid`, `jsonvalueof`, and `stablejson`. the type exports are `effectkind`, `jsonschema`, `jsonvalue`, `parallelrequest`, `processcontext`, `processparent`, `hookphase`, and `hookresult`. internal module exports are not part of the public api.
+the runtime exports are `defineProcess`, `defineHook`, `assertValid`, `jsonValueOf`, and `stableJson`. the type exports are `EffectKind`, `JsonSchema`, `JsonValue`, `ParallelRequest`, `ProcessContext`, `ProcessParent`, `HookPhase`, and `HookResult`. internal module exports are not part of the public api. object keys keep their lowercase spelling, such as `runid`, `maxturns`, `additionalproperties`, and `timeoutms`, because they are stored, sent to omp, or printed by the cli.
 
 example process:
 
 ```ts
-import { defineprocess } from "nikos-agent-stack/omnipotence";
+import { defineProcess } from "nikos-agent-stack/omnipotence";
 
-export default defineprocess<{ request: string }, { accepted: boolean }>({
+export default defineProcess<{ request: string }, { accepted: boolean }>({
 	id: "delivery.review",
 	version: "1.0.0",
 	maxturns: 32,
@@ -98,33 +98,33 @@ export default defineprocess<{ request: string }, { accepted: boolean }>({
 });
 ```
 
-`defineprocess` validates the id, version, schemas, optional blueprint identity, `maxturns`, run function, profile defaults, and optional lowercase sha-256 `sourcehash`. the id uses lowercase dotted segments. each segment starts with a letter and then accepts lowercase letters, digits, and hyphens. versions use semantic version form with an optional lowercase prerelease. `maxturns` defaults to `64` and accepts integers from `1` to `10000`. the returned definition is immutable.
+`defineProcess` validates the id, version, schemas, optional blueprint identity, `maxturns`, run function, profile defaults, and optional lowercase sha-256 `sourcehash`. the id uses lowercase dotted segments. each segment starts with a letter and then accepts lowercase letters, digits, and hyphens. versions use semantic version form with an optional lowercase prerelease. `maxturns` defaults to `64` and accepts integers from `1` to `10000`. the returned definition is immutable.
 
-schemas use only `type`, `enum`, `min`, `max`, `pattern`, `items`, `properties`, `required`, and `additionalproperties`. types are `null`, `boolean`, `number`, `integer`, `string`, `array`, and `object`. schema types in an array must be unique and non-empty. `min` and `max` are non-negative finite numbers, and `min` cannot exceed `max`. `assertvalid` throws a validation error at the first failing path.
+schemas use only `type`, `enum`, `min`, `max`, `pattern`, `items`, `properties`, `required`, and `additionalproperties`. types are `null`, `boolean`, `number`, `integer`, `string`, `array`, and `object`. schema types in an array must be unique and non-empty. `min` and `max` are non-negative finite numbers, and `min` cannot exceed `max`. `assertValid` throws a validation error at the first failing path.
 
-`jsonvalueof` accepts null, strings, booleans, finite numbers, dense arrays, and plain objects. it rejects cycles, sparse arrays, class instances, non-finite numbers, and other values. it sorts object keys for stable storage. use it for process output, effect values, hook input and output, and halt payloads. `stablejson` returns the normalized deterministic json string.
+`jsonValueOf` accepts null, strings, booleans, finite numbers, dense arrays, and plain objects. it rejects cycles, sparse arrays, class instances, non-finite numbers, and other values. it sorts object keys for stable storage. use it for process output, effect values, hook input and output, and halt payloads. `stableJson` returns the normalized deterministic json string.
 
 if a process source changes after a run is stored, replay blocks the run with `process source changed during replay`. a declared `sourcehash` must be a lowercase 64-character sha-256 value and is part of the process identity.
 
-source: [api.ts](../omnipotence/api.ts) and [contracts.ts](../omnipotence/contracts.ts).
+source: [api.ts](../omnipotence/api.ts), [schema.ts](../omnipotence/schema.ts), and [contract.ts](../omnipotence/contract.ts).
 
 ## process primitives and effects
 
 each effect has a stable lowercase key. a repeated key reuses its stored effect only when its kind and normalized input are identical. a changed kind or input fails replay. effect keys are at most 128 characters and use lowercase letters, digits, `.`, `_`, `/`, and `-`.
 
 - `ctx.task(key, input)` requests one external task. the process pauses until a result is posted.
-- `ctx.parallel(key, requests, maxconcurrency?)` requests independent task effects named `key/request.key`. duplicate request keys fail. the default concurrency is the request count, with a minimum of one. the engine creates requests incrementally up to the limit and waits for all results.
-- `ctx.subprocess(key, processid, input)` selects a child from the same pinned blueprint when available, falling back to the active process. it validates child input before recording a new subprocess effect. the child version and blueprint identity are stored. the child id is deterministic from the parent run, effect key, process id, version, and input. the parent waits for the child and cannot complete while the child is blocked, failed, or halted.
+- `ctx.parallel(key, requests, maxConcurrency?)` requests independent task effects named `key/request.key`. duplicate request keys fail. the default concurrency is the request count, with a minimum of one. the engine creates requests incrementally up to the limit and waits for all results.
+- `ctx.subprocess(key, processId, input)` selects a child from the same pinned blueprint when available, falling back to the active process. it validates child input before recording a new subprocess effect. the child version and blueprint identity are stored. the child id is deterministic from the parent run, effect key, process id, version, and input. the parent waits for the child and cannot complete while the child is blocked, failed, or halted.
 - `ctx.sleep(key, until)` validates an iso timestamp, stores the normalized deadline, and resolves internally with `null` at or after the deadline. future deadlines put the run in `waiting_effect`.
 - `ctx.breakpoint(key, input)` requests a person decision unless the active mode auto-approves this optional breakpoint. an input object with `required: true` always remains a breakpoint in executing modes that do not auto-approve optional breakpoints.
-- `ctx.hook(key, hookid, input)` selects and pins one registered hook version and blueprint. the hook runs in the process and returns json output. replay rejects changed hook input or a hook outside the run blueprint.
+- `ctx.hook(key, hookId, input)` selects and pins one registered hook version and blueprint. the hook runs in the process and returns json output. replay rejects changed hook input or a hook outside the run blueprint.
 - `ctx.halt(reason, payload?)` stops the process intentionally. the run becomes `halted` with the reason and normalized payload.
 
 asynchronous context calls are tracked for each process invocation. calls still in flight when `process.run` settles are drained before the operation releases its root lease, even when not awaited. a rejection other than normal effect or plan waiting fails the run; if the process also failed, its error is reported first. calls started after settlement reject with `process context has ended`.
 
 an external effect result uses `ok`, `error`, `uncertain`, or `cancelled`. `ok` returns its value to the process. `error` and `cancelled` raise an effect execution error. `uncertain` blocks the run until an explicit recovery decision.
 
-source: [contracts.ts](../omnipotence/contracts.ts), [engine.ts](../omnipotence/engine.ts), and [store.ts](../omnipotence/store.ts).
+source: [contract.ts](../omnipotence/contract.ts), [engine.ts](../omnipotence/engine.ts), [engine-replay.ts](../omnipotence/engine-replay.ts), and [store/index.ts](../omnipotence/store/index.ts).
 
 ## local blueprints
 
@@ -166,13 +166,13 @@ omnipotence blueprint remove delivery-pack 1.0.0
 
 the loader verifies installed file hashes and the registry content hash before loading. it loads active versions and versions pinned by non-terminal runs. the cli loads blueprint modules only for `process`, `hook`, `run start`, `run resume`, `effect post`, and `effect resolve-uncertain`. status, event, halt, list, session, profile, blueprint, doctor, and repair commands do not load modules. an omp extension instance caches a successful load; a failed load is retried on the next call that needs blueprints. restart omp after install, update, rollback, or removal. each install goes to `<name>/<version>/<content hash>` under the blueprint root and is never rewritten in place, so one process never loads two contents from the same module path.
 
-source: [blueprints.ts](../omnipotence/blueprints.ts), [loader.ts](../omnipotence/loader.ts), [index.ts](../omnipotence/index.ts), and [cli.ts](../omnipotence/cli.ts).
+source: [blueprints.ts](../omnipotence/blueprints.ts), [host.ts](../omnipotence/host.ts), and [cli.ts](../omnipotence/cli.ts).
 
 ## lifecycle hooks
 
 hooks run in these phases: `run_start`, `before_advance`, `effect_requested`, `effect_resolved`, `run_blocked`, `run_completed`, `run_failed`, `run_halted`, and `recovery`.
 
-`definehook` validates a lowercase id, semantic version, phase, optional blueprint identity, integer priority, timeout, and run function. priority defaults to `100`. priority accepts `-10000` through `10000`. blueprint hook exports must specify `timeoutms` as an integer from `1` through `60000` milliseconds; a missing or invalid value fails at load with `hook.timeoutms: expected integer from 1 to 60000`.
+`defineHook` validates a lowercase id, semantic version, phase, optional blueprint identity, integer priority, timeout, and run function. priority defaults to `100`. priority accepts `-10000` through `10000`. blueprint hook exports must specify `timeoutms` as an integer from `1` through `60000` milliseconds; a missing or invalid value fails at load with `hook.timeoutms: expected integer from 1 to 60000`.
 
 hooks in one phase run sequentially by priority, then id. each hook receives normalized json input and an abort signal. a timeout aborts the hook and reports a hook dispatch error.
 
@@ -208,7 +208,7 @@ when a process requests an external effect, the extension claims it and sends a 
 
 the gate-checker extension remains ahead of omnipotence. the next effect is not scheduled while a delivery gate requests another turn. `sleep` uses an internal timer; a failed result post is handled without crashing omp. `breakpoint` waits for `/omnipotence-resume` input when it is pending. yolo does not bypass normal omp tool approval or point-of-risk confirmation. `/omnipotence-stop` still halts when blueprint loading fails, with a notice that `run_halted` hooks from unloaded blueprints are skipped.
 
-source: [index.ts](../omnipotence/index.ts) and [stop-decision.ts](../omnipotence/stop-decision.ts).
+source: [extension.ts](../omnipotence/extension.ts), [host.ts](../omnipotence/host.ts), and [stop-slot.ts](../stop-slot.ts).
 
 ## execution modes
 
@@ -225,7 +225,7 @@ plan mode does not dispatch process hooks or effects. it reports the first reque
 
 `session_shutdown` rejects new operations, stops in-memory timers, waits for accepted operations to finish, and then closes sqlite. it does not restart a process daemon. a new extension instance reopens state; session lifecycle events re-arm durable sleeps and review effect dispatch state.
 
-source: [processes.ts](../omnipotence/processes.ts), [engine.ts](../omnipotence/engine.ts), and [index.ts](../omnipotence/index.ts).
+source: [modes.ts](../omnipotence/modes.ts), [engine.ts](../omnipotence/engine.ts), and [host.ts](../omnipotence/host.ts).
 
 ## factory workflow
 
@@ -241,7 +241,7 @@ without `--idea`, the target must be an existing file or folder. no target, a mi
 
 `--preview` starts a plan-mode run. without it, the factory uses babysit mode. `--fresh` skips the newest non-terminal root run whose input `projectRoot` matches the selected root and starts a new run. the old run remains stored. without `--fresh`, a blocked matching run is not resumed; the command reports its reason and tells you to rerun the same target with `--fresh`. an active matching run is resumed and can be rebound to the current session.
 
-source: [factory.ts](../omnipotence/factory.ts), [index.ts](../omnipotence/index.ts), and [store.ts](../omnipotence/store.ts).
+source: [factory.ts](../omnipotence/factory.ts), [extension.ts](../omnipotence/extension.ts), and [store/index.ts](../omnipotence/store/index.ts).
 
 ## standalone cli
 
@@ -315,7 +315,7 @@ omnipotence hook probe <hook-id> [--input JSON]
 
 `session`, `profile`, `blueprint`, and `hook` actions are one operation each. the full profile and blueprint behavior is described below. `hook probe` dispatches the selected active hook and returns its normalized output.
 
-source: [cli.ts](../omnipotence/cli.ts), [engine.ts](../omnipotence/engine.ts), and [store.ts](../omnipotence/store.ts).
+source: [cli.ts](../omnipotence/cli.ts), [engine.ts](../omnipotence/engine.ts), and [store/index.ts](../omnipotence/store/index.ts).
 
 ## cli output, json, and errors
 
@@ -345,7 +345,9 @@ exit codes are:
 
 the cli reports a blocked `run start`, `run resume`, or effect operation in its success-shaped data result, then returns `3`. automation must read both the envelope and the exit code.
 
-source: [cli.ts](../omnipotence/cli.ts).
+the cli takes an error's code from the error's type, never from words in its message. a stale fence, an uncertain effect, a conflicting result, a held lease, a terminal run, an occupied session, and an illegal run transition are state conflicts. an input hash mismatch and a `TypeError` are validation errors. a hook failure and any other error are operational errors.
+
+source: [cli.ts](../omnipotence/cli.ts) and [errors.ts](../omnipotence/errors.ts).
 
 ## profiles
 
@@ -362,7 +364,7 @@ merge uses json merge patch: objects merge recursively, arrays and scalars repla
 
 profiles guide process context only. they do not authorize tools or bypass omp approval.
 
-source: [profiles.ts](../omnipotence/profiles.ts), [store.ts](../omnipotence/store.ts), and [cli.ts](../omnipotence/cli.ts).
+source: [profiles.ts](../omnipotence/profiles.ts), [store/registry.ts](../omnipotence/store/registry.ts), and [cli.ts](../omnipotence/cli.ts).
 
 ## persistence, sessions, and ownership
 
@@ -374,7 +376,7 @@ session binding changes and unbinding refuse while an affected root has a live l
 
 engine run operations claim the root run with a lease. the default lease ttl is `300000` milliseconds and the allowed range is `1` through `3600000` milliseconds. another owner conflicts while its lease is unexpired or its owner pid is alive. an expired lease is reclaimable only when the owner pid is dead. session ownership changes and repair use the same liveness rule. the lease epoch and run fence are checked on effect operations. stale posts are rejected. the root lease is released once when the operation settles, waiting out lock conflicts through the busy timeout. a failed release is reported as an error; when the operation also failed, the error reports both.
 
-source: [store.ts](../omnipotence/store.ts) and [engine.ts](../omnipotence/engine.ts).
+source: [store/schema.ts](../omnipotence/store/schema.ts), [store/index.ts](../omnipotence/store/index.ts), and [engine.ts](../omnipotence/engine.ts).
 
 ## recovery and uncertain effects
 
@@ -389,7 +391,7 @@ resume behavior is explicit:
 
 all recovery decisions check root ownership, current run and effect fences, and the exact effect input hash. stale or mismatched values fail without changing the effect. source drift, hook failures, dispatch failures, and unresolved uncertainty remain fail-closed blocks.
 
-source: [index.ts](../omnipotence/index.ts), [engine.ts](../omnipotence/engine.ts), and [store.ts](../omnipotence/store.ts).
+source: [host.ts](../omnipotence/host.ts), [engine.ts](../omnipotence/engine.ts), and [store/index.ts](../omnipotence/store/index.ts).
 
 ## doctor and repair
 
@@ -401,7 +403,7 @@ the first writable open upgrades a schema 8 database to 9, recording missing lea
 
 `omnipotence --dry-run repair` reports the database path without writing. `omnipotence repair` first creates a timestamped `.backup-<time>` copy and verifies integrity and events in a read snapshot. before rebuilding, its write transaction refuses any live lease or an event log changed since verification. it rebuilds run and effect projections from events and session bindings, restores current profiles from saved profile versions, appends repair events, and checks the rebuilt state with doctor. repair does not copy or repair blueprint files; they live under the separate blueprint root.
 
-source: [store.ts](../omnipotence/store.ts) and [cli.ts](../omnipotence/cli.ts).
+source: [store/integrity.ts](../omnipotence/store/integrity.ts), [store/schema.ts](../omnipotence/store/schema.ts), and [cli.ts](../omnipotence/cli.ts).
 
 ## removal and limits
 
@@ -415,7 +417,7 @@ public limits:
 | semantic version | numeric `major.minor.patch` with an optional lowercase prerelease |
 | `maxturns` | default `64`; integer `1` through `10000` |
 | effect key | lowercase stable key; maximum 128 characters; allowed `.`, `_`, `/`, and `-` |
-| `parallel` `maxconcurrency` | default request count; integer `1` through `64`; duplicate request keys fail |
+| `parallel` `maxConcurrency` | default request count; integer `1` through `64`; duplicate request keys fail |
 | hook priority | default `100`; integer `-10000` through `10000` |
 | hook timeout | integer `1` through `60000` milliseconds |
 | lease ttl | default `300000`; integer `1` through `3600000` milliseconds |
@@ -426,4 +428,4 @@ public limits:
 
 the system does not provide a daemon, automatic external-effect retry, or a way to bypass omp approvals. one session owns one active run. process source, effect input, fence, blueprint hash, and hook selection are part of durable replay state.
 
-source: [contracts.ts](../omnipotence/contracts.ts), [index.ts](../omnipotence/index.ts), [store.ts](../omnipotence/store.ts), and [blueprints.ts](../omnipotence/blueprints.ts).
+source: [contract.ts](../omnipotence/contract.ts), [host.ts](../omnipotence/host.ts), [store/index.ts](../omnipotence/store/index.ts), and [blueprints.ts](../omnipotence/blueprints.ts).
