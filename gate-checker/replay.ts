@@ -13,6 +13,7 @@ import {
   type ReplayTrace,
   type Unknown,
   isUnknown,
+  textOf,
 } from "./contract.ts";
 
 type StoredReplayRecord = Omit<ReplayRecord, "rule"> & { rule: string };
@@ -355,8 +356,15 @@ export const createReplay: CreateReplay = (env, catalog) => {
      * A source read failure cannot make a previous record current.
      */
     standing() {
+      let records: StoredReplayRecord[];
       try {
-        const records = readRecords(recordsPath);
+        records = readRecords(recordsPath);
+      } catch (error) {
+        return unknown(
+          `replay records could not be read; families graded block will warn: ${textOf(error)}`,
+        );
+      }
+      try {
         const current = new Set<ReplayRule>();
         const hashes = new Map<string, string>();
         for (const [rule, { source }] of catalog) {
@@ -370,7 +378,9 @@ export const createReplay: CreateReplay = (env, catalog) => {
         }
         return { current };
       } catch (error) {
-        return unknown(String(error));
+        return unknown(
+          `replay rule hashes could not be read; families graded block will warn: ${textOf(error)}`,
+        );
       }
     },
   };

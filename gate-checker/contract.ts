@@ -14,17 +14,12 @@ export const isUnknown = (value: unknown): value is Unknown =>
   typeof value === "object" && value !== null && (value as Unknown).state === "unknown";
 
 /**
- * The text legacy `String(value)` produced for a value read from disk or the host, without the
- * object-to-string trap: plain objects read `[object Object]`, arrays join with commas, primitives as String.
+ * Exactly legacy `String(value)` for a value read from disk, the host or a catch clause: an Error reads
+ * `Error: message`, a plain object `[object Object]`, an array its comma-joined items. The cast only tells
+ * the no-base-to-string lint rule that the default object text is intended here.
  */
 export function textOf(value: unknown): string {
-  if (Array.isArray(value))
-    return value
-      .map((item: unknown) => (item === null || item === undefined ? "" : textOf(item)))
-      .join(",");
-  if (typeof value === "object" && value !== null) return Object.prototype.toString.call(value);
-  if (typeof value === "function") return "[function]";
-  return String(value as string | number | boolean | bigint | symbol | null | undefined);
+  return String(value as string);
 }
 
 export type Env = Readonly<Record<string, string | undefined>>;

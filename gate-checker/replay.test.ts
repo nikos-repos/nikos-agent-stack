@@ -217,8 +217,9 @@ test("rejects damaged evidence instead of reporting that there are no records", 
   mkdirSync(dirname(replay.recordsPath), { recursive: true });
   const damaged = '[{"rule":"raw_commit","ruleHash":"bad","at":"2026-01-01","caught":1}]';
   writeFileSync(replay.recordsPath, damaged);
-  const reason = `Error: ${replay.recordsPath}: invalid replay records`;
-  expect(replay.standing()).toEqual({ state: "unknown", reason });
+  const standingReason = `replay records could not be read; families graded block will warn: Error: ${replay.recordsPath}: invalid replay records`;
+  const recordsError = `Error: ${replay.recordsPath}: invalid replay records`;
+  expect(replay.standing()).toEqual({ state: "unknown", reason: standingReason });
   const { io, lines } = recordingIo();
   const result = await replay.run(rule, io, rawCommitCases()([2, "catch"], [3, "allow"]));
   expect(result.code).toBe(1);
@@ -227,9 +228,38 @@ test("rejects damaged evidence instead of reporting that there are no records", 
       "stdout",
       "replay raw_commit: 1 caught, 1 allowed, 0 missed, 0 wrongly blocked, 0 unevaluable",
     ],
-    ["stderr", `replay records: ${reason}`],
+    ["stderr", `replay records: ${recordsError}`],
   ]);
   expect(readFileSync(replay.recordsPath, "utf8")).toBe(damaged);
+});
+
+test("identifies unreadable replay records in the standing reason", () => {
+  const replay = createReplay(replayEnv(), replayCatalog);
+  mkdirSync(replay.recordsPath, { recursive: true });
+  const standing = replay.standing();
+  expect(standing).toMatchObject({ state: "unknown" });
+  expect(
+    "reason" in standing &&
+      standing.reason.startsWith(
+        "replay records could not be read; families graded block will warn: ",
+      ),
+  ).toBe(true);
+});
+
+test("identifies unreadable rule sources in the standing reason", () => {
+  const source = join(workspace, "unreadable-rule-source");
+  mkdirSync(source);
+  const catalog: ReplayCatalog = new Map([
+    [rule, { ...fixtureEntry, source: pathToFileURL(source) }],
+  ]);
+  const standing = createReplay(replayEnv(), catalog).standing();
+  expect(standing).toMatchObject({ state: "unknown" });
+  expect(
+    "reason" in standing &&
+      standing.reason.startsWith(
+        "replay rule hashes could not be read; families graded block will warn: ",
+      ),
+  ).toBe(true);
 });
 
 test("reads only the selected request through the case line and marks errors already observed", async () => {
