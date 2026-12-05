@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { admit, runcli } from "./ncm.ts";
+import { admit, formatFailure, formatResult, runCommand } from "./ncm.ts";
 
 const doctrine = readFileSync(new URL("./doctrine.md", import.meta.url), "utf8").trimEnd();
 
@@ -36,11 +36,13 @@ export default function nCodeMode(pi: ExtensionAPI): void {
       const { command, paths } = admitted;
       const lines: string[] = [];
       const targets = paths.map((path) => resolve(context.cwd, path));
-      const collect = (text: string) => {
-        lines.push(text);
-      };
-      const code = await runcli([command, ...targets], collect, collect, signal);
-      return { content: [{ type: "text", text: lines.join("\n") }], isError: code === 2 };
+      const status = await runCommand(
+        command,
+        targets,
+        (result) => formatResult(result, (text) => lines.push(text)),
+        signal,
+      );
+      return { content: [{ type: "text", text: lines.join("\n") }], isError: status === "error" };
     },
   });
 
@@ -76,48 +78,30 @@ export default function nCodeMode(pi: ExtensionAPI): void {
     const notices: string[] = [];
     for (const file of files) {
       if (!existsSync(file)) continue;
-      const checkLines: string[] = [];
-      let checkReason = "";
-      const status = await runcli(
-        ["check", file],
-        (text) => {
-          checkLines.push(text);
-        },
-        (text) => {
-          checkReason = text;
-        },
-      );
-      if (status === 2) {
-        notices.push(
-          `ncm could not scan ${relative(context.cwd, file) || "."}${reasonSuffix(checkReason)}`,
-        );
-        continue;
-      }
-      if (status === 1) findings.push(...checkLines.slice(0, -1));
-      if (surfaced.has(file)) continue;
-      const listLines: string[] = [];
-      let listReason = "";
-      if (
-        (await runcli(
-          ["list", file],
-          (text) => {
-            listLines.push(text);
-          },
-          (text) => {
-            listReason = text;
-          },
-        )) !== 0
-      ) {
-        notices.push(
-          `ncm could not list contracts for ${relative(context.cwd, file) || "."}${reasonSuffix(listReason)}`,
-        );
-        continue;
-      }
-      surfaced.add(file);
-      if (listLines.length > 1)
-        notices.push(
-          `contracts that govern ${relative(context.cwd, file) || "."}:\n${listLines.slice(0, -1).join("\n")}`,
-        );
+      const status = await runCommand("check", [file], (result) => {
+        if (result.kind === "error") {
+          notices.push(
+            `ncm could not scan ${relative(context.cwd, file) || "."}${reasonSuffix(formatFailure(result))}`,
+          );
+        } else {
+          formatResult(result, (text) => findings.push(text), false);
+        }
+      });
+      if (status === "error" || surfaced.has(file)) continue;
+      const listStatus = await runCommand("list", [file], (result) => {
+        if (result.kind === "error") {
+          notices.push(
+            `ncm could not list contracts for ${relative(context.cwd, file) || "."}${reasonSuffix(formatFailure(result))}`,
+          );
+        } else if (result.kind === "list" && result.contracts.length) {
+          const lines: string[] = [];
+          formatResult(result, (text) => lines.push(text), false);
+          notices.push(
+            `contracts that govern ${relative(context.cwd, file) || "."}:\n${lines.join("\n")}`,
+          );
+        }
+      });
+      if (listStatus === "ok") surfaced.add(file);
     }
     if (findings.length) notices.unshift(`findings:\n${findings.join("\n")}`);
     if (!notices.length) return;

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { scan, type finding } from "../ncm.ts";
+import { formatFinding, scan, type Finding } from "../ncm.ts";
 import { readTurnBaseline, resolveGitRoot } from "./turn-start.ts";
 
 // @cc [label:product] stop-gate
@@ -82,7 +82,7 @@ try {
 }
 if (!changed.size) process.exit(0);
 
-const findings: finding[] = [];
+const findings: Finding[] = [];
 for (const file of changed) {
   const path = resolve(root, file);
   try {
@@ -101,6 +101,6 @@ for (const file of changed) {
 if (!findings.length) process.exit(0);
 
 console.error("ncm found contract problems in changed files:");
-for (const { file, line, message } of findings) console.error(`${file}:${line}: ${message}`);
+for (const finding of findings) console.error(formatFinding(finding));
 console.error("fix the code or the contract, then finish.");
 process.exit(2);

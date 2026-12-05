@@ -10,7 +10,7 @@
 // deletes: an install step, a lockfile entry, and a supply-chain read for the checker.
 
 // @cc [label:architecture] deep-module
-// ncm.ts owns contract discovery, validation, CLI output, and the tool's target rule. scan and runcli accept an optional AbortSignal; cancellation rejects rather than returning findings or a CLI status.
+// ncm.ts owns contract discovery, validation, CLI output, and the tool's target rule. scan and runCli accept an optional AbortSignal; cancellation rejects rather than returning findings or a CLI status.
 // deletes: a module split, the imports and re-exports between the pieces, and callers or tests pinned to internals.
 
 import { execFile } from "node:child_process";
@@ -24,23 +24,23 @@ export const version = "0.1.0";
 // the directive grammar is code-contracts' own: `@cc [key:value,...] id`, tokens without
 // whitespace, commas, colons, or brackets. metadata is optional; the id is not.
 const token = String.raw`[^\s,:\[\]]+`;
-const directivepattern = new RegExp(
+const directivePattern = new RegExp(
   `^@cc +(?:\\[(${token}:${token}(?:,${token}:${token})*)\\] +)?(${token})$`,
   "u",
 );
-const directivestart = /^@cc\b/u;
-const linemarker = /^\s*(?:\/\/+|#+|--)\s?/u;
-const blockopener = /^\s*(\/\*+|"""|'''|<!--)\s?/u;
-const blockdecoration = /^\s*\*+(?!\/)\s?/u;
+const directiveStart = /^@cc\b/u;
+const lineMarker = /^\s*(?:\/\/+|#+|--)\s?/u;
+const blockOpener = /^\s*(\/\*+|"""|'''|<!--)\s?/u;
+const blockDecoration = /^\s*\*+(?!\/)\s?/u;
 const closers: Record<string, string> = { '"""': '"""', "'''": "'''", "<!--": "-->" };
-const knownlabels = { product: true, security: true, architecture: true, ceiling: true } as const;
-type label = keyof typeof knownlabels;
+const knownLabels = { product: true, security: true, architecture: true, ceiling: true } as const;
+type Label = keyof typeof knownLabels;
 
 type command = "check" | "list" | "ledger";
-const targethelp =
+const targetHelp =
   'expected a command and one or more non-empty paths: {"command":"check","paths":["src/file.ts"]}; use ["."] for the current directory.';
 
-function iscommand(value: unknown): value is command {
+function isCommand(value: unknown): value is command {
   return value === "check" || value === "list" || value === "ledger";
 }
 
@@ -53,50 +53,50 @@ export function admit(
   args: unknown,
 ): { ok: true; command: command; paths: string[] } | { ok: false; reason: string } {
   const { command, paths } = (args ?? {}) as { command?: unknown; paths?: unknown };
-  if (!iscommand(command) || !Array.isArray(paths) || !paths.length)
-    return { ok: false, reason: targethelp };
+  if (!isCommand(command) || !Array.isArray(paths) || !paths.length)
+    return { ok: false, reason: targetHelp };
   for (const path of paths) {
-    if (typeof path !== "string" || !path.length) return { ok: false, reason: targethelp };
+    if (typeof path !== "string" || !path.length) return { ok: false, reason: targetHelp };
   }
   return { ok: true, command, paths };
 }
 
-export interface contract {
+export interface Contract {
   file: string;
   line: number;
   id: string;
-  label: label | null;
+  label: Label | null;
   prose: string[];
   trailer: string | null;
 }
-export interface finding {
+export interface Finding {
   file: string;
   line: number;
   message: string;
 }
-export interface scanresult {
-  contracts: contract[];
-  findings: finding[];
+export interface ScanResult {
+  contracts: Contract[];
+  findings: Finding[];
   files: number;
 }
 
 // one entry per source line: the comment text on that line, or null when the line is code.
 // CONTRACTS files are all content, so every line is text.
-function commenttext(source: string, everyline: boolean): Array<string | null> {
+function commentText(source: string, everyLine: boolean): Array<string | null> {
   const out: Array<string | null> = [];
   let closer: string | null = null;
   for (const raw of source.split("\n")) {
-    if (everyline) {
+    if (everyLine) {
       out.push(raw.trim());
       continue;
     }
     if (closer) {
       const end = raw.indexOf(closer);
       if (end >= 0) closer = null;
-      out.push((end < 0 ? raw : raw.slice(0, end)).replace(blockdecoration, "").trim());
+      out.push((end < 0 ? raw : raw.slice(0, end)).replace(blockDecoration, "").trim());
       continue;
     }
-    const open = blockopener.exec(raw);
+    const open = blockOpener.exec(raw);
     if (open) {
       const want = open[1].startsWith("/*") ? "*/" : closers[open[1]];
       const rest = raw.slice(open[0].length);
@@ -105,24 +105,24 @@ function commenttext(source: string, everyline: boolean): Array<string | null> {
       out.push((end < 0 ? rest : rest.slice(0, end)).trim());
       continue;
     }
-    const line = linemarker.exec(raw);
+    const line = lineMarker.exec(raw);
     out.push(line ? raw.slice(line[0].length).trim() : null);
   }
   return out;
 }
 
-function parsefile(file: string, source: string): Pick<scanresult, "contracts" | "findings"> {
-  const iscontracts = basename(file) === "CONTRACTS";
-  const lines = commenttext(source.replaceAll("\r\n", "\n"), iscontracts);
-  const contracts: contract[] = [];
-  const findings: finding[] = [];
+function parseFile(file: string, source: string): Pick<ScanResult, "contracts" | "findings"> {
+  const isContracts = basename(file) === "CONTRACTS";
+  const lines = commentText(source.replaceAll("\r\n", "\n"), isContracts);
+  const contracts: Contract[] = [];
+  const findings: Finding[] = [];
   const seen = new Map<string, number>();
 
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i];
-    if (text === null || !directivestart.test(text)) continue;
+    if (text === null || !directiveStart.test(text)) continue;
     const line = i + 1;
-    const match = directivepattern.exec(text);
+    const match = directivePattern.exec(text);
     if (!match) {
       findings.push({ file, line, message: "invalid @cc directive" });
       continue;
@@ -141,14 +141,14 @@ function parsefile(file: string, source: string): Pick<scanresult, "contracts" |
     let j = i + 1;
     for (; j < lines.length; j++) {
       const next = lines[j];
-      if (next === null || directivestart.test(next) || (next === "" && !iscontracts)) break;
+      if (next === null || directiveStart.test(next) || (next === "" && !isContracts)) break;
       prose.push(next);
     }
     while (prose.length && prose[prose.length - 1] === "") prose.pop();
     i = j - 1;
 
     const label =
-      labels.length === 1 && Object.hasOwn(knownlabels, labels[0]) ? (labels[0] as label) : null;
+      labels.length === 1 && Object.hasOwn(knownLabels, labels[0]) ? (labels[0] as Label) : null;
     const want = label === "ceiling" ? "until:" : null;
     const last = prose[prose.length - 1] ?? "";
     const trailer = want && last.startsWith(want) ? last.slice(want.length).trim() || null : null;
@@ -266,19 +266,19 @@ async function candidates(root: string, pathspec: string, signal?: AbortSignal):
 // in the repository, and reports each collision on the in-scope side.
 
 /** scan one git target; a failed scan rejects rather than looking like a clean result. */
-export async function scan(target = ".", signal?: AbortSignal): Promise<scanresult> {
+export async function scan(target = ".", signal?: AbortSignal): Promise<ScanResult> {
   signal?.throwIfAborted();
   const { start, root } = await repository(target, signal);
-  return scanpath(root, relative(root, start) || ".", signal);
+  return scanPath(root, relative(root, start) || ".", signal);
 }
 
-async function scanpath(root: string, pathspec: string, signal?: AbortSignal): Promise<scanresult> {
-  const result: scanresult = { contracts: [], findings: [], files: 0 };
-  const scoped = new Map<string, contract[]>();
+async function scanPath(root: string, pathspec: string, signal?: AbortSignal): Promise<ScanResult> {
+  const result: ScanResult = { contracts: [], findings: [], files: 0 };
+  const scoped = new Map<string, Contract[]>();
   for (const file of await candidates(root, `:(literal)${pathspec}`, signal)) {
     const extension = extname(file).toLowerCase();
     if (extension === ".md" || extension === ".markdown") continue;
-    const parsed = parsefile(
+    const parsed = parseFile(
       file,
       await readFile(resolve(root, file), { encoding: "utf8", signal }),
     );
@@ -292,14 +292,14 @@ async function scanpath(root: string, pathspec: string, signal?: AbortSignal): P
   // CONTRACTS ids are citable across the repository, so they are unique across every CONTRACTS file,
   // in scope or not. a scope holding a CONTRACTS file walks the tree again to find the others, and
   // each duplicate is reported on its in-scope side.
-  const everyfile =
+  const everyFile =
     pathspec === "." || !scoped.size
       ? [...scoped.keys()]
       : await candidates(root, ":(glob)**/CONTRACTS", signal);
-  const firsts = new Map<string, contract>();
-  for (const file of everyfile) {
+  const firsts = new Map<string, Contract>();
+  for (const file of everyFile) {
     for (const item of scoped.get(file) ??
-      parsefile(file, await readFile(resolve(root, file), { encoding: "utf8", signal }))
+      parseFile(file, await readFile(resolve(root, file), { encoding: "utf8", signal }))
         .contracts) {
       const first = firsts.get(item.id);
       if (!first) firsts.set(item.id, item);
@@ -322,8 +322,8 @@ async function scanpath(root: string, pathspec: string, signal?: AbortSignal): P
 // then its own blocks (except markdown); a CONTRACTS path counts once. for a directory,
 // list only CONTRACTS files through that directory. do not follow calls. every path must
 // sit in one repository, so each printed location names one file.
-async function list(targets: readonly string[], signal?: AbortSignal): Promise<contract[]> {
-  const byLocation = new Map<string, contract>();
+async function list(targets: readonly string[], signal?: AbortSignal): Promise<Contract[]> {
+  const byLocation = new Map<string, Contract>();
   let shared: string | undefined;
   for (const target of targets) {
     const { start, root, isDirectory } = await repository(target, signal);
@@ -337,7 +337,7 @@ async function list(targets: readonly string[], signal?: AbortSignal): Promise<c
       if (i) directory = resolve(directory, parts[i - 1]);
       const path = resolve(directory, "CONTRACTS");
       if (!existsSync(path)) continue;
-      for (const item of parsefile(
+      for (const item of parseFile(
         relative(root, path),
         await readFile(path, { encoding: "utf8", signal }),
       ).contracts) {
@@ -347,7 +347,7 @@ async function list(targets: readonly string[], signal?: AbortSignal): Promise<c
     if (!isDirectory && basename(start) !== "CONTRACTS") {
       const extension = extname(start).toLowerCase();
       if (extension === ".md" || extension === ".markdown") continue;
-      for (const item of parsefile(
+      for (const item of parseFile(
         relative(root, start),
         await readFile(start, { encoding: "utf8", signal }),
       ).contracts) {
@@ -369,8 +369,123 @@ paths print relative to the repository root.
 exit codes: 0 clean, 1 findings, 2 usage or environment error
 global flags: --help --version`;
 
-/** check and ledger visit explicit targets in order; scan errors take precedence over check findings. */
-export async function runcli(
+type CommandFailure = { kind: "error"; scope: string | undefined; reason: string };
+type CommandStatus = "ok" | "findings" | "error";
+export type CommandResult =
+  | { kind: "check" | "ledger"; scope: string | undefined; scan: ScanResult }
+  | { kind: "list"; contracts: Contract[]; pathCount: number }
+  | CommandFailure;
+
+/** Emit one result per scan target in order, or one result for a list. Scan errors take precedence over check findings. */
+export async function runCommand(
+  command: command,
+  paths: readonly string[],
+  emit: (result: CommandResult) => void,
+  signal?: AbortSignal,
+): Promise<CommandStatus> {
+  signal?.throwIfAborted();
+  if (command === "list") {
+    try {
+      emit({ kind: "list", contracts: await list(paths, signal), pathCount: paths.length });
+      return "ok";
+    } catch (cause) {
+      signal?.throwIfAborted();
+      emit({
+        kind: "error",
+        scope: undefined,
+        reason: cause instanceof Error ? cause.message : String(cause),
+      });
+      return "error";
+    }
+  }
+
+  let status: CommandStatus = "ok";
+  const explicit = paths.length > 0;
+  for (const target of explicit ? paths : ["."]) {
+    let scope = target;
+    let result: ScanResult;
+    try {
+      const { start, root } = await repository(target, signal);
+      scope = relative(root, start) || ".";
+      result = await scanPath(root, scope, signal);
+    } catch (cause) {
+      signal?.throwIfAborted();
+      emit({
+        kind: "error",
+        scope: explicit ? scope : undefined,
+        reason: cause instanceof Error ? cause.message : String(cause),
+      });
+      status = "error";
+      continue;
+    }
+    if (command === "check" && result.findings.length && status === "ok") status = "findings";
+    emit({ kind: command, scope: explicit ? scope : undefined, scan: result });
+  }
+  return status;
+}
+
+export function formatFinding({ file, line, message }: Finding): string {
+  return `${file}:${line}: ${message}`;
+}
+
+export function formatFailure({ scope, reason }: CommandFailure): string {
+  return scope === undefined ? `ncm: ${reason}` : `ncm: could not scan ${scope}: ${reason}`;
+}
+
+export function formatResult(
+  result: CommandResult,
+  write: (text: string) => void,
+  includeSummary = true,
+): void {
+  if (result.kind === "error") {
+    write(formatFailure(result));
+    return;
+  }
+  if (result.kind === "list") {
+    for (const item of result.contracts)
+      write(
+        `${item.file}:${item.line}\t${item.label ?? "-"}\t${item.id}\t${item.prose.filter(Boolean).join(" ")}`,
+      );
+    if (includeSummary)
+      write(`ncm: ${result.contracts.length} contracts apply to ${result.pathCount} paths`);
+    return;
+  }
+
+  const { scope, scan } = result;
+  const prefix = includeSummary && scope !== undefined ? `${scope}: ` : "";
+  if (result.kind === "ledger") {
+    const files = includeSummary ? new Set<string>() : undefined;
+    let ceilings = 0;
+    for (const item of scan.contracts) {
+      if (item.label !== "ceiling") continue;
+      write(`${item.file}:${item.line}\t${item.id}\tuntil: ${item.trailer ?? "(missing)"}`);
+      if (files) {
+        files.add(item.file);
+        ceilings++;
+      }
+    }
+    if (files) write(`ncm: ${prefix}${ceilings} ceilings in ${files.size} files`);
+  } else if (scan.findings.length) {
+    let previous: string | undefined;
+    let files = 0;
+    for (const item of scan.findings) {
+      write(formatFinding(item));
+      if (includeSummary && item.file !== previous) {
+        files++;
+        previous = item.file;
+      }
+    }
+    if (includeSummary) write(`ncm: ${prefix}${scan.findings.length} findings in ${files} files`);
+  } else if (includeSummary) {
+    let ceilings = 0;
+    for (const item of scan.contracts) if (item.label === "ceiling") ceilings++;
+    write(
+      `ncm: clean. ${prefix}${scan.contracts.length} contracts in ${scan.files} files (${ceilings} ceilings)`,
+    );
+  }
+}
+
+export async function runCli(
   args: readonly string[],
   write: (text: string) => void = console.log,
   error: (text: string) => void = console.error,
@@ -386,74 +501,17 @@ export async function runcli(
     return 0;
   }
   const [command, ...paths] = args;
-  if (!iscommand(command) || (command === "list" && !paths.length)) {
+  if (!isCommand(command) || (command === "list" && !paths.length)) {
     error(usage);
     return 2;
   }
-  if (command === "list") {
-    try {
-      const contracts = await list(paths, signal);
-      for (const item of contracts)
-        write(
-          `${item.file}:${item.line}\t${item.label ?? "-"}\t${item.id}\t${item.prose.filter(Boolean).join(" ")}`,
-        );
-      write(`ncm: ${contracts.length} contracts apply to ${paths.length} paths`);
-      return 0;
-    } catch (cause) {
-      signal?.throwIfAborted();
-      error(`ncm: ${cause instanceof Error ? cause.message : String(cause)}`);
-      return 2;
-    }
-  }
-
-  let status = 0;
-  const explicit = paths.length > 0;
-  for (const target of explicit ? paths : ["."]) {
-    let scope = target;
-    let result: scanresult;
-    try {
-      const { start, root } = await repository(target, signal);
-      scope = relative(root, start) || ".";
-      result = await scanpath(root, scope, signal);
-    } catch (cause) {
-      signal?.throwIfAborted();
-      const message = cause instanceof Error ? cause.message : String(cause);
-      error(explicit ? `ncm: could not scan ${scope}: ${message}` : `ncm: ${message}`);
-      status = 2;
-      continue;
-    }
-    const prefix = explicit ? `${scope}: ` : "";
-    if (command === "ledger") {
-      const files = new Set<string>();
-      let ceilings = 0;
-      for (const item of result.contracts) {
-        if (item.label !== "ceiling") continue;
-        write(`${item.file}:${item.line}\t${item.id}\tuntil: ${item.trailer ?? "(missing)"}`);
-        files.add(item.file);
-        ceilings++;
-      }
-      write(`ncm: ${prefix}${ceilings} ceilings in ${files.size} files`);
-    } else if (result.findings.length) {
-      let previous: string | undefined;
-      let files = 0;
-      for (const item of result.findings) {
-        write(`${item.file}:${item.line}: ${item.message}`);
-        if (item.file !== previous) {
-          files++;
-          previous = item.file;
-        }
-      }
-      write(`ncm: ${prefix}${result.findings.length} findings in ${files} files`);
-      if (status === 0) status = 1;
-    } else {
-      let ceilings = 0;
-      for (const item of result.contracts) if (item.label === "ceiling") ceilings++;
-      write(
-        `ncm: clean. ${prefix}${result.contracts.length} contracts in ${result.files} files (${ceilings} ceilings)`,
-      );
-    }
-  }
-  return status;
+  const status = await runCommand(
+    command,
+    paths,
+    (result) => formatResult(result, result.kind === "error" ? error : write),
+    signal,
+  );
+  return status === "error" ? 2 : status === "findings" ? 1 : 0;
 }
 
-if (import.meta.main) process.exitCode = await runcli(process.argv.slice(2));
+if (import.meta.main) process.exitCode = await runCli(process.argv.slice(2));

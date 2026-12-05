@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { workspace } from "../test-workspace.ts";
-import { runcli } from "./ncm.ts";
+import { runCli } from "./ncm.ts";
 
 beforeEach(() => {
   execFileSync("git", ["init", "--quiet"], { cwd: workspace, env: process.env });
@@ -12,7 +12,7 @@ beforeEach(() => {
 async function cli(...args: string[]) {
   const stdout: string[] = [];
   const stderr: string[] = [];
-  const status = await runcli(
+  const status = await runCli(
     args,
     (line) => stdout.push(line),
     (line) => stderr.push(line),
