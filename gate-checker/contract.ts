@@ -13,6 +13,20 @@ export type Unknown = { state: "unknown"; reason: string };
 export const isUnknown = (value: unknown): value is Unknown =>
   typeof value === "object" && value !== null && (value as Unknown).state === "unknown";
 
+/**
+ * The text legacy `String(value)` produced for a value read from disk or the host, without the
+ * object-to-string trap: plain objects read `[object Object]`, arrays join with commas, primitives as String.
+ */
+export function textOf(value: unknown): string {
+  if (Array.isArray(value))
+    return value
+      .map((item: unknown) => (item === null || item === undefined ? "" : textOf(item)))
+      .join(",");
+  if (typeof value === "object" && value !== null) return Object.prototype.toString.call(value);
+  if (typeof value === "function") return "[function]";
+  return String(value as string | number | boolean | bigint | symbol | null | undefined);
+}
+
 export type Env = Readonly<Record<string, string | undefined>>;
 
 // ---------------------------------------------------------------------------------------------- policy
@@ -165,7 +179,8 @@ export type BranchEntry = {
   type: string;
   customType?: string;
   data?: unknown;
-  message?: { role: string; content: unknown };
+  /** some host messages (bash executions) carry no `content`. */
+  message?: { role: string; content?: unknown };
 };
 /** omp's hashline snapshot tag, `[path#1A2B]`: a host format the evidence and citation rules both read. */
 export const SNAPSHOT_TAG = /\[([^\]]+?)#([0-9A-Fa-f]{4})\]/g;
