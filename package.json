@@ -111,7 +111,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "lint": "node landmines.mjs",
     "format": "oxfmt",
-    "check": "bun run typecheck && bun run lint",
+    "check": "bun run typecheck && bun run lint && oxfmt --check",
     "verify": "bun verify.ts"
   },
   "devDependencies": {
