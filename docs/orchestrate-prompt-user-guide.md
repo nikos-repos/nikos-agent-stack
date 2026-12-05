@@ -66,7 +66,7 @@ the extension handles a standalone, lowercase prose `orchestrate` request when t
 ## prompt behavior
 
 - `prompt.md` is reread for every model request, so edits apply on the next request.
-- active-tool `Handlebars` templates are supported, and ordinary markdown remains valid.
+- active-tool conditionals use omp's Jinja-style syntax, e.g. `{% if "todo" in tools %}…{% endif %}`; Handlebars blocks (`{{#has …}}`) are rejected as a render error. ordinary markdown remains valid.
 - a missing file uses the bundled template; an empty file or a read or render error aborts orchestration rather than silently falling back.
 
 for example, a plain markdown prompt can provide a brief useful system notice:
