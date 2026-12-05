@@ -49,6 +49,7 @@ test("before_agent_start appends the bundled doctrine to the existing prompt seg
   const doctrine = await Bun.file(new URL("./doctrine.md", import.meta.url)).text();
   const result = hooks.before_agent_start?.({
     type: "before_agent_start",
+    reason: "prompt",
     prompt: "Inspect changes.",
     systemPrompt: ["Host policy", "Project policy"],
   });
