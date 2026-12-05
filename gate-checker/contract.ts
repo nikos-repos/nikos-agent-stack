@@ -533,8 +533,14 @@ export interface Frustrations {
   ):
     | { ok: true; record: FrustrationRecord }
     | { ok: false; stage: "validation" | "append"; error: string };
-  read(path?: string): { records: FrustrationRecord[]; malformedLines: number };
+  /** rows as stored; old rows may hold any JSON in `repo_root` and `cwd`, and are returned unchanged. */
+  read(path?: string): { records: StoredFrustration[]; malformedLines: number };
 }
+/** a scratchpad row read back from disk. */
+export type StoredFrustration = Omit<FrustrationRecord, "repo_root" | "cwd"> & {
+  repo_root?: unknown;
+  cwd?: unknown;
+};
 
 // ---------------------------------------------------------------------------------------------- leases
 
