@@ -5,12 +5,19 @@ export type StopDecision =
 
 export type StopEvent = { timestamp?: number; stop_hook_active?: boolean };
 export type StopContext = { cwd: string; sessionId: string };
-type StopFn = (event: StopEvent, context: StopContext) => Promise<StopDecision> | StopDecision;
+export type StopFn = (
+  event: StopEvent,
+  context: StopContext,
+) => Promise<StopDecision> | StopDecision;
 
 export interface stopslot {
   install: (sessionId: string, fn: StopFn) => () => void;
   decide: (event: StopEvent, context: StopContext) => Promise<StopDecision>;
 }
+
+/** the extensions that answer a session stop after the gates, in the order they are asked. */
+export const STOP_OWNERS = ["questionnaire", "omnipotence"] as const;
+export type StopOwner = (typeof STOP_OWNERS)[number];
 
 /**
  * @cc [label:ceiling] global-stop-slot-registry
@@ -45,4 +52,30 @@ export function createstopslot(owner: string): stopslot {
       return installed.get(context.sessionId)?.(event, context);
     },
   };
+}
+
+/** install one owner's stop decision for a session; the returned function releases only this registration. */
+export function installStop(owner: StopOwner, sessionId: string, fn: StopFn): () => void {
+  return createstopslot(owner).install(sessionId, fn);
+}
+
+/**
+ * @cc [label:product] session-stop-order
+ * The first owner in `STOP_OWNERS` with a decision for the session wins. A failing owner is reported
+ * through `onError` and skipped, so one broken extension never decides or hides another's stop.
+ */
+export async function decideStop(
+  event: StopEvent,
+  context: StopContext,
+  onError: (owner: StopOwner, error: unknown) => void,
+): Promise<StopDecision> {
+  for (const owner of STOP_OWNERS) {
+    try {
+      const decision = await createstopslot(owner).decide(event, context);
+      if (decision !== undefined) return decision;
+    } catch (error) {
+      onError(owner, error);
+    }
+  }
+  return undefined;
 }
