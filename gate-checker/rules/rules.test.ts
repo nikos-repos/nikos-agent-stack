@@ -43,7 +43,19 @@ test("adds project markers to defaults, matching case-insensitively only in code
     ],
     ["guide.md", [{ line: 1, text: "REPLACE BEFORE RELEASE" }]],
   ]);
-  expect(rules.delivery({ ...input, changes: { ...input.changes, added } }).findings).toEqual([
+  const assistantText = "modified `src/missing.ts`";
+  expect(
+    rules.delivery({
+      ...input,
+      assistantText,
+      changes: { ...input.changes, added },
+    }).findings,
+  ).toEqual([
+    {
+      rule: "claimed_edit_not_in_diff",
+      detail:
+        "assistant text claims modification of `src/missing.ts` but git diff does not include this file. either make the change or remove the claim.",
+    },
     {
       rule: "unfinished_code_marker",
       detail:
@@ -84,7 +96,7 @@ test("inline findings use the explicit marker file instead of the repository's a
   ]);
 });
 
-test("delivery and inline use the installed home-path conditions, not built-in defaults", () => {
+test("preflight uses installed home-path conditions while inline checks only markers", () => {
   const { rules, input } = workspaceRules(
     installableRule(`${join("/", "synthetic-homes", "[^/]+")}/`),
   );
@@ -106,10 +118,9 @@ test("delivery and inline use the installed home-path conditions, not built-in d
         "guide.md line 4: added line contains an absolute home path; use a relative path, environment variable or configuration",
     },
   ];
-  expect(rules.delivery({ ...input, changes: { ...input.changes, added } }).findings).toEqual(
-    expected,
-  );
-  expect(rules.inline(added, input.cwd)).toEqual(expected);
+  expect(rules.preflight(added, input.cwd)).toEqual(expected);
+  expect(rules.inline(added, input.cwd)).toEqual([]);
+  expect(rules.delivery({ ...input, changes: { ...input.changes, added } }).findings).toEqual([]);
 });
 
 test.each([
@@ -119,15 +130,13 @@ test.each([
   [installableRule("["), "invalid regular expression in condition 1:"],
 ])("reports unusable home-path rules with no fallback: %s", (source, reason) => {
   const { rules, input } = workspaceRules(source);
-  expect(rules.delivery(input).findings).toEqual([
+  expect(rules.preflight(input.changes.added, input.cwd)).toEqual([
     {
       rule: "hardcoded_home_path",
       detail: expect.stringContaining(reason),
     },
   ]);
-  expect(
-    rules.delivery({ ...input, changes: { ...input.changes, added: new Map() } }).findings,
-  ).toEqual([]);
+  expect(rules.preflight(new Map(), input.cwd)).toEqual([]);
 });
 
 test("judges edit and test claims and accepts observed snapshot tags without regard to case", () => {

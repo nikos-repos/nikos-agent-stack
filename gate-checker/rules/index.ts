@@ -1,14 +1,15 @@
 import type { admit as ncmAdmit } from "../../n-code-mode/ncm.ts";
-import type {
-  CreateRules,
-  Finding,
-  ReplayCase,
-  ReplayCatalog,
-  ReplayEvent,
-  ReplayExpect,
-  ReplayPredicate,
-  ReplayTrace,
-  Unknown,
+import {
+  textOf,
+  type CreateRules,
+  type Finding,
+  type ReplayCase,
+  type ReplayCatalog,
+  type ReplayEvent,
+  type ReplayExpect,
+  type ReplayPredicate,
+  type ReplayTrace,
+  type Unknown,
 } from "../contract.ts";
 import { appendCitationFindings, appendSnapshotFindings, claimsTestSuccess } from "./citation.ts";
 import { rawCommitIn } from "./commit.ts";
@@ -100,22 +101,33 @@ const catalog: ReplayCatalog = new Map([
 ]);
 
 export const createRules: CreateRules = (env) => ({
-  delivery(input) {
+  preflight(added, repoRoot) {
     const findings: Finding[] = [];
-    const { added, root } = input.changes;
-    let markers: readonly string[] = [];
     try {
-      markers = loadForbiddenMarkers(root);
+      loadForbiddenMarkers(repoRoot);
     } catch (error) {
       findings.push({
         rule: "unfinished_code_marker",
-        detail: `forbidden markers could not be loaded: ${String(error)}`,
+        detail: `forbidden markers could not be loaded: ${textOf(error)}`,
       });
     }
     appendHomePathFindings(added, env, findings);
+    return findings;
+  },
+  delivery(input) {
+    const findings: Finding[] = [];
+    const { added, root } = input.changes;
     appendCitationFindings(input, findings);
-    const judged = appendSubagentFindings(input, findings);
     appendSnapshotFindings(input, findings);
+    const judged = appendSubagentFindings(input, findings);
+    let markers: readonly string[] = [];
+    if (added.size) {
+      try {
+        markers = loadForbiddenMarkers(root);
+      } catch {
+        // Preflight reports marker-file load failures before delivery.
+      }
+    }
     appendMarkerFindings(added, markers, findings);
     return { findings, judged };
   },
@@ -127,7 +139,6 @@ export const createRules: CreateRules = (env) => ({
   inline(added, repoRoot, markersPath) {
     const findings: Finding[] = [];
     appendMarkerFindings(added, loadForbiddenMarkers(repoRoot, markersPath), findings);
-    appendHomePathFindings(added, env, findings);
     return findings;
   },
   rawCommit: rawCommitIn,

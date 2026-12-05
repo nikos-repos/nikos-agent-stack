@@ -346,17 +346,28 @@ export type DeliveryInput = {
 /**
  * @cc [label:product] gate.rules
  * Rules turn a finished request into completion, citation, snapshot, manifest and subagent-claim findings.
- * They read the repository's marker file and the agent home-path rule themselves and run no command.
+ * They read the repository's marker file and the agent home-path rule themselves and run no command. The
+ * stop reports findings in the legacy order: the root's scope findings, then `preflight`, then the gate
+ * commands' findings, then `delivery`.
  */
 export interface Rules {
   /**
-   * findings for a finished request, and the keys of the child reports judged now. A child report whose key
-   * is in `evidence.judgedChildren` is not judged again; the root stores the returned keys with `markJudged`.
+   * before any gate command runs: a forbidden-marker file that cannot be loaded, then home-path findings in
+   * the added lines (or the failure to load the home-path rule).
+   */
+  preflight(added: ReadonlyMap<string, readonly AddedLine[]>, repoRoot: string): Finding[];
+  /**
+   * after the gate commands: citation, snapshot, manifest and subagent-claim findings, then forbidden markers
+   * in the added lines; and the keys of the child reports judged now. A child report whose key is in
+   * `evidence.judgedChildren` is not judged again; the root stores the returned keys with `markJudged`.
    */
   delivery(input: DeliveryInput): { findings: Finding[]; judged: string[] };
   /** whether the assistant text or any child report claims tests passed: the verify run is due. */
   claimsTestSuccess(assistantText: string, reports: readonly SubagentReport[]): boolean;
-  /** forbidden-marker and home-path findings in added lines; `markersPath` names a marker file to use instead of the repository's. */
+  /**
+   * forbidden-marker findings only, in lines a write or edit just added (and for `gate-checker cutover`);
+   * `markersPath` names a marker file to use instead of the repository's. Throws when markers cannot be loaded.
+   */
   inline(added: AddedMap, repoRoot: string, markersPath?: string | null): Finding[];
   /** whether a bash command makes a raw git commit. */
   rawCommit(command: unknown): boolean;
