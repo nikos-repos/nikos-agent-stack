@@ -243,13 +243,21 @@ export interface Scope {
   candidates(input: ToolInput, cwd: string): string[];
   /** bind the request to the first candidate inside a git work tree; null when already bound or none is one. */
   bind(candidates: readonly string[], requestId: string): ScopeSave | Unknown | null;
-  /** remember a file's bytes before the request first writes it, when no baseline covers that path. */
-  touch(path: string, cwd: string): void | Unknown;
+  /**
+   * remember a file's bytes before the request first writes it, when no baseline covers that path. An
+   * unreadable file yields its snapshot key (cwd-relative when inside cwd), which the journal records.
+   */
+  touch(path: string, cwd: string): void | (Unknown & { key: string });
   changes(cwd: string): ChangeSet | Unknown;
-  /** equal while the bound tree's content is unchanged. */
-  fingerprint(cwd: string): string;
+  /** equal while the bound tree's content is unchanged; `error` when it could not be read, with a one-off key. */
+  fingerprint(cwd: string): { key: string; error: string | null };
   saved(): ScopeSave | null;
-  restore(saved: ScopeSave, requestId: string): void | Unknown;
+  /** rebuild a binding from the journal, including first-touch snapshots that were unreadable, which stay failed. */
+  restore(
+    saved: ScopeSave,
+    requestId: string,
+    unreadable: ReadonlyArray<{ path: string; error: string }>,
+  ): void | Unknown;
   discard(repoRoot: string | null, requestId: string | null): void;
   audit(options: AuditOptions): AuditScope;
 }
