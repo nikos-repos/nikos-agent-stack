@@ -100,11 +100,9 @@ export const createEvidence: CreateEvidence = () => {
       for (const key of keys) state.judgedChildren.add(key);
     },
     unflagged(findings) {
-      return findings.filter(({ detail }) => {
-        if (flaggedDetails.has(detail)) return false;
-        flaggedDetails.add(detail);
-        return true;
-      });
+      const fresh = findings.filter(({ detail }) => !flaggedDetails.has(detail));
+      for (const { detail } of fresh) flaggedDetails.add(detail);
+      return fresh;
     },
     snapshot() {
       return {

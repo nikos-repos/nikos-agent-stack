@@ -99,7 +99,7 @@ test("merges successful task results and replaces child reports when given a new
   expect(evidence.snapshot().subagents).toEqual(subagents);
 });
 
-test("clears request evidence, including verification, judged children and flagged details", () => {
+test("retains same-batch duplicates and clears request evidence", () => {
   const evidence = createEvidence();
   evidence.markWrote();
   expect(evidence.snapshot().wroteFiles).toBe(true);
@@ -112,10 +112,9 @@ test("clears request evidence, including verification, judged children and flagg
   evidence.markJudged(["ParserFix", "DocsFix"]);
   expect(evidence.snapshot().judgedChildren).toEqual(new Set(["ParserFix", "DocsFix"]));
   const [finding] = findings;
-  expect(evidence.unflagged([finding, { ...finding, rule: "hardcoded_home_path" }])).toEqual([
-    finding,
-  ]);
-  expect(evidence.unflagged([finding])).toEqual([]);
+  const duplicate = { ...finding };
+  expect(evidence.unflagged([finding, duplicate])).toEqual([finding, duplicate]);
+  expect(evidence.unflagged([finding, duplicate])).toEqual([]);
   evidence.observeCall(calls.ask, fixtureRepo);
   evidence.observeResult(results.failed);
   evidence.observeResult(results.read);
