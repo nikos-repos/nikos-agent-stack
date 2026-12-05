@@ -16,15 +16,13 @@
 // ============================================================================
 
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { installQuestionnaireStop } from "./stop-decision.ts";
-
-export { questionnaireStop } from "./stop-decision.ts";
+import { installStop } from "../stop-slot.ts";
 
 const guidanceCustomType = "nikos-agent-stack.ask-questionnaire.guidance";
 
 // This is an allowlist rather than a mutating blocklist: newly added tools
 // default to blocked while an interview is pending.
-const QUESTIONNAIRE_READ_TOOLS = new Set([
+const questionnaireReadTools = new Set([
   "read",
   "grep",
   "glob",
@@ -37,9 +35,7 @@ const QUESTIONNAIRE_READ_TOOLS = new Set([
 
 // --- extension factory ------------------------------------------------------
 
-export default function askQuestionnaire(
-  pi: Pick<ExtensionAPI, "on" | "registerTool" | "zod">,
-): void {
+export default function askQuestionnaire(pi: ExtensionAPI): void {
   let pending: { owner: string; reason: string } | null = null;
   let installedSessionId: string | undefined;
   let releaseStop: (() => void) | undefined;
@@ -50,7 +46,7 @@ export default function askQuestionnaire(
     if (sessionId === installedSessionId) return;
     releaseStop?.();
     installedSessionId = sessionId;
-    releaseStop = installQuestionnaireStop(sessionId, () => {
+    releaseStop = installStop("questionnaire", sessionId, () => {
       if (!pending) return undefined;
       return { continue: true, additionalContext: pending.reason };
     });
@@ -104,7 +100,7 @@ export default function askQuestionnaire(
   // every other tool is blocked with the declaring reason.
   pi.on("tool_call", (event) => {
     if (!pending) return;
-    if (QUESTIONNAIRE_READ_TOOLS.has(event.toolName)) return;
+    if (questionnaireReadTools.has(event.toolName)) return;
     return { block: true, reason: pending.reason };
   });
 

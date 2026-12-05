@@ -4,7 +4,7 @@ import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import * as prompt from "@oh-my-pi/pi-utils/prompt";
 import { getAgentDir } from "@oh-my-pi/pi-utils/dirs";
 
-export default function (pi: ExtensionAPI) {
+export default function orchestratePrompt(pi: ExtensionAPI): void {
   pi.on("context", async ({ messages }, ctx) => {
     if (!messages.some((m) => m.role === "custom" && m.customType === "orchestrate-notice")) return;
 
