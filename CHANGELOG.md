@@ -4,7 +4,7 @@
 
 ### removed
 
-- the test suite: every `*.test.ts` file and the `test` script are gone. `bun run check` runs typecheck and lint. hooks kept only for tests are gone too: the lease's `now`, `stale_heartbeat_ms` and `dead_pid_grace_ms` options, the second argument of `releaselease` and `releasestalelease`, and the `omnipotence` cli's `runcli` options and path overrides.
+- the test suite: every `*.test.ts` file and the `test` script are gone. `bun run check` runs typecheck, lint and `oxfmt --check`. hooks kept only for tests are gone too: the lease's `now`, `stale_heartbeat_ms` and `dead_pid_grace_ms` options, the second argument of `releaselease` and `releasestalelease`, and the `omnipotence` cli's `runcli` options and path overrides.
 - gates (breaking): `/gates-engage`, `/gates-disable` and `/gates-lease` are gone; use `/gates` (see changed).
 - gates (breaking): the `missing_interrogation` rule and the `interrogate` tool are gone. a new file, rename or dependency change no longer requires an interrogate call, and the `completion` family now holds `forbidden_marker` and `no-absolute-home-path`.
 - omp-orca observer (breaking): the extension, its `/observer` commands, the viewer and its user guide are gone; an omp update made it redundant. run `/observer revoke all` in any session that is still publishing, then restart omp. the routing paragraph it injected into every session ("use native task to create subagents; orca orchestration only when asked") is no longer sent.
@@ -14,7 +14,7 @@
 
 - reasoning locks: the `reasoning-locks` extension moves into this plugin. it keeps each listed subagent profile inside its allowed reasoning levels by dropping an out-of-range `effort` from a `task` call before anything spawns, so the agent runs at its pinned `task.agentModelOverrides` level, and it tells the model what it dropped. it used to block the whole call, which on omp 19.2.1 saved a result that crashed the session on its next redraw or resume. delete any standalone copy under `~/.omp/agent/extensions/reasoning-locks`, or the lock loads twice.
 - testing: `docs/testing.md` is the testing guide, adopted from the testing kit, and `docs/test-map.md` lists each module's owning test file. `bun run lint` now runs `landmines.mjs`, which runs oxlint with the `@interfere/landmines` rules and holds each test file to an exact count in `landmines.allow` in `package.json`. `bunfig.toml` preloads `offline.mjs` into `bun test`: a `node:net`, `node:tls` or `node:dns` call off the machine fails the test; `fetch`, `node:http`, `Bun.connect` and `Bun.dns` are not covered under Bun. `bun run verify` runs the check and the owning test files of the changed modules and prints the `Verified:` line for the commit body; `--full` adds the whole suite. `REVIEW.md` holds diff-triggered review rows, none yet.
-- tests: gate-checker, n-code-mode and omnipotence have a test suite again, 185 tests in 28 files written to `docs/testing.md`. `test-workspace.ts` gives every test a temp workspace with all state paths pointed into it, and `.env.test` keeps git off the user's config; run `bun test` from the repo root. advisor, ask-questionnaire, orchestrate-prompt, token-efficiency and `stop-slot.ts` are still untested.
+- tests: the repo has a test suite again, 296 tests in 41 files written to `docs/testing.md`, among them the end-to-end scenarios s1 to s10 under `scenarios/`. `docs/test-map.md` names each module's owning test file. `test-workspace.ts` gives every test a temp workspace with all state paths pointed into it, and `.env.test` keeps git off the user's config; run `bun test` from the repo root. `token-efficiency/measure.ts` is still untested.
 - gates: `/gates verify` shows, sets or clears the verify command for the session's repository. a level change keeps other repositories' entries.
 - gates: `gate-checker replay <rule>` judges a rule against recorded transcript cases with the gate's own function and prints caught, allowed, missed, wrongly blocked and unevaluable. a record is written only when every case matched and the run held both a catch and an allow. predicates exist for `raw_commit` and `ncm_admit`.
 - gates: every ledger row carries `request_id` and `session_id`; lease rows keep the holder's ids as `holder_request_id` and `holder_session_id`. each gate verify run writes one receipt (`verify_id`, root, tree key, command, outcome) to the journal and the ledger.
@@ -58,6 +58,23 @@
 - omnipotence: the extension no longer arms a sleep timer, dispatches an effect or blocks a stop for a waiting result whose run was blocked, halted or rebound before the result came back; it records the run's real status instead.
 - n-code-mode: the Stop hook exits 2 when the repository cannot be read for a reason other than "not a repository". edit notices give the reason when a scan or a contract listing fails.
 - gates (breaking): rule ids now say what each check is for: `forbidden_marker` → `unfinished_code_marker`, `no-absolute-home-path` → `hardcoded_home_path`, `fabricated_modification` → `claimed_edit_not_in_diff`, `unverified_test_claim` → `test_claim_unverified`, `ungrounded_snapshot_tag` → `unknown_snapshot_tag`, `subagent_missing_manifest` → `subagent_no_changed_files_list`, `subagent_manifest_mismatch` → `subagent_listed_file_not_in_diff`, `subagent_fabricated_modification` → `subagent_claimed_edit_not_in_diff`, `subagent_unverified_test` → `subagent_test_claim_unverified`, `verify_failed` → `verify_command_failed`, `no_test_run` → `no_verify_command`, `complexity_failed` → `complexity_check_failed`, `recovery_required` → `gate_state_unrecoverable`, `scope_unavailable` → `repo_state_unreadable`, and the ledger's verify receipt tag `verify_passed` → `verify_command_passed`. the journal status `recovery_required` and the rule file `rules/no-absolute-home-path.md` keep their names. the continuation message now prefixes each rule with its family (`completion/unfinished_code_marker`) instead of the old gate label. ledger rows written earlier keep the old names. replay records for a renamed rule no longer count: rename its case file `cases/<old id>.jsonl` to `cases/<new id>.jsonl`, update the `rule` field in each case, and re-record with `gate-checker replay <new id>`.
+- omnipotence (breaking): the `nikos-agent-stack/omnipotence` authoring api now uses camelCase function names and PascalCase type names. process and hook modules that import from it must use the new names. an installed blueprint keeps one content per version, so install the updated package under a new version. object keys such as `runid`, `maxturns` and `timeoutms` keep their spelling. the renames:
+  - `defineprocess` → `defineProcess`
+  - `definehook` → `defineHook`
+  - `assertvalid` → `assertValid`
+  - `jsonvalueof` → `jsonValueOf`
+  - `stablejson` → `stableJson`
+  - `effectkind` → `EffectKind`
+  - `jsonschema` → `JsonSchema`
+  - `jsonvalue` → `JsonValue`
+  - `parallelrequest` → `ParallelRequest`
+  - `processcontext` → `ProcessContext`
+  - `processparent` → `ProcessParent`
+  - `hookphase` → `HookPhase`
+  - `hookresult` → `HookResult`
+- internal: gate-checker, omnipotence and the advisor are reshaped into TypeScript modules. each package has one contract file (`gate-checker/contract.ts`, `omnipotence/contract.ts`) that every module builds against. `docs/test-map.md` lists each module and its owning test. the installed `gate-checker`, `omnipotence`, `ncm` and `nikos-advisor` commands keep their names. from a checkout, run the gate command as `bun run gate-checker/bin.ts <command>`.
+- formatting: `bun run format` runs oxfmt with a two-space indent; Markdown and YAML stay as written.
+- gates: replay records for `raw_commit` and `ncm_admit` no longer match, because the files their hashes cover changed: `raw_commit` is now judged from `gate-checker/rules/commit.ts`, and `n-code-mode/ncm.ts` changed: the n-code-mode tool now builds its output from ncm's structured results, and ncm's identifiers take camelCase names. run `gate-checker replay raw_commit` and `gate-checker replay ncm_admit` once to record them again.
 
 ### fixed
 
@@ -67,6 +84,12 @@
 - n-code-mode: `ncm` runs off the event loop and honors Esc, contract notices are per session, and the Stop hook no longer passes when a changed file disappears mid-check.
 - advisor install and `token-efficiency/measure.ts` no longer lose or skew data when another omp process writes at the same time.
 - ask: `ask` works again in interactive sessions. omp 18.x replaced the native `questions` schema with one `html` form, but `ask-questionnaire` still re-registered `ask` and read `params.questions`, so every call failed with `undefined is not an object (evaluating 'params.questions.map')` before the dialog opened. the full-question reader is removed: the native html form dialog paginates long content, and the transcript shows the native ask card again.
+- omnipotence: the cli takes an error's exit code and `--json` code from the error's type, never from words in its message. it used to report any message containing `blocked`, `conflict`, `uncertain`, `leased`, `terminal`, `already has active run` or a stale fence as a state conflict.
+  - an illegal run transition whose message does not name `blocked` now exits 3 with `state_conflict`, not 1 with `operational_error`.
+  - a hook failure always exits 1 with `operational_error`. one during `run_blocked` used to exit 3 with `state_conflict`.
+  - a missing run whose id contains `blocked` now exits 1 with `operational_error`, not 3 with `state_conflict`.
+  - any other plain error exits 1 with `operational_error`, whatever its message says.
+- omnipotence: `effect post --dry-run` and `effect resolve-uncertain --dry-run` now make every check the live command makes. a preview refuses a stale run fence, an illegal run transition or a conflicting result, with the same exit code and message as the live command.
 
 ## 3.0.0 — 2026-10-04
 
