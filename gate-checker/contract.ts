@@ -59,8 +59,10 @@ export type GateConfig = {
   source: string;
 };
 
+/** a risk advisory's id, such as `risk.dependencies`; it has no family and keeps its own severity. */
+export type RiskRule = `risk.${string}`;
 /** a gate finding before grading. */
-export type Finding = { rule: GateRule; detail: string; severity?: "block" | "warn" };
+export type Finding = { rule: GateRule | RiskRule; detail: string; severity?: "block" | "warn" };
 
 /**
  * satisfied: no finding. contradicted: at least one finding grades to block.
@@ -286,7 +288,10 @@ export interface Evidence {
   /** the path a call is about to write, resolved against cwd; null for calls that write nothing. */
   observeCall(call: ToolCall, cwd: string): { writes: string | null };
   observeResult(result: ToolResult): { added: AddedMap | null };
-  addSubagents(reports: readonly SubagentReport[]): void;
+  /** replace the request's child reports with this list, already merged by `Provenance.merge`. */
+  setSubagents(reports: readonly SubagentReport[]): void;
+  /** a restored request that held first-touch snapshots counts as having written files. */
+  markWrote(): void;
   /** the outcome of the gate's own verify run in this delivery pass; false clears an earlier pass. */
   setVerified(passed: boolean): void;
   /** remember child reports the rules judged, so later continuations of this request skip them. */
@@ -378,8 +383,9 @@ export interface ConfigStore {
 /**
  * @cc [label:product] gate.policy
  * A level sets each family's mode. `off` drops a finding, `warn` warns, `auto` keeps the finding's own
- * severity (block when it has none). A `block` family blocks only while every one of its rules has a current
- * replay record; otherwise its findings warn and the family is listed as unproven.
+ * severity (block when it has none), as does a risk advisory, which has no family. A `block` family blocks
+ * only while every one of its rules has a current replay record; otherwise its findings warn and the family
+ * is listed as unproven.
  */
 export interface Policy {
   readonly level: Level;
@@ -524,7 +530,9 @@ export interface Frustrations {
       repoRoot: string | null;
       cwd: string;
     },
-  ): { ok: true; record: FrustrationRecord } | { ok: false; error: string };
+  ):
+    | { ok: true; record: FrustrationRecord }
+    | { ok: false; stage: "validation" | "append"; error: string };
   read(path?: string): { records: FrustrationRecord[]; malformedLines: number };
 }
 
@@ -634,11 +642,15 @@ export type MutationLeaseGate = {
 
 export interface Replay {
   readonly recordsPath: string;
-  /** judge a rule against its recorded cases; writes a record only when every case matched. exit code semantics of `gate-checker replay`. */
+  /**
+   * judge a rule against its recorded cases and print the report through `io` with the legacy streams;
+   * writes a record only when every case matched. `code` is the `gate-checker replay` exit code.
+   */
   run(
     rule: ReplayRule,
+    io: CliIo,
     casesPath?: string,
-  ): Promise<{ report: ReplayReport | null; code: 0 | 1 | 2; lines: string[] }>;
+  ): Promise<{ report: ReplayReport | null; code: 0 | 1 | 2 }>;
   standing(): ReplayStanding | Unknown;
 }
 

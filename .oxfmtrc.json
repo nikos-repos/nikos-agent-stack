@@ -3,5 +3,5 @@
   "useTabs": false,
   "tabWidth": 2,
   "sortPackageJson": false,
-  "ignorePatterns": ["**/*.md", "**/*.yml", "**/*.yaml", "bun.lock"]
+  "ignorePatterns": ["**/*.md", "**/*.yml", "**/*.yaml", "bun.lock", "scenarios/fixtures/**"]
 }
