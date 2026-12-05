@@ -1,4 +1,12 @@
-import { appendFileSync, closeSync, mkdirSync, openSync, readSync, renameSync, statSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  renameSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -79,7 +87,9 @@ export function read(path = ledgerPath()) {
   }
 }
 
-const increment = (table, key) => { table[key] = (table[key] || 0) + 1; };
+const increment = (table, key) => {
+  table[key] = (table[key] || 0) + 1;
+};
 
 export function summarize({ records, malformedLines }) {
   const byRule = {};
@@ -113,8 +123,17 @@ export function summarize({ records, malformedLines }) {
     }
   }
   return {
-    chains, resolved, capHits, capHitRate: chains ? capHits / chains : 0,
-    continuations, releasedWithFailures, releasedByReason, inlineFlags,
-    no_git_runs, byRule, inlineByRule, malformedLines,
+    chains,
+    resolved,
+    capHits,
+    capHitRate: chains ? capHits / chains : 0,
+    continuations,
+    releasedWithFailures,
+    releasedByReason,
+    inlineFlags,
+    no_git_runs,
+    byRule,
+    inlineByRule,
+    malformedLines,
   };
 }

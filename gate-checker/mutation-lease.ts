@@ -38,7 +38,12 @@ type LeaseRecord = {
   error?: string;
 };
 type LeaseScope = { cwd: string; target: string | null };
-type ActiveOperation = { lease: LeaseRecord; toolName: string; target: string | null; generation: number };
+type ActiveOperation = {
+  lease: LeaseRecord;
+  toolName: string;
+  target: string | null;
+  generation: number;
+};
 type LeaseStatus = { status?: string; stale?: boolean; record?: LeaseRecord | null };
 // a tool call the lease may cover.
 type OperationCall = { toolName: string; toolCallId: string; input: ToolInput; sessionId?: string };
@@ -50,7 +55,7 @@ function absolutePathPreserving(base: string, child: string): string {
 function canonicalPath(path: string): string | null {
   let candidate = isAbsolute(path) ? path : resolvePath(path);
   const missing: string[] = [];
-  for (; ;) {
+  for (;;) {
     try {
       return resolvePath(realpathSync(candidate), ...missing);
     } catch (error) {
@@ -63,7 +68,11 @@ function canonicalPath(path: string): string | null {
   }
 }
 function missingPath(error: unknown): boolean {
-  return error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR");
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "ENOENT" || error.code === "ENOTDIR")
+  );
 }
 function isInternalUri(value: string): boolean {
   const trimmed = value.trim();
@@ -92,9 +101,16 @@ function effectiveLeaseInput(toolName: string, input: ToolInput): ToolInput {
  * until: omp reports which paths a bash call touched.
  */
 const destructiveBash = /(?:^|[\s;&|(`'"\\/])(?:rm|rmdir|unlink|mv)(?=[\s;&|)`'"]|$)/;
-function leaseScope(event: OperationCall, context: ExtensionContext, repoRoot: string | null): LeaseScope | null {
+function leaseScope(
+  event: OperationCall,
+  context: ExtensionContext,
+  repoRoot: string | null,
+): LeaseScope | null {
   const editsFile = event.toolName === "write" || event.toolName === "edit";
-  if (!repoRoot || (!editsFile && (event.toolName !== "bash" || !destructiveBash.test(event.input.command ?? ""))))
+  if (
+    !repoRoot ||
+    (!editsFile && (event.toolName !== "bash" || !destructiveBash.test(event.input.command ?? "")))
+  )
     return null;
   const root = canonicalPath(repoRoot);
   if (!root) return null;
@@ -120,18 +136,28 @@ function leaseScope(event: OperationCall, context: ExtensionContext, repoRoot: s
     return { cwd: root, target: targets.length === 1 ? relative(root, targets[0]) || "." : null };
   }
   const declaredCwd = input.cwd || contextCwd;
-  if (isInternalUri(declaredCwd) || /^[A-Za-z]:[\\/]/.test(declaredCwd) || declaredCwd.startsWith("\\\\")) return null;
+  if (
+    isInternalUri(declaredCwd) ||
+    /^[A-Za-z]:[\\/]/.test(declaredCwd) ||
+    declaredCwd.startsWith("\\\\")
+  )
+    return null;
   const cwd = canonicalPath(absolutePathPreserving(contextCwd, declaredCwd));
   return cwd && isInside(root, cwd) ? { cwd, target: null } : null;
 }
-function operationAgentId(sessionFile: string | null | undefined, sessionId?: string | null): string | null {
+function operationAgentId(
+  sessionFile: string | null | undefined,
+  sessionId?: string | null,
+): string | null {
   if (!sessionFile || !existsSync(sessionFile)) return null;
   const name = basename(sessionFile);
   const suffix = name.match(/\.(?:jsonl?|ndjson)$/i)?.[0] ?? "";
   const stem = suffix ? name.slice(0, -suffix.length) : name;
   if (!stem) return null;
   if (suffix && existsSync(`${dirname(sessionFile)}${suffix}`)) return stem;
-  return stem === "main" || (sessionId && (stem === sessionId || stem.endsWith(`_${sessionId}`))) ? "main" : null;
+  return stem === "main" || (sessionId && (stem === sessionId || stem.endsWith(`_${sessionId}`)))
+    ? "main"
+    : null;
 }
 function materializedSessionFile(value: string | null | undefined): string | null {
   if (!value?.trim()) return null;
@@ -191,25 +217,25 @@ export type MutationLease = {
   onToolCall(event: OperationCall, context: ExtensionContext): Promise<string | null>;
   onToolEnd(event: ToolEndNotice): void;
   releaseAll(reason: string): void;
-  releaseStaleSession(repoRoot: string | null, sessionFile: string | null | undefined, reason: string): void;
+  releaseStaleSession(
+    repoRoot: string | null,
+    sessionFile: string | null | undefined,
+    reason: string,
+  ): void;
   // the /gates lease subcommand: status, on, or off for this session.
   command(args: string, context: ExtensionContext): Promise<void>;
 };
 
 // the gate supplies whether it is enabled, the active request, the bound repository and its ledger writer.
-export function createMutationLease(
-  gate: {
-    enabled(): boolean;
-    requestId(): string | null;
-    repoRoot(): string | null;
-    record(event: string, fields: Record<string, unknown>): void;
-  },
-): MutationLease {
+export function createMutationLease(gate: {
+  enabled(): boolean;
+  requestId(): string | null;
+  repoRoot(): string | null;
+  record(event: string, fields: Record<string, unknown>): void;
+}): MutationLease {
   const leaseOwnerId = randomUUID();
   let leaseEnabled = !["0", "false", "off"].includes(
-    (process.env.OMP_GATE_MUTATION_LEASE ?? "")
-      .trim()
-      .toLowerCase(),
+    (process.env.OMP_GATE_MUTATION_LEASE ?? "").trim().toLowerCase(),
   );
   const activeOperations = new Map<string, ActiveOperation>();
   const pendingAcquisitions = new Map<string, { ended: boolean }>();
@@ -247,13 +273,25 @@ export function createMutationLease(
     try {
       const status: LeaseStatus = inspectlease({ cwd: repoRoot });
       const record = status.record;
-      if (status.status !== "held" || status.stale !== true || !record || record.session_file !== sessionFile) return;
+      if (
+        status.status !== "held" ||
+        status.stale !== true ||
+        !record ||
+        record.session_file !== sessionFile
+      )
+        return;
       gate.record("lease_heartbeat_stale", { ...leasefields(record), reason, ts: Date.now() });
       const released = releasestalelease(record);
       gate.record("lease_released", { ...leasefields(record), reason, released });
-      if (released) gate.record("lease_recovered", { ...leasefields(record), reason, ts: Date.now() });
+      if (released)
+        gate.record("lease_recovered", { ...leasefields(record), reason, ts: Date.now() });
     } catch (error) {
-      gate.record("lease_released", { reason, session_file: sessionFile, released: false, error: String(error) });
+      gate.record("lease_released", {
+        reason,
+        session_file: sessionFile,
+        released: false,
+        error: String(error),
+      });
     }
   };
   const acquireOperation = async (
@@ -263,7 +301,8 @@ export function createMutationLease(
   ): Promise<string | null> => {
     const sessionId = event.sessionId ?? context.sessionManager.getSessionId();
     const sessionFile = context.sessionManager.getSessionFile() ?? null;
-    if (!sessionId || !sessionFile) return "mutation lease requires the active session id and session file";
+    if (!sessionId || !sessionFile)
+      return "mutation lease requires the active session id and session file";
     const metadata = {
       cwd: scope.cwd,
       owner_id: leaseOwnerId,
@@ -310,7 +349,8 @@ export function createMutationLease(
       } catch (error) {
         return `mutation lease could not be acquired: ${error instanceof Error ? error.message : String(error)}`;
       } finally {
-        if (pendingAcquisitions.get(event.toolCallId) === pending) pendingAcquisitions.delete(event.toolCallId);
+        if (pendingAcquisitions.get(event.toolCallId) === pending)
+          pendingAcquisitions.delete(event.toolCallId);
       }
       if (pending.ended || acquisitionGeneration !== generation) {
         if (result.acquired === true)
@@ -318,14 +358,18 @@ export function createMutationLease(
         return null;
       }
       if (result.acquired !== true) {
-        const relation = result.status === "held" ? resolveLeaseRelation(sessionFile, result.record?.session_file) : "unknown";
+        const relation =
+          result.status === "held"
+            ? resolveLeaseRelation(sessionFile, result.record?.session_file)
+            : "unknown";
         if (relation === "parent") return null;
         const reason = formatleasestatus(result, {
           waited_ms: result.waited_ms ?? 0,
           relation,
           cwd: scope.cwd,
         });
-        if (result.timed_out === true) gate.record("lease_wait_timed_out", { ...metadata, reason, ts: Date.now() });
+        if (result.timed_out === true)
+          gate.record("lease_wait_timed_out", { ...metadata, reason, ts: Date.now() });
         return reason;
       }
     }
@@ -336,8 +380,13 @@ export function createMutationLease(
       generation: acquisitionGeneration,
     });
     if (shared) return null;
-    gate.record("lease_acquired", { ...leasefields(result), recovered: result.recovered, ts: Date.now() });
-    if (result.recovered === true) gate.record("lease_recovered", { ...leasefields(result), ts: Date.now() });
+    gate.record("lease_acquired", {
+      ...leasefields(result),
+      recovered: result.recovered,
+      ts: Date.now(),
+    });
+    if (result.recovered === true)
+      gate.record("lease_recovered", { ...leasefields(result), ts: Date.now() });
     return null;
   };
   const leaseStatusReport = (context: ExtensionContext): string => {
@@ -347,16 +396,26 @@ export function createMutationLease(
       `owned active operations: ${activeOperations.size}`,
     ];
     for (const [id, operation] of activeOperations)
-      lines.push(`  tool call: ${id} · tool name: ${operation.toolName} · target: ${operation.target ?? "unknown"}`);
+      lines.push(
+        `  tool call: ${id} · tool name: ${operation.toolName} · target: ${operation.target ?? "unknown"}`,
+      );
     try {
       const status: LeaseStatus = inspectlease({ cwd });
       const formatted = formatleasestatus(status, {
-        relation: status.status === "held" ? resolveLeaseRelation(context.sessionManager.getSessionFile(), status.record?.session_file) : "unknown",
+        relation:
+          status.status === "held"
+            ? resolveLeaseRelation(
+                context.sessionManager.getSessionFile(),
+                status.record?.session_file,
+              )
+            : "unknown",
         cwd,
       });
       lines.push(`current holder: ${formatted}`);
     } catch (error) {
-      lines.push(`current holder: unknown (${error instanceof Error ? error.message : String(error)})`);
+      lines.push(
+        `current holder: unknown (${error instanceof Error ? error.message : String(error)})`,
+      );
     }
     return lines.join("\n");
   };
@@ -386,10 +445,17 @@ export function createMutationLease(
       if (status.status === "held" && record?.owner_id === leaseOwnerId) {
         const released = releaselease(record);
         if (!released) {
-          context.ui.notify("cannot disable mutation lease: current lease could not be released", "error");
+          context.ui.notify(
+            "cannot disable mutation lease: current lease could not be released",
+            "error",
+          );
           return;
         }
-        gate.record("lease_manual_release", { ...leasefields(record), mode: "off", ts: Date.now() });
+        gate.record("lease_manual_release", {
+          ...leasefields(record),
+          mode: "off",
+          ts: Date.now(),
+        });
       }
       leaseEnabled = false;
       context.ui.notify(leaseStatusReport(context), "info");
@@ -403,7 +469,13 @@ export function createMutationLease(
 
   return {
     async onToolCall(event, context) {
-      if (!leaseEnabled || !gate.enabled() || !event.toolCallId || activeOperations.has(event.toolCallId)) return null;
+      if (
+        !leaseEnabled ||
+        !gate.enabled() ||
+        !event.toolCallId ||
+        activeOperations.has(event.toolCallId)
+      )
+        return null;
       try {
         const scope = leaseScope(event, context, gate.repoRoot());
         return scope ? await acquireOperation(event, context, scope) : null;

@@ -10,7 +10,11 @@ import { parseArgs } from "node:util";
 import { getStatsDbPath } from "@oh-my-pi/pi-utils/dirs";
 
 const { values: args } = parseArgs({
-  options: { since: { type: "string", default: "30d" }, until: { type: "string" }, folder: { type: "string" } },
+  options: {
+    since: { type: "string", default: "30d" },
+    until: { type: "string" },
+    folder: { type: "string" },
+  },
 });
 const toMs = (value: string): number => {
   const days = /^(\d+)d$/.exec(value);
@@ -19,7 +23,8 @@ const toMs = (value: string): number => {
 const since = toMs(args.since);
 const until = args.until ? toMs(args.until) : Date.now();
 const statsDb = process.env.OMP_STATS_DB;
-if (statsDb === undefined) execFileSync("omp", ["stats", "-s"], { stdio: ["ignore", "ignore", "inherit"] });
+if (statsDb === undefined)
+  execFileSync("omp", ["stats", "-s"], { stdio: ["ignore", "ignore", "inherit"] });
 const db = new Database(statsDb ?? getStatsDbPath(), { readonly: true });
 db.exec("PRAGMA busy_timeout = 5000");
 const folder = args.folder ?? null;
@@ -46,7 +51,9 @@ const { requests, userMessages, tools, sessionCounts } = db.transaction(() => {
     )
     .all(since, until, folder) as Request[];
   const userMessages = db
-    .query(`select session_file, timestamp from user_messages where timestamp >= ?1 and timestamp < ?2 order by timestamp`)
+    .query(
+      `select session_file, timestamp from user_messages where timestamp >= ?1 and timestamp < ?2 order by timestamp`,
+    )
     .all(since, until) as { session_file: string; timestamp: number }[];
   const tools = db
     .query(
@@ -54,7 +61,13 @@ const { requests, userMessages, tools, sessionCounts } = db.transaction(() => {
        from tool_calls where timestamp >= ?1 and timestamp < ?2 and (?3 is null or folder = ?3)
        group by 1, 2 order by 1, 3 desc`,
     )
-    .all(since, until, folder) as { agent_type: string; tool_name: string; sessions: number; calls: number; errors: number }[];
+    .all(since, until, folder) as {
+    agent_type: string;
+    tool_name: string;
+    sessions: number;
+    calls: number;
+    errors: number;
+  }[];
   const sessionCounts = db
     .query(
       `select agent_type, count(distinct session_file) n from messages
@@ -64,7 +77,9 @@ const { requests, userMessages, tools, sessionCounts } = db.transaction(() => {
   return { requests, userMessages, tools, sessionCounts };
 })();
 db.close();
-const mainSessions = new Set(requests.filter((r) => r.agent_type === "main").map((r) => r.session_file));
+const mainSessions = new Set(
+  requests.filter((r) => r.agent_type === "main").map((r) => r.session_file),
+);
 // a child session file lives in a directory named after its parent's stem:
 // <stem>.jsonl owns <stem>/<child>.jsonl, which owns <stem>/<child>/<grandchild>.jsonl.
 const rootOf = (file: string): string | null => {
@@ -77,7 +92,8 @@ const rootOf = (file: string): string | null => {
 };
 const starts = new Map<string, number[]>();
 for (const row of userMessages)
-  if (mainSessions.has(row.session_file)) starts.set(row.session_file, [...(starts.get(row.session_file) ?? []), row.timestamp]);
+  if (mainSessions.has(row.session_file))
+    starts.set(row.session_file, [...(starts.get(row.session_file) ?? []), row.timestamp]);
 
 type Task = { cost: number; mainTurns: number };
 const tasks = new Map<string, Task>();
@@ -87,13 +103,20 @@ let mainCost = 0;
 for (const r of requests) {
   const cost = r.cost_input + r.cost_output + r.cost_cache_read + r.cost_cache_write;
   const b = billing.get(r.agent_type) ?? [0, 0, 0, 0, 0, 0, 0];
-  [r.cost_input, r.cost_output, r.cost_cache_read, r.cost_cache_write, r.input_tokens, r.cache_read_tokens, r.cache_write_tokens].forEach(
-    (value, i) => (b[i] += value),
-  );
+  [
+    r.cost_input,
+    r.cost_output,
+    r.cost_cache_read,
+    r.cost_cache_write,
+    r.input_tokens,
+    r.cache_read_tokens,
+    r.cache_write_tokens,
+  ].forEach((value, i) => (b[i] += value));
   billing.set(r.agent_type, b);
   if (r.agent_type === "main") {
     mainCost += cost;
-    if (r.input_tokens + r.cache_read_tokens + r.cache_write_tokens > 200_000) bigContextCost += cost;
+    if (r.input_tokens + r.cache_read_tokens + r.cache_write_tokens > 200_000)
+      bigContextCost += cost;
   }
   const root = rootOf(r.session_file);
   const taskStarts = root ? starts.get(root) : undefined;
@@ -107,7 +130,8 @@ for (const r of requests) {
 }
 
 const sorted = (values: number[]) => [...values].sort((a, b) => a - b);
-const at = (values: number[], q: number) => values[Math.min(values.length - 1, Math.floor(q * values.length))] ?? 0;
+const at = (values: number[], q: number) =>
+  values[Math.min(values.length - 1, Math.floor(q * values.length))] ?? 0;
 const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / Math.max(1, values.length);
 const costs = sorted([...tasks.values()].map((t) => t.cost));
 const turns = sorted([...tasks.values()].map((t) => t.mainTurns));
@@ -115,10 +139,18 @@ const total = [...billing.values()].reduce((sum, b) => sum + b[0] + b[1] + b[2] 
 const usd = (value: number) => `$${value.toFixed(2)}`;
 const pct = (value: number, of: number) => `${((100 * value) / Math.max(of, 1e-9)).toFixed(1)}%`;
 
-console.log(`window ${new Date(since).toISOString().slice(0, 10)} .. ${new Date(until).toISOString().slice(0, 10)}${folder ? ` folder ${folder}` : ""}`);
-console.log(`tasks ${tasks.size}  cost/task mean ${usd(mean(costs))} median ${usd(at(costs, 0.5))} p90 ${usd(at(costs, 0.9))}`);
-console.log(`main turns/task mean ${mean(turns).toFixed(1)} median ${at(turns, 0.5)} p90 ${at(turns, 0.9)}`);
-console.log(`total ${usd(total)}  main requests >200k context: ${pct(bigContextCost, mainCost)} of main cost`);
+console.log(
+  `window ${new Date(since).toISOString().slice(0, 10)} .. ${new Date(until).toISOString().slice(0, 10)}${folder ? ` folder ${folder}` : ""}`,
+);
+console.log(
+  `tasks ${tasks.size}  cost/task mean ${usd(mean(costs))} median ${usd(at(costs, 0.5))} p90 ${usd(at(costs, 0.9))}`,
+);
+console.log(
+  `main turns/task mean ${mean(turns).toFixed(1)} median ${at(turns, 0.5)} p90 ${at(turns, 0.9)}`,
+);
+console.log(
+  `total ${usd(total)}  main requests >200k context: ${pct(bigContextCost, mainCost)} of main cost`,
+);
 console.log("agent       share   $input  $output $cacheRd $cacheWr  cache-hit");
 for (const [agent, b] of [...billing].sort((x, y) => y[1][2] + y[1][0] - (x[1][2] + x[1][0]))) {
   const spend = b[0] + b[1] + b[2] + b[3];
@@ -128,8 +160,7 @@ for (const [agent, b] of [...billing].sort((x, y) => y[1][2] + y[1][0] - (x[1][2
   );
 }
 const sessionsBy = new Map<string, number>();
-for (const row of sessionCounts)
-  sessionsBy.set(row.agent_type, row.n);
+for (const row of sessionCounts) sessionsBy.set(row.agent_type, row.n);
 console.log("agent      tool                 sessions%   calls  error%");
 for (const t of tools)
   console.log(

@@ -14,7 +14,11 @@ type StatusOptions = {
  * @cc [label:product] gate.unproven-families
  * Only policy-blocked families need proof; one missing or stale rule record leaves the whole family unproven.
  */
-export function unproven(policy: Policy, records: ReplayRecord[], ruleHashes: Map<string, string>): Set<RuleFamily> {
+export function unproven(
+  policy: Policy,
+  records: ReplayRecord[],
+  ruleHashes: Map<string, string>,
+): Set<RuleFamily> {
   const current = new Set<string>();
   for (const { rule, ruleHash } of records) {
     const hash = ruleHashes.get(rule);
@@ -36,7 +40,12 @@ export function unproven(policy: Policy, records: ReplayRecord[], ruleHashes: Ma
  * block downgrades only when a family lacks current replay for every rule. Auto and unmapped rules
  * keep their supplied severity (default block).
  */
-export function settle(findings: Finding[], policy: Policy, records: ReplayRecord[], ruleHashes: Map<string, string>): Settlement {
+export function settle(
+  findings: Finding[],
+  policy: Policy,
+  records: ReplayRecord[],
+  ruleHashes: Map<string, string>,
+): Settlement {
   const blocking: Finding[] = [];
   const unsettled: Finding[] = [];
   let unprovenFamilies: Set<RuleFamily> | undefined;
@@ -48,11 +57,21 @@ export function settle(findings: Finding[], policy: Policy, records: ReplayRecor
       (finding.severity === "warn" ? unsettled : blocking).push(finding);
       continue;
     }
-    const severity = mode === "warn" ||
-      (family !== undefined && (unprovenFamilies ??= unproven(policy, records, ruleHashes)).has(family)) ? "warn" : "block";
-    (severity === "warn" ? unsettled : blocking).push(finding.severity === severity ? finding : { ...finding, severity });
+    const severity =
+      mode === "warn" ||
+      (family !== undefined &&
+        (unprovenFamilies ??= unproven(policy, records, ruleHashes)).has(family))
+        ? "warn"
+        : "block";
+    (severity === "warn" ? unsettled : blocking).push(
+      finding.severity === severity ? finding : { ...finding, severity },
+    );
   }
-  return { state: blocking.length ? "contradicted" : unsettled.length ? "unknown" : "satisfied", blocking, unsettled };
+  return {
+    state: blocking.length ? "contradicted" : unsettled.length ? "unknown" : "satisfied",
+    blocking,
+    unsettled,
+  };
 }
 
 /**

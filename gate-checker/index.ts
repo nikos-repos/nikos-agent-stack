@@ -23,9 +23,33 @@ import {
   readSnapshot,
 } from "./predicates.js";
 import * as ledger from "./ledger.js";
-import { LEVELS, RULE_FAMILY, configPath, describeLevel, environmentConfig, loadConfig, policyFor, saveConfig, setVerifyFor, verifyFor } from "./config.js";
-import type { Finding, GateConfig, LedgerEnvelope, ReplayRecord, VerifyReceipt } from "./contract.ts";
-import { capturebaseline, getbaselineblob, putbaselineblob, removebaselineblobs, reporoot, resolvescope } from "./scope.js";
+import {
+  LEVELS,
+  RULE_FAMILY,
+  configPath,
+  describeLevel,
+  environmentConfig,
+  loadConfig,
+  policyFor,
+  saveConfig,
+  setVerifyFor,
+  verifyFor,
+} from "./config.js";
+import type {
+  Finding,
+  GateConfig,
+  LedgerEnvelope,
+  ReplayRecord,
+  VerifyReceipt,
+} from "./contract.ts";
+import {
+  capturebaseline,
+  getbaselineblob,
+  putbaselineblob,
+  removebaselineblobs,
+  reporoot,
+  resolvescope,
+} from "./scope.js";
 import { mergeprovenance, provenancefromdetails, provenancefromevent } from "./provenance.js";
 import { journal_type, journal_version, journalfrombranch } from "./journal.js";
 import { identity } from "./lease.js";
@@ -67,7 +91,11 @@ type StructuredManifest = {
   changed_files?: string[];
   manifest?: string[];
 };
-type AgentResult = { id: string; output?: string; structuredOutput?: { data?: StructuredManifest } };
+type AgentResult = {
+  id: string;
+  output?: string;
+  structuredOutput?: { data?: StructuredManifest };
+};
 export type ToolDetails = {
   diff?: string;
   results?: AgentResult[];
@@ -128,7 +156,8 @@ type RequestState = {
 };
 
 const SNAPSHOT_TAG_RE = /\[([^\]]+?)#([0-9A-Fa-f]{4})\]/g;
-const TEST_PASS_RE = /\b(?:tests?|specs?|suite)\s+(?:pass(?:ed|es)?|succeed(?:ed|s)?|are\s+(?:green|passing))\b/i;
+const TEST_PASS_RE =
+  /\b(?:tests?|specs?|suite)\s+(?:pass(?:ed|es)?|succeed(?:ed|s)?|are\s+(?:green|passing))\b/i;
 const ALL_PASS_RE = /\b(?:all|every)\s+(?:tests?|specs?)\s+pass\b/i;
 const MOD_CLAIM_RE =
   /(?:modif(?:ied|y)|updated?|changed?|edited?|added?\s+to|fixed?\s+in|refactored?|rewrote?|replaced?|removed?\s+(?:from|in)|deleted?\s+(?:from|in))\s+`([a-zA-Z0-9_./~-]+[/][a-zA-Z0-9_./~-]+\.[a-zA-Z]{1,8})`/gi;
@@ -180,7 +209,8 @@ function extractSnapshotRefs(text: string): Array<{ path: string; tag: string }>
 function extractModClaims(text: string): string[] {
   const paths: string[] = [];
   MOD_CLAIM_RE.lastIndex = 0;
-  for (let match = MOD_CLAIM_RE.exec(text); match; match = MOD_CLAIM_RE.exec(text)) paths.push(match[1]);
+  for (let match = MOD_CLAIM_RE.exec(text); match; match = MOD_CLAIM_RE.exec(text))
+    paths.push(match[1]);
   return [...new Set(paths)];
 }
 function claimsTestSuccess(text: string): boolean {
@@ -195,7 +225,8 @@ function checkCitations(state: RequestState, ev: TurnEvidence): Finding[] {
   const failures: Finding[] = [];
   const isChanged = makeClaimMatcher(state.changedFiles, ev.repoRoot, state.cwd);
   // git mode judges every claim; no-git mode judges only the files it watched.
-  const canJudge = (claim: string): boolean => watched === null || watched.has(normalizePath(claim));
+  const canJudge = (claim: string): boolean =>
+    watched === null || watched.has(normalizePath(claim));
   for (const claimed of extractModClaims(assistantText))
     if (canJudge(claimed) && !isChanged(claimed))
       failures.push({
@@ -216,7 +247,9 @@ function checkCitations(state: RequestState, ev: TurnEvidence): Finding[] {
       if (ev.judgedSubagents.has(seen)) continue;
       ev.judgedSubagents.add(seen);
       const manifest = subagent.manifest;
-      const contradicts = extractModClaims(subagent.report).some((claim) => canJudge(claim) && !isChanged(claim));
+      const contradicts = extractModClaims(subagent.report).some(
+        (claim) => canJudge(claim) && !isChanged(claim),
+      );
       if (manifest === null)
         failures.push({
           rule: "subagent_no_changed_files_list",
@@ -286,19 +319,30 @@ function existingDirectory(path: string): string | null {
 function repositoryCandidates(input: ToolInput, cwd: string): string[] {
   const declaredCwd = input.cwd ? existingDirectory(resolvePath(cwd, input.cwd)) : null;
   const inputPath = input.path
-    ? existingDirectory(isAbsolute(input.path) ? input.path : resolvePath(declaredCwd ?? cwd, input.path))
+    ? existingDirectory(
+        isAbsolute(input.path) ? input.path : resolvePath(declaredCwd ?? cwd, input.path),
+      )
     : null;
   const inputPaths =
     input.paths
-      ?.map((path) => existingDirectory(isAbsolute(path) ? path : resolvePath(declaredCwd ?? cwd, path)))
+      ?.map((path) =>
+        existingDirectory(isAbsolute(path) ? path : resolvePath(declaredCwd ?? cwd, path)),
+      )
       .filter((path): path is string => path !== null) ?? [];
   return [
     ...new Set(
-      [declaredCwd, inputPath, ...inputPaths, existingDirectory(cwd)].filter((path): path is string => path !== null),
+      [declaredCwd, inputPath, ...inputPaths, existingDirectory(cwd)].filter(
+        (path): path is string => path !== null,
+      ),
     ),
   ];
 }
-function inlineAdditions(toolName: string, path: string, input: ToolInput, details?: ToolDetails): AddedMap | null {
+function inlineAdditions(
+  toolName: string,
+  path: string,
+  input: ToolInput,
+  details?: ToolDetails,
+): AddedMap | null {
   if (!path) return null;
   if (toolName === "edit") {
     if (details?.diff) {
@@ -314,11 +358,16 @@ function getLastAssistantText(ctx: ExtensionContext): string | null {
   const branch = ctx.sessionManager.getBranch();
   for (let index = branch.length - 1; index >= 0; index--) {
     const entry = branch[index];
-    if (entry.type === "message" && entry.message.role === "assistant") return extractText(entry.message.content);
+    if (entry.type === "message" && entry.message.role === "assistant")
+      return extractText(entry.message.content);
   }
   return null;
 }
-function canSkipUserQuestion(askedUser: boolean, changedCount: number, journalRecovery: string | null): boolean {
+function canSkipUserQuestion(
+  askedUser: boolean,
+  changedCount: number,
+  journalRecovery: string | null,
+): boolean {
   return askedUser && changedCount === 0 && !journalRecovery;
 }
 let unknownStateSequence = 0;
@@ -327,22 +376,36 @@ function unknownState(): string {
 }
 const COMMAND_OUTPUT_LIMIT = 64 * 1024;
 function appendCommandTail(previous: Buffer, chunk: Buffer): Buffer {
-  if (chunk.length >= COMMAND_OUTPUT_LIMIT) return Buffer.from(chunk.subarray(-COMMAND_OUTPUT_LIMIT));
-  return Buffer.concat([previous.subarray(Math.max(0, previous.length + chunk.length - COMMAND_OUTPUT_LIMIT)), chunk]);
+  if (chunk.length >= COMMAND_OUTPUT_LIMIT)
+    return Buffer.from(chunk.subarray(-COMMAND_OUTPUT_LIMIT));
+  return Buffer.concat([
+    previous.subarray(Math.max(0, previous.length + chunk.length - COMMAND_OUTPUT_LIMIT)),
+    chunk,
+  ]);
 }
 function parseGateCommand(command: string): { argv: string[] } | { refusal: string } {
   const text = command.trim();
   if (!text)
-    return { refusal: "gate commands run without a shell as one program with plain arguments; name a program, script, or package script." };
+    return {
+      refusal:
+        "gate commands run without a shell as one program with plain arguments; name a program, script, or package script.",
+    };
 
   const argv = text.split(/\s+/);
   const program = argv[0];
-  const token = program.slice(program.lastIndexOf("/") + 1) === "cd"
-    ? program
-    : argv.find((arg) => /[|&;<>()$`\\"'*~]/.test(arg));
-  const syntax = token ? JSON.stringify(token) : /[\r\n\u2028\u2029]/.test(text) ? "a line break" : null;
+  const token =
+    program.slice(program.lastIndexOf("/") + 1) === "cd"
+      ? program
+      : argv.find((arg) => /[|&;<>()$`\\"'*~]/.test(arg));
+  const syntax = token
+    ? JSON.stringify(token)
+    : /[\r\n\u2028\u2029]/.test(text)
+      ? "a line break"
+      : null;
   if (syntax)
-    return { refusal: `gate commands run without a shell as one program with plain arguments; ${syntax} needs a shell, so put those steps in a script or a package script and name it here.` };
+    return {
+      refusal: `gate commands run without a shell as one program with plain arguments; ${syntax} needs a shell, so put those steps in a script or a package script and name it here.`,
+    };
   return { argv };
 }
 /**
@@ -350,11 +413,22 @@ function parseGateCommand(command: string): { argv: string[] } | { refusal: stri
  * Gate commands run in detached POSIX process groups; a timed-out group is killed and reaped before a decision returns.
  * Output capture is capped at 64 KiB per stream, so verbosity cannot turn a successful exit into failure.
  */
-function runGateCommand(cwd: string, argv: string[]): Promise<{ passed: boolean; stdout: string; output: string }> {
-  const { promise, resolve } = Promise.withResolvers<{ passed: boolean; stdout: string; output: string }>();
+function runGateCommand(
+  cwd: string,
+  argv: string[],
+): Promise<{ passed: boolean; stdout: string; output: string }> {
+  const { promise, resolve } = Promise.withResolvers<{
+    passed: boolean;
+    stdout: string;
+    output: string;
+  }>();
   let child;
   try {
-    child = spawn(argv[0], argv.slice(1), { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    child = spawn(argv[0], argv.slice(1), {
+      cwd,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
   } catch (error) {
     resolve({ passed: false, stdout: "", output: String(error) });
     return promise;
@@ -362,22 +436,37 @@ function runGateCommand(cwd: string, argv: string[]): Promise<{ passed: boolean;
   let stdout: Buffer = Buffer.alloc(0);
   let stderr: Buffer = Buffer.alloc(0);
   let failure: string | null = null;
-  child.stdout.on("data", (chunk: Buffer) => { stdout = appendCommandTail(stdout, chunk); });
-  child.stderr.on("data", (chunk: Buffer) => { stderr = appendCommandTail(stderr, chunk); });
-  child.once("error", (error) => { failure = error.message; });
-  const timer = setTimeout(() => {
-    failure = "command timed out after 15 minutes";
-    if (child.pid)
-      try { process.kill(-child.pid, "SIGKILL"); }
-      catch { child.kill("SIGKILL"); }
-  }, 15 * 60 * 1000);
+  child.stdout.on("data", (chunk: Buffer) => {
+    stdout = appendCommandTail(stdout, chunk);
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr = appendCommandTail(stderr, chunk);
+  });
+  child.once("error", (error) => {
+    failure = error.message;
+  });
+  const timer = setTimeout(
+    () => {
+      failure = "command timed out after 15 minutes";
+      if (child.pid)
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+    },
+    15 * 60 * 1000,
+  );
   child.once("close", (code, signal) => {
     clearTimeout(timer);
     const stdoutText = stdout.toString("utf-8");
     resolve({
       passed: code === 0 && failure === null,
       stdout: stdoutText,
-      output: `${stdoutText}${stderr.toString("utf-8")}`.trim() || failure || `command exited with ${signal ?? code}`,
+      output:
+        `${stdoutText}${stderr.toString("utf-8")}`.trim() ||
+        failure ||
+        `command exited with ${signal ?? code}`,
     });
   });
   return promise;
@@ -424,7 +513,11 @@ function complexityOutput(output: string): string | null {
   }
   return text.split("\n").slice(-20).join("\n");
 }
-async function runComplexityGate(cwd: string, command: string, changedFiles: Set<string>): Promise<Finding | null> {
+async function runComplexityGate(
+  cwd: string,
+  command: string,
+  changedFiles: Set<string>,
+): Promise<Finding | null> {
   if (!changedFiles.size) return null;
   const parsed = parseGateCommand(command);
   if ("refusal" in parsed)
@@ -444,10 +537,10 @@ async function runComplexityGate(cwd: string, command: string, changedFiles: Set
     };
   return detail
     ? {
-      rule: "complexity_check_failed",
-      severity: "warn",
-      detail: `complexity linter reported findings for changed files:\n   ${detail.replace(/\n/g, "\n   ")}`,
-    }
+        rule: "complexity_check_failed",
+        severity: "warn",
+        detail: `complexity linter reported findings for changed files:\n   ${detail.replace(/\n/g, "\n   ")}`,
+      }
     : null;
 }
 function runCommitGate(cwd: string): Finding | null {
@@ -469,13 +562,14 @@ function runCommitGate(cwd: string): Finding | null {
   }
   return dirty
     ? {
-      rule: "uncommitted_changes",
-      detail: `the working tree still carries uncommitted changes to tracked files. commit this unit of work before yielding (one logical change = one commit).\n   ${dirty.split("\n").slice(0, 20).join("\n   ")}`,
-    }
+        rule: "uncommitted_changes",
+        detail: `the working tree still carries uncommitted changes to tracked files. commit this unit of work before yielding (one logical change = one commit).\n   ${dirty.split("\n").slice(0, 20).join("\n   ")}`,
+      }
     : null;
 }
 function formatFailures(failures: Finding[]): string {
-  const name = (rule: string) => (Object.hasOwn(RULE_FAMILY, rule) ? `${RULE_FAMILY[rule]}/${rule}` : rule);
+  const name = (rule: string) =>
+    Object.hasOwn(RULE_FAMILY, rule) ? `${RULE_FAMILY[rule]}/${rule}` : rule;
   return `[GATE CHECKER — deterministic post-turn gate]\n\nthe following machine-checked gates failed:\n\n${failures.map((failure, index) => `${index + 1}. ${name(failure.rule)}\n   ${failure.detail}`).join("\n\n")}\n\nthese are deterministic checks, not model judgment. fix each failure before yielding. do not repeat the same response.`;
 }
 const GATE_NUDGE = [
@@ -500,7 +594,8 @@ const GATE_NUDGE = [
  */
 export default function gateChecker(pi: ExtensionAPI): void {
   // ui, ledger, config and diagnostic-entry failures go to the omp log: they never interrupt a gate transition.
-  const logFailure = (what: string, error: unknown): void => pi.logger.warn(`gate-checker: ${what}`, { error: String(error) });
+  const logFailure = (what: string, error: unknown): void =>
+    pi.logger.warn(`gate-checker: ${what}`, { error: String(error) });
   let evidence = freshEvidence();
   const treeStateKey = (cwd: string): string => {
     const { baselineSha, preTouch } = evidence;
@@ -524,10 +619,16 @@ export default function gateChecker(pi: ExtensionAPI): void {
             ...list(["ls-files", "-o", "--exclude-standard", "-z"]),
           ]),
         ].sort();
-        const files = paths.filter((path) => statSync(resolvePath(cwd, path), { throwIfNoEntry: false })?.isFile());
-        const hashes = files.length ? git(["hash-object", "--stdin-paths"], files.join("\n")).trim().split("\n") : [];
+        const files = paths.filter((path) =>
+          statSync(resolvePath(cwd, path), { throwIfNoEntry: false })?.isFile(),
+        );
+        const hashes = files.length
+          ? git(["hash-object", "--stdin-paths"], files.join("\n")).trim().split("\n")
+          : [];
         const hashOf = new Map(files.map((path, index) => [path, hashes[index]]));
-        return hashContent(paths.map((path) => `${path}:${hashOf.get(path) ?? "absent"}`).join("\n"));
+        return hashContent(
+          paths.map((path) => `${path}:${hashOf.get(path) ?? "absent"}`).join("\n"),
+        );
       } catch (error) {
         if (!evidence.fingerprintFailureLogged) {
           evidence.fingerprintFailureLogged = true;
@@ -538,7 +639,10 @@ export default function gateChecker(pi: ExtensionAPI): void {
     }
     const parts = [...preTouch.keys()]
       .sort()
-      .map((path) => `${path}:${hashContent(readSnapshot(isAbsolute(path) ? path : resolvePath(cwd, path)) ?? "")}`);
+      .map(
+        (path) =>
+          `${path}:${hashContent(readSnapshot(isAbsolute(path) ? path : resolvePath(cwd, path)) ?? "")}`,
+      );
     return parts.length ? hashContent(parts.join("\n")) : unknownState();
   };
   let continuationCount = 0;
@@ -549,7 +653,10 @@ export default function gateChecker(pi: ExtensionAPI): void {
     config = loadConfig();
   } catch (error) {
     configUnreadable = true;
-    logFailure(`config ${configPath()} could not be read; using the environment or default level`, error);
+    logFailure(
+      `config ${configPath()} could not be read; using the environment or default level`,
+      error,
+    );
     config = environmentConfig();
   }
   let records: ReplayRecord[] = [];
@@ -583,7 +690,10 @@ export default function gateChecker(pi: ExtensionAPI): void {
   };
   let journalRecovery: string | null = null;
   const commitRoutingEnabled = existsSync(
-    resolvePath(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"), "skills/git-commit/SKILL.md"),
+    resolvePath(
+      process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"),
+      "skills/git-commit/SKILL.md",
+    ),
   );
   /**
    * @cc [label:product] gate.ledger-envelope
@@ -611,7 +721,11 @@ export default function gateChecker(pi: ExtensionAPI): void {
       logFailure("status update failed", error);
     }
   };
-  const notify = (context: ExtensionContext, message: string, level: "info" | "warning" | "error"): void => {
+  const notify = (
+    context: ExtensionContext,
+    message: string,
+    level: "info" | "warning" | "error",
+  ): void => {
     try {
       context.ui.notify(message, level);
     } catch (error) {
@@ -705,7 +819,9 @@ export default function gateChecker(pi: ExtensionAPI): void {
     }
   };
   const policyFingerprint = (verifyCommand: string | null, verifyError: string | null): string =>
-    hashContent(`${config.level}\n${verifyError === null ? (verifyCommand ?? "") : "\0unresolved"}\n${config.complexityCmd ?? ""}`);
+    hashContent(
+      `${config.level}\n${verifyError === null ? (verifyCommand ?? "") : "\0unresolved"}\n${config.complexityCmd ?? ""}`,
+    );
   const appendJournal = (kind: string, fields: JournalFields = {}): void => {
     if (!requestId) return;
     try {
@@ -801,25 +917,40 @@ export default function gateChecker(pi: ExtensionAPI): void {
       logFailure("the session repository could not be resolved", error);
     }
     const finishRestore = (): string | null | undefined => {
-      mutationLease.releaseStaleSession(priorRoot ?? cwdRoot ?? null, context.sessionManager.getSessionFile(), "journal_restore_stale");
+      mutationLease.releaseStaleSession(
+        priorRoot ?? cwdRoot ?? null,
+        context.sessionManager.getSessionFile(),
+        "journal_restore_stale",
+      );
       return cwdRoot;
     };
     const state = journalfrombranch(context.sessionManager.getBranch());
     if (state.status !== "active") {
       if (state.status === "recovery_required" && state.baseline_sha !== null)
         removeRequestBlobs(state.repo_root, state.request_id);
-      forgetRequest(state.status === "recovery_required" ? (state.reason ?? "gate journal recovery required") : null);
+      forgetRequest(
+        state.status === "recovery_required"
+          ? (state.reason ?? "gate journal recovery required")
+          : null,
+      );
       if (journalRecovery) setStatus(context, "⚠ gate journal recovery required");
       return finishRestore();
     }
     let snapshots: unknown = null;
     if (state.repo_root && state.request_id && !unrestorable)
       try {
-        snapshots = getbaselineblob(state.repo_root, state.request_id, state.baseline_snapshots_hash);
+        snapshots = getbaselineblob(
+          state.repo_root,
+          state.request_id,
+          state.baseline_snapshots_hash,
+        );
       } catch (error) {
         unrestorable = `the restored request baseline could not be read: ${String(error)}`;
       }
-    const sameRequest = priorSessionId === sessionId && requestId === state.request_id && evidence.repoRoot === state.repo_root;
+    const sameRequest =
+      priorSessionId === sessionId &&
+      requestId === state.request_id &&
+      evidence.repoRoot === state.repo_root;
     // A resumed request may have bound a repository other than the session cwd.
     const verify = sameRequest
       ? { command: evidence.verifyCommand, error: evidence.verifyError }
@@ -828,11 +959,16 @@ export default function gateChecker(pi: ExtensionAPI): void {
       unrestorable ||
       (cwdRoot && cwdRoot !== state.repo_root) ||
       state.baseline_sha === null ||
-      snapshots === null || typeof snapshots !== "object" || Array.isArray(snapshots) ||
+      snapshots === null ||
+      typeof snapshots !== "object" ||
+      Array.isArray(snapshots) ||
       state.policy_fingerprint !== policyFingerprint(verify.command, verify.error)
     ) {
       if (state.baseline_sha !== null) removeRequestBlobs(state.repo_root, state.request_id);
-      forgetRequest(unrestorable ?? "the restored request lacks complete adjudication evidence; start a fresh request");
+      forgetRequest(
+        unrestorable ??
+          "the restored request lacks complete adjudication evidence; start a fresh request",
+      );
       setStatus(context, "⚠ stale gate journal closed");
       return finishRestore();
     }
@@ -841,7 +977,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
     continuationCount = state.continuation;
     lastBlockingKey = state.failure_hash;
     if (!sameRequest) evidence = freshEvidence();
-    for (const { path, error } of state.unreadable_snapshots) evidence.preTouch.set(path, { error });
+    for (const { path, error } of state.unreadable_snapshots)
+      evidence.preTouch.set(path, { error });
     evidence.wroteFiles ||= evidence.preTouch.size > 0;
     evidence.baselineSha = state.baseline_sha;
     evidence.baselineSnapshots = snapshots;
@@ -876,7 +1013,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
     if (configUnreadable) bits.push("⚠ config unreadable");
     if (!policy.enabled) return bits.join(" · ");
     if (policy.verify !== "off" && verifyCommand) bits.push(`verify: ${verifyCommand}`);
-    if (policy.complexity !== "off" && config.complexityCmd) bits.push(`complexity: ${config.complexityCmd}`);
+    if (policy.complexity !== "off" && config.complexityCmd)
+      bits.push(`complexity: ${config.complexityCmd}`);
     if (policy.commit === "block" && !unprovenFamilies.has("commit")) bits.push("commit required");
     return bits.join(" · ");
   };
@@ -890,7 +1028,9 @@ export default function gateChecker(pi: ExtensionAPI): void {
     }
   };
   const levelDescription = (verifyCommand: string | null): string => {
-    const pending = unprovenFamilies.size ? `\n  blocks only after replay: ${[...unprovenFamilies].join(", ")}` : "";
+    const pending = unprovenFamilies.size
+      ? `\n  blocks only after replay: ${[...unprovenFamilies].join(", ")}`
+      : "";
     return `${describeLevel(config.level, verifyCommand, config.complexityCmd)}${pending}\nsource: ${configPath()}`;
   };
   const applyLevel = (level: GateConfig["level"], context: ExtensionContext): void => {
@@ -953,10 +1093,15 @@ export default function gateChecker(pi: ExtensionAPI): void {
       setStatus(context, armingStatus(requestId ? evidence.verifyCommand : selected));
     } catch (error) {
       logFailure("/gates verify could not read or update the repository's verify command", error);
-      notify(context, `/gates verify could not read or update the repository's verify command: ${String(error)}`, "error");
+      notify(
+        context,
+        `/gates verify could not read or update the repository's verify command: ${String(error)}`,
+        "error",
+      );
     }
   };
-  const gatesUsage = "usage: /gates [status] | enable lo|med|hi | disable | verify [<command>|off] | lease [status|on|off]";
+  const gatesUsage =
+    "usage: /gates [status] | enable lo|med|hi | disable | verify [<command>|off] | lease [status|on|off]";
   const gatesSubcommands: Record<string, string> = {
     status: "show the active level",
     enable: "set the level: lo, med, or hi",
@@ -965,7 +1110,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
     lease: "show or change this session's mutation lease",
   };
   pi.registerCommand("gates", {
-    description: "show the gate level, or: enable lo|med|hi, disable, verify [<command>|off], lease [status|on|off]",
+    description:
+      "show the gate level, or: enable lo|med|hi, disable, verify [<command>|off], lease [status|on|off]",
     getArgumentCompletions: (prefix: string) => {
       const space = prefix.indexOf(" ");
       if (space === -1) {
@@ -975,10 +1121,18 @@ export default function gateChecker(pi: ExtensionAPI): void {
         return matches.length ? matches : null;
       }
       const subcommand = prefix.slice(0, space).toLowerCase();
-      const options = subcommand === "enable" ? LEVELS.filter((level) => level !== "off")
-        : subcommand === "lease" ? ["status", "on", "off"] : [];
-      const typed = prefix.slice(space + 1).trim().toLowerCase();
-      const matches = options.filter((option) => option.startsWith(typed))
+      const options =
+        subcommand === "enable"
+          ? LEVELS.filter((level) => level !== "off")
+          : subcommand === "lease"
+            ? ["status", "on", "off"]
+            : [];
+      const typed = prefix
+        .slice(space + 1)
+        .trim()
+        .toLowerCase();
+      const matches = options
+        .filter((option) => option.startsWith(typed))
         .map((option) => ({ value: `${subcommand} ${option}`, label: option }));
       return matches.length ? matches : null;
     },
@@ -1015,29 +1169,41 @@ export default function gateChecker(pi: ExtensionAPI): void {
   const frustrationSchema = pi.zod.object({
     agent_id: pi.zod.string().describe('your assigned id (e.g. "main" or the subagent id)'),
     primary_goal: pi.zod.string().describe("the goal you were assigned for this request"),
-    complaint: pi.zod.string().describe('what went wrong or what blocked you; use "none" with type "none"'),
+    complaint: pi.zod
+      .string()
+      .describe('what went wrong or what blocked you; use "none" with type "none"'),
     type: pi.zod
       .string()
-      .describe(`one of ${FIXED_TYPES.join(", ")}, or a type from the repo's .omp/gates-frustrations.json`),
-    severity: pi.zod.string().describe(`one of ${FIXED_SEVERITIES.join(", ")}; type "none" requires low`),
-    evidence: pi.zod.array(
-      pi.zod.union([
-        pi.zod.object({ kind: pi.zod.literal("gate"), event_id: pi.zod.string(), rule: pi.zod.string() }),
-        pi.zod.object({
-          kind: pi.zod.literal("snapshot"),
-          path: pi.zod.string(),
-          line: pi.zod.number(),
-          digest: pi.zod.string(),
-          claim: pi.zod.string(),
-        }),
-        pi.zod.object({
-          kind: pi.zod.literal("command"),
-          command: pi.zod.string(),
-          exit_code: pi.zod.number(),
-          output: pi.zod.string(),
-        }),
-      ]),
-    ).min(1),
+      .describe(
+        `one of ${FIXED_TYPES.join(", ")}, or a type from the repo's .omp/gates-frustrations.json`,
+      ),
+    severity: pi.zod
+      .string()
+      .describe(`one of ${FIXED_SEVERITIES.join(", ")}; type "none" requires low`),
+    evidence: pi.zod
+      .array(
+        pi.zod.union([
+          pi.zod.object({
+            kind: pi.zod.literal("gate"),
+            event_id: pi.zod.string(),
+            rule: pi.zod.string(),
+          }),
+          pi.zod.object({
+            kind: pi.zod.literal("snapshot"),
+            path: pi.zod.string(),
+            line: pi.zod.number(),
+            digest: pi.zod.string(),
+            claim: pi.zod.string(),
+          }),
+          pi.zod.object({
+            kind: pi.zod.literal("command"),
+            command: pi.zod.string(),
+            exit_code: pi.zod.number(),
+            output: pi.zod.string(),
+          }),
+        ]),
+      )
+      .min(1),
   });
   pi.registerTool({
     name: "record_frustration",
@@ -1054,12 +1220,27 @@ export default function gateChecker(pi: ExtensionAPI): void {
         sessionFile: context.sessionManager.getSessionFile(),
         sessionId: rememberSessionId(context),
       });
-      if (!result.ok) return { isError: true, content: [{ type: "text", text: `validation error: ${result.error}` }] };
+      if (!result.ok)
+        return {
+          isError: true,
+          content: [{ type: "text", text: `validation error: ${result.error}` }],
+        };
       const appended = appendFrustration(result.record, undefined, { repoRoot: taxonomyRoot });
-      if (!appended.ok) return { isError: true, content: [{ type: "text", text: `append error: ${appended.error}` }] };
+      if (!appended.ok)
+        return {
+          isError: true,
+          content: [{ type: "text", text: `append error: ${appended.error}` }],
+        };
       if (params.type === "none" && (evidence.hadtoolerror || evidence.hadblockingfailure))
         record("clean_under_errors", { agent_id: params.agent_id });
-      return { content: [{ type: "text", text: `recorded frustration for ${params.agent_id}: ${params.complaint}` }] };
+      return {
+        content: [
+          {
+            type: "text",
+            text: `recorded frustration for ${params.agent_id}: ${params.complaint}`,
+          },
+        ],
+      };
     },
   });
 
@@ -1140,7 +1321,11 @@ export default function gateChecker(pi: ExtensionAPI): void {
     };
   };
 
-  const collectDeliveryFailures = async (context: ExtensionContext, state: RequestState, failures: Finding[]): Promise<void> => {
+  const collectDeliveryFailures = async (
+    context: ExtensionContext,
+    state: RequestState,
+    failures: Finding[],
+  ): Promise<void> => {
     const evaluatedRequestId = requestId;
     evidence.verifyPassed = false;
     let conditions: RegExp[] | undefined;
@@ -1173,7 +1358,9 @@ export default function gateChecker(pi: ExtensionAPI): void {
     const hasChanges = state.changedCount > 0;
 
     const { verifyCommand, verifyError } = evidence;
-    const verifyDue = hasChanges || claimsTestSuccess(state.assistantText) ||
+    const verifyDue =
+      hasChanges ||
+      claimsTestSuccess(state.assistantText) ||
       evidence.subagents.some(({ report }) => claimsTestSuccess(report));
     if (evaluatedRequestId && policy.verify !== "off" && verifyDue && verifyError !== null) {
       failures.push({
@@ -1203,7 +1390,11 @@ export default function gateChecker(pi: ExtensionAPI): void {
         if (failure) failures.push(failure);
         const outcome = receipt.passed ? "passed" : "failed";
         appendJournal("verify", { ...receipt, outcome });
-        record("gate_eval", { ...receipt, outcome, rules: [receipt.passed ? "verify_command_passed" : "verify_command_failed"] });
+        record("gate_eval", {
+          ...receipt,
+          outcome,
+          rules: [receipt.passed ? "verify_command_passed" : "verify_command_failed"],
+        });
       } else {
         evidence.verifyPassed = true;
       }
@@ -1217,7 +1408,11 @@ export default function gateChecker(pi: ExtensionAPI): void {
     if (hasChanges) {
       if (policy.complexity !== "off" && config.complexityCmd) {
         setStatus(context, `running complexity: ${config.complexityCmd}`);
-        const failure = await runComplexityGate(state.gitCwd, config.complexityCmd, state.changedFiles);
+        const failure = await runComplexityGate(
+          state.gitCwd,
+          config.complexityCmd,
+          state.changedFiles,
+        );
         if (requestId !== evaluatedRequestId) return;
         if (evidence.verifyPassed)
           evidence.verifyPassed = verifyCache?.key === treeStateKey(state.gitCwd);
@@ -1229,7 +1424,10 @@ export default function gateChecker(pi: ExtensionAPI): void {
       }
     }
 
-    failures.push(...checkCitations(state, evidence), ...checkAddedLines(state.added, state.markers));
+    failures.push(
+      ...checkCitations(state, evidence),
+      ...checkAddedLines(state.added, state.markers),
+    );
   };
 
   const settleRequest = (
@@ -1239,7 +1437,11 @@ export default function gateChecker(pi: ExtensionAPI): void {
   ): Continuation | void => {
     const settlement = settle(failures, policy, records, currentRuleHashes);
     const { blocking, unsettled: warnings } = settlement;
-    const options = { hasGit: state.hasGit, continuationCount, maxContinuations: MAX_CONTINUATIONS };
+    const options = {
+      hasGit: state.hasGit,
+      continuationCount,
+      maxContinuations: MAX_CONTINUATIONS,
+    };
 
     if (warnings.length) {
       record("gate_eval", {
@@ -1250,21 +1452,32 @@ export default function gateChecker(pi: ExtensionAPI): void {
         hasGit: state.hasGit,
         cwd: state.cwd,
       });
-      notify(context, `gate checker: ${warnings.length} warning(s) — ${warnings.map((failure) => failure.rule).join(", ")}`, "info");
+      notify(
+        context,
+        `gate checker: ${warnings.length} warning(s) — ${warnings.map((failure) => failure.rule).join(", ")}`,
+        "info",
+      );
     }
 
     const blockingKey = blocking.length
       ? hashContent(
-        blocking
-          .map((failure) => `${failure.rule}::${failure.detail}`)
-          .sort()
-          .join("\n"),
-      )
+          blocking
+            .map((failure) => `${failure.rule}::${failure.detail}`)
+            .sort()
+            .join("\n"),
+        )
       : null;
     if (blockingKey && continuationCount > 0 && blockingKey === lastBlockingKey) {
       const rules = [...new Set(blocking.map((failure) => failure.rule))].join(", ");
-      notify(context, `gate checker: ${blocking.length} failure(s) unchanged after a retry — releasing. rules: ${rules}`, "warning");
-      setStatus(context, statusText(release(settlement), { ...options, releaseReason: "stalemate" }));
+      notify(
+        context,
+        `gate checker: ${blocking.length} failure(s) unchanged after a retry — releasing. rules: ${rules}`,
+        "warning",
+      );
+      setStatus(
+        context,
+        statusText(release(settlement), { ...options, releaseReason: "stalemate" }),
+      );
       record("chain_end", {
         outcome: "released_with_failures",
         release_reason: "stalemate",
@@ -1313,7 +1526,14 @@ export default function gateChecker(pi: ExtensionAPI): void {
         `gate checker: ${blocking.length} unresolved failure(s) after ${continuationCount} continuations — review manually`,
         "warning",
       );
-      setStatus(context, statusText(release(settlement), { ...options, continuationCount, releaseReason: "continuation_cap" }));
+      setStatus(
+        context,
+        statusText(release(settlement), {
+          ...options,
+          continuationCount,
+          releaseReason: "continuation_cap",
+        }),
+      );
       record("chain_end", {
         outcome: "released_with_failures",
         release_reason: "continuation_cap",
@@ -1387,7 +1607,11 @@ export default function gateChecker(pi: ExtensionAPI): void {
   pi.on("session_start", (event, context) => {
     if (!parseEvent(eventSchema, event)) return;
     const cwdRoot = restoreJournal(context);
-    const verifyCommand = requestId ? evidence.verifyCommand : policy.enabled ? verifyForRoot(cwdRoot ?? null).command : null;
+    const verifyCommand = requestId
+      ? evidence.verifyCommand
+      : policy.enabled
+        ? verifyForRoot(cwdRoot ?? null).command
+        : null;
     let status = armingStatus(verifyCommand);
     if (requestId) status = `${status} · resumed`;
     else if (policy.enabled && cwdRoot === null) status = `${status} · low: no git`;
@@ -1420,7 +1644,14 @@ export default function gateChecker(pi: ExtensionAPI): void {
    */
   pi.on("input", (event, context) => {
     const parsed = parseEvent(inputSchema, event);
-    if (!parsed || !requestId || continuationCount === 0 || !context.isIdle() || parsed.text.trimStart().startsWith("/")) return;
+    if (
+      !parsed ||
+      !requestId ||
+      continuationCount === 0 ||
+      !context.isIdle() ||
+      parsed.text.trimStart().startsWith("/")
+    )
+      return;
     terminalJournal("superseded");
   });
   pi.on("agent_start", (event, context) => {
@@ -1461,7 +1692,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
    * until: omp can send instructions to child agents only.
    */
   pi.on("before_agent_start", ({ systemPrompt }, context) => {
-    if (policy.enabled && context.agent?.kind === "sub") return { systemPrompt: [...systemPrompt, GATE_NUDGE] };
+    if (policy.enabled && context.agent?.kind === "sub")
+      return { systemPrompt: [...systemPrompt, GATE_NUDGE] };
   });
   pi.on("tool_call", async (event, context) => {
     const parsed = parseEvent(toolCallSchema, event);
@@ -1472,10 +1704,16 @@ export default function gateChecker(pi: ExtensionAPI): void {
     reportRepositoryLimit(parsed.input, context);
     if (parsed.toolName === "ask") evidence.askedUser = true;
     if ((parsed.toolName === "write" || parsed.toolName === "edit") && parsed.input.path) {
-      const declaredCwd = parsed.input.cwd ? resolvePath(context.cwd, parsed.input.cwd) : context.cwd;
-      const abs = isAbsolute(parsed.input.path) ? parsed.input.path : resolvePath(declaredCwd, parsed.input.path);
+      const declaredCwd = parsed.input.cwd
+        ? resolvePath(context.cwd, parsed.input.cwd)
+        : context.cwd;
+      const abs = isAbsolute(parsed.input.path)
+        ? parsed.input.path
+        : resolvePath(declaredCwd, parsed.input.path);
       const outside = evidence.repoRoot !== null && !isInside(evidence.repoRoot, abs);
-      const evidencePath = isInside(context.cwd, abs) ? normalizePath(relative(context.cwd, abs)) : abs;
+      const evidencePath = isInside(context.cwd, abs)
+        ? normalizePath(relative(context.cwd, abs))
+        : abs;
       if ((evidence.baselineSha === null || outside) && !evidence.preTouch.has(evidencePath)) {
         try {
           evidence.preTouch.set(evidencePath, readSnapshot(abs));
@@ -1492,7 +1730,8 @@ export default function gateChecker(pi: ExtensionAPI): void {
     if (parsed.toolName === "bash" && commitRoutingEnabled && rawCommitIn(parsed.input.command))
       return {
         block: true,
-        reason: "raw git commit bypasses the git-commit skill. commit through the eval `commit` namespace instead: `d = await commit.draft()`, then `await d.commit('<type(scope): message>')`.",
+        reason:
+          "raw git commit bypasses the git-commit skill. commit through the eval `commit` namespace instead: `d = await commit.draft()`, then `await d.commit('<type(scope): message>')`.",
       };
     const leaseBlock = await mutationLease.onToolCall(parsed, context);
     if (leaseBlock) return { block: true, reason: leaseBlock };
@@ -1502,8 +1741,13 @@ export default function gateChecker(pi: ExtensionAPI): void {
     if (!parsed) return;
     if (parsed.isError) evidence.hadtoolerror = true;
     if (parsed.toolName === "read" || parsed.toolName === "edit")
-      for (const ref of extractSnapshotRefs(extractText(parsed.content))) evidence.snapshotTags.add(ref.tag);
-    if (policy.inline && (parsed.toolName === "write" || parsed.toolName === "edit") && !parsed.isError) {
+      for (const ref of extractSnapshotRefs(extractText(parsed.content)))
+        evidence.snapshotTags.add(ref.tag);
+    if (
+      policy.inline &&
+      (parsed.toolName === "write" || parsed.toolName === "edit") &&
+      !parsed.isError
+    ) {
       const path = parsed.input.path ?? "";
       const inline = inlineAdditions(parsed.toolName, path, parsed.input, parsed.details);
       if (inline) {
@@ -1521,7 +1765,12 @@ export default function gateChecker(pi: ExtensionAPI): void {
         if (fresh.length) {
           for (const hit of fresh) {
             evidence.flaggedInline.add(hit.detail);
-            record("inline_flag", { rule: hit.rule, path, detail: hit.detail, tool: parsed.toolName });
+            record("inline_flag", {
+              rule: hit.rule,
+              path,
+              detail: hit.detail,
+              tool: parsed.toolName,
+            });
           }
           // append to the host's own content so non-text blocks such as images survive the notice.
           return {
@@ -1548,12 +1797,18 @@ export default function gateChecker(pi: ExtensionAPI): void {
     const parsed = parseEvent(eventSchema, event);
     if (!parsed) return;
     const id = rememberSessionId(context);
-    const completion = await completionDecision(context).catch((error) => logFailure("completion decision failed", error));
+    const completion = await completionDecision(context).catch((error) =>
+      logFailure("completion decision failed", error),
+    );
     if (completion || id === null) return completion;
     const stopContext = { cwd: context.cwd, sessionId: id };
     return (
-      (await questionnaireStop(parsed, stopContext).catch((error) => logFailure("questionnaire stop decision failed", error))) ??
-      (await omnipotenceStop(parsed, stopContext).catch((error) => logFailure("omnipotence stop decision failed", error)))
+      (await questionnaireStop(parsed, stopContext).catch((error) =>
+        logFailure("questionnaire stop decision failed", error),
+      )) ??
+      (await omnipotenceStop(parsed, stopContext).catch((error) =>
+        logFailure("omnipotence stop decision failed", error),
+      ))
     );
   });
 }

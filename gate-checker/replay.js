@@ -20,16 +20,23 @@ function replayDir() {
 }
 
 /** @returns {Unknown} */
-function unknown(reason) { return { state: "unknown", reason }; }
+function unknown(reason) {
+  return { state: "unknown", reason };
+}
 
 function transcriptLines(path) {
-  try { return readFileSync(path, "utf8").split("\n"); }
-  catch (error) { return unknown(String(error)); }
+  try {
+    return readFileSync(path, "utf8").split("\n");
+  } catch (error) {
+    return unknown(String(error));
+  }
 }
 
 function messageText(content) {
-  return content.filter((item) => item?.type === "text" && typeof item.text === "string")
-    .map((item) => item.text).join("\n");
+  return content
+    .filter((item) => item?.type === "text" && typeof item.text === "string")
+    .map((item) => item.text)
+    .join("\n");
 }
 
 /**
@@ -62,25 +69,42 @@ export function readTrace(c, transcripts) {
     const message = entry.type === "message" ? entry.message : null;
     const content = message?.content;
     if (line === c.line) {
-      if (message?.role !== "assistant" || !Array.isArray(content) ||
-        !content.some((item) => item?.type === "toolCall" || (item?.type === "text" && typeof item.text === "string")))
+      if (
+        message?.role !== "assistant" ||
+        !Array.isArray(content) ||
+        !content.some(
+          (item) =>
+            item?.type === "toolCall" || (item?.type === "text" && typeof item.text === "string"),
+        )
+      )
         return unknown("case line is not an assistant tool call or text");
       finalText = messageText(content);
     }
     if (message?.role === "user") {
-      if (typeof content === "string") return { prompt: content, events: events.reverse(), finalText };
+      if (typeof content === "string")
+        return { prompt: content, events: events.reverse(), finalText };
       if (!Array.isArray(content)) return unknown(`invalid user message at line ${line}`);
       return { prompt: messageText(content), events: events.reverse(), finalText };
     }
-    if (message?.role === "toolResult" && message.isError === true && typeof message.toolCallId === "string")
+    if (
+      message?.role === "toolResult" &&
+      message.isError === true &&
+      typeof message.toolCallId === "string"
+    )
       errors.add(message.toolCallId);
     if (message?.role !== "assistant") continue;
     if (!Array.isArray(content)) return unknown(`invalid assistant message at line ${line}`);
     for (let i = content.length - 1; i >= 0; i--) {
       const call = content[i];
       if (call?.type !== "toolCall") continue;
-      if (!nonempty(call.name) || !isRecord(call.arguments)) return unknown(`invalid tool call at line ${line}`);
-      events.push({ line, toolName: call.name, input: call.arguments, isError: errors.has(call.id) });
+      if (!nonempty(call.name) || !isRecord(call.arguments))
+        return unknown(`invalid tool call at line ${line}`);
+      events.push({
+        line,
+        toolName: call.name,
+        input: call.arguments,
+        isError: errors.has(call.id),
+      });
     }
   }
   return unknown("no user message starts the request");
@@ -98,12 +122,19 @@ function judgeCalls(trace, c, toolName, judge) {
   for (let i = trace.events.length - 1; i >= 0; i--) {
     const event = trace.events[i];
     if (event.line !== c.line) break;
-    if (event.toolName !== toolName && !(toolName === "ncm" && event.toolName === "write" && event.input.path === "xd://ncm")) continue;
+    if (
+      event.toolName !== toolName &&
+      !(toolName === "ncm" && event.toolName === "write" && event.input.path === "xd://ncm")
+    )
+      continue;
     let input = event.input;
     let verdict;
     if (event.toolName === "write") {
-      try { input = JSON.parse(input.content); }
-      catch { verdict = unknown("xd://ncm content is not valid JSON"); }
+      try {
+        input = JSON.parse(input.content);
+      } catch {
+        verdict = unknown("xd://ncm content is not valid JSON");
+      }
     }
     verdict ??= judge(input);
     if (verdict === "catch") return verdict;
@@ -121,15 +152,28 @@ function judgeCalls(trace, c, toolName, judge) {
  * @type {Map<string, (hash: string) => Promise<ReplayPredicate>>}
  */
 const predicates = new Map([
-  ["raw_commit", async (hash) => {
-    const { rawCommitIn } = await import(`./predicates.js?replay=${hash}`);
-    return (trace, c) => judgeCalls(trace, c, "bash", ({ command }) =>
-      typeof command !== "string" ? unknown("bash call lacks a command") : rawCommitIn(command) ? "catch" : "allow");
-  }],
-  ["ncm_admit", async (hash) => {
-    const { admit } = await import(`../n-code-mode/ncm.ts?replay=${hash}`);
-    return (trace, c) => judgeCalls(trace, c, "ncm", (input) => admit(input).ok ? "allow" : "catch");
-  }],
+  [
+    "raw_commit",
+    async (hash) => {
+      const { rawCommitIn } = await import(`./predicates.js?replay=${hash}`);
+      return (trace, c) =>
+        judgeCalls(trace, c, "bash", ({ command }) =>
+          typeof command !== "string"
+            ? unknown("bash call lacks a command")
+            : rawCommitIn(command)
+              ? "catch"
+              : "allow",
+        );
+    },
+  ],
+  [
+    "ncm_admit",
+    async (hash) => {
+      const { admit } = await import(`../n-code-mode/ncm.ts?replay=${hash}`);
+      return (trace, c) =>
+        judgeCalls(trace, c, "ncm", (input) => (admit(input).ok ? "allow" : "catch"));
+    },
+  ],
 ]);
 
 /**
@@ -143,7 +187,14 @@ const predicates = new Map([
  */
 export function runCases(predicate, cases, read = readTrace) {
   /** @type {ReplayReport} */
-  const report = { rule: cases[0]?.rule ?? "", caught: 0, allowed: 0, missed: [], wronglyBlocked: [], unevaluable: [] };
+  const report = {
+    rule: cases[0]?.rule ?? "",
+    caught: 0,
+    allowed: 0,
+    missed: [],
+    wronglyBlocked: [],
+    unevaluable: [],
+  };
   /** @type {TranscriptCache} */
   const transcripts = new Map();
   for (const c of cases) {
@@ -168,21 +219,34 @@ export function runCases(predicate, cases, read = readTrace) {
  */
 export function readRecords(path = join(replayDir(), "records.json")) {
   let raw;
-  try { raw = readFileSync(path, "utf8"); }
-  catch (error) {
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch (error) {
     if (error.code === "ENOENT") return [];
     throw error;
   }
   const records = JSON.parse(raw);
-  if (!Array.isArray(records) || records.some((record) => !isRecord(record) || !nonempty(record.rule) ||
-    typeof record.ruleHash !== "string" || !/^[a-f0-9]{64}$/.test(record.ruleHash) || !nonempty(record.at) ||
-    !Number.isSafeInteger(record.caught) || record.caught < 0))
+  if (
+    !Array.isArray(records) ||
+    records.some(
+      (record) =>
+        !isRecord(record) ||
+        !nonempty(record.rule) ||
+        typeof record.ruleHash !== "string" ||
+        !/^[a-f0-9]{64}$/.test(record.ruleHash) ||
+        !nonempty(record.at) ||
+        !Number.isSafeInteger(record.caught) ||
+        record.caught < 0,
+    )
+  )
     throw new Error(`${path}: invalid replay records`);
   return records;
 }
 
 function sourceHash(file) {
-  return createHash("sha256").update(readFileSync(new URL(file, import.meta.url))).digest("hex");
+  return createHash("sha256")
+    .update(readFileSync(new URL(file, import.meta.url)))
+    .digest("hex");
 }
 
 /**
@@ -213,8 +277,13 @@ function readCases(rule, path) {
   for (let i = 0; i < lines.length; i++) {
     if (i === lines.length - 1 && lines[i] === "") continue;
     const c = parseJsonObject(lines[i]);
-    if (c?.rule !== rule || !nonempty(c.transcript) || !Number.isSafeInteger(c.line) || c.line < 1 ||
-      (c.expect !== "catch" && c.expect !== "allow"))
+    if (
+      c?.rule !== rule ||
+      !nonempty(c.transcript) ||
+      !Number.isSafeInteger(c.line) ||
+      c.line < 1 ||
+      (c.expect !== "catch" && c.expect !== "allow")
+    )
       throw new Error(`${path}:${i + 1}: invalid replay case for ${rule}`);
     const key = JSON.stringify([c.rule, c.transcript, c.line]);
     if (seen.has(key)) throw new Error(`${path}:${i + 1}: repeated replay case for ${rule}`);
@@ -237,7 +306,9 @@ function saveRecords(path, records) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(temporary, `${JSON.stringify(records, null, 2)}\n`, "utf8");
     renameSync(temporary, path);
-  } finally { rmSync(temporary, { force: true }); }
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
 /**
@@ -249,34 +320,56 @@ function saveRecords(path, records) {
  */
 export async function replay(rule, path = join(replayDir(), "cases", `${rule}.jsonl`)) {
   let cases;
-  try { cases = readCases(rule, path); }
-  catch (error) { console.error(`replay: ${String(error)}`); return 2; }
+  try {
+    cases = readCases(rule, path);
+  } catch (error) {
+    console.error(`replay: ${String(error)}`);
+    return 2;
+  }
 
   const file = Object.hasOwn(RULE_SOURCE, rule) ? RULE_SOURCE[rule] : undefined;
   let before;
   try {
     if (!file) throw new Error(`no rule source for ${rule}`);
     before = sourceHash(file);
-  } catch (error) { console.error(`replay source: ${String(error)}`); }
+  } catch (error) {
+    console.error(`replay source: ${String(error)}`);
+  }
 
   let predicate;
   const load = predicates.get(rule);
   if (load && before) {
-    try { predicate = await load(before); }
-    catch (error) { console.error(`replay predicate: ${String(error)}`); }
+    try {
+      predicate = await load(before);
+    } catch (error) {
+      console.error(`replay predicate: ${String(error)}`);
+    }
   }
   const report = runCases(predicate, cases);
   const { caught, allowed, missed, wronglyBlocked, unevaluable } = report;
-  console.log(`replay ${rule}: ${caught} caught, ${allowed} allowed, ${missed.length} missed, ${wronglyBlocked.length} wrongly blocked, ${unevaluable.length} unevaluable`);
+  console.log(
+    `replay ${rule}: ${caught} caught, ${allowed} allowed, ${missed.length} missed, ${wronglyBlocked.length} wrongly blocked, ${unevaluable.length} unevaluable`,
+  );
   /** @type {Array<[string, ReplayCase[]]>} */
-  const failures = [["missed", missed], ["wrongly blocked", wronglyBlocked], ["unevaluable", unevaluable]];
+  const failures = [
+    ["missed", missed],
+    ["wrongly blocked", wronglyBlocked],
+    ["unevaluable", unevaluable],
+  ];
   for (const [label, cases] of failures) {
-    for (const c of cases) console.log(`  ${label}: ${c.transcript}:${c.line} (expected ${c.expect})`);
+    for (const c of cases)
+      console.log(`  ${label}: ${c.transcript}:${c.line} (expected ${c.expect})`);
   }
 
   if (!caught) console.log("  missing caught case");
   if (!allowed) console.log("  missing allowed case");
-  let passed = !!before && !!caught && !!allowed && !missed.length && !wronglyBlocked.length && !unevaluable.length;
+  let passed =
+    !!before &&
+    !!caught &&
+    !!allowed &&
+    !missed.length &&
+    !wronglyBlocked.length &&
+    !unevaluable.length;
   const recordsPath = join(replayDir(), "records.json");
   try {
     const records = readRecords(recordsPath);
@@ -302,6 +395,8 @@ export async function replay(rule, path = join(replayDir(), "cases", `${rule}.js
       else rmSync(recordsPath, { force: true });
       console.log(`  removed stale record for ${rule}`);
     }
-  } catch (error) { console.error(`replay records: ${String(error)}`); }
+  } catch (error) {
+    console.error(`replay records: ${String(error)}`);
+  }
   return 1;
 }

@@ -1,4 +1,12 @@
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve as resolvePath, sep } from "node:path";
@@ -18,24 +26,56 @@ export function configPath(env = process.env) {
 /** @type {Record<string, LevelPolicy>} */
 const policy_table = {
   off: {
-    enabled: false, inline: false,
-    completion: "off", citation: "off", snapshot: "off", manifest: "off",
-    subagentClaim: "off", verify: "off", complexity: "off", commit: "off", runtime: "off",
+    enabled: false,
+    inline: false,
+    completion: "off",
+    citation: "off",
+    snapshot: "off",
+    manifest: "off",
+    subagentClaim: "off",
+    verify: "off",
+    complexity: "off",
+    commit: "off",
+    runtime: "off",
   },
   lo: {
-    enabled: true, inline: true,
-    completion: "warn", citation: "warn", snapshot: "off", manifest: "off",
-    subagentClaim: "warn", verify: "warn", complexity: "warn", commit: "off", runtime: "warn",
+    enabled: true,
+    inline: true,
+    completion: "warn",
+    citation: "warn",
+    snapshot: "off",
+    manifest: "off",
+    subagentClaim: "warn",
+    verify: "warn",
+    complexity: "warn",
+    commit: "off",
+    runtime: "warn",
   },
   med: {
-    enabled: true, inline: true,
-    completion: "block", citation: "block", snapshot: "warn", manifest: "auto",
-    subagentClaim: "block", verify: "block", complexity: "warn", commit: "off", runtime: "block",
+    enabled: true,
+    inline: true,
+    completion: "block",
+    citation: "block",
+    snapshot: "warn",
+    manifest: "auto",
+    subagentClaim: "block",
+    verify: "block",
+    complexity: "warn",
+    commit: "off",
+    runtime: "block",
   },
   hi: {
-    enabled: true, inline: true,
-    completion: "block", citation: "block", snapshot: "block", manifest: "block",
-    subagentClaim: "block", verify: "block", complexity: "warn", commit: "block", runtime: "block",
+    enabled: true,
+    inline: true,
+    completion: "block",
+    citation: "block",
+    snapshot: "block",
+    manifest: "block",
+    subagentClaim: "block",
+    verify: "block",
+    complexity: "warn",
+    commit: "block",
+    runtime: "block",
   },
 };
 
@@ -114,7 +154,10 @@ function canonicalPath(path) {
       const next = join(current, part);
       const stat = lstatSync(next);
       if (stat.isSymbolicLink()) {
-        if (++links > 40) throw Object.assign(new Error(`ELOOP: too many symbolic links: ${path}`), { code: "ELOOP" });
+        if (++links > 40)
+          throw Object.assign(new Error(`ELOOP: too many symbolic links: ${path}`), {
+            code: "ELOOP",
+          });
         const target = readlinkSync(next);
         const targetRoot = parse(target).root;
         if (targetRoot) current = targetRoot;
@@ -146,8 +189,11 @@ function isLevel(level) {
  */
 export function environmentConfig(env = process.env) {
   const complexityCmd = environmentCommand(env, "OMP_COMPLEXITY_CMD");
-  const envLevel = String(env.OMP_GATES_LEVEL ?? "").trim().toLowerCase();
-  if (isLevel(envLevel)) return { level: envLevel, verify: {}, complexityCmd, source: "OMP_GATES_LEVEL" };
+  const envLevel = String(env.OMP_GATES_LEVEL ?? "")
+    .trim()
+    .toLowerCase();
+  if (isLevel(envLevel))
+    return { level: envLevel, verify: {}, complexityCmd, source: "OMP_GATES_LEVEL" };
   return { level: DEFAULT_LEVEL, verify: {}, complexityCmd, source: "default" };
 }
 
@@ -165,16 +211,24 @@ export function loadConfig(env = process.env, path = configPath(env)) {
   }
   const raw = parseJsonObject(source);
   const verify = raw?.verify;
-  if (!raw || (verify !== undefined && (!isRecord(verify) || !Object.values(verify).every(nonempty))))
-    throw new Error(`${path}: gate config must contain a JSON object with an optional verify map of non-empty strings`);
+  if (
+    !raw ||
+    (verify !== undefined && (!isRecord(verify) || !Object.values(verify).every(nonempty)))
+  )
+    throw new Error(
+      `${path}: gate config must contain a JSON object with an optional verify map of non-empty strings`,
+    );
   if (verify !== undefined) {
     for (const key of Object.keys(verify))
       if (!isAbsolute(key))
-        throw new Error(`${path}: gate config must contain a JSON object with an optional verify map of non-empty strings; verify key ${JSON.stringify(key)} must be an absolute path`);
+        throw new Error(
+          `${path}: gate config must contain a JSON object with an optional verify map of non-empty strings; verify key ${JSON.stringify(key)} must be an absolute path`,
+        );
   }
   const level = isLevel(raw.level) ? raw.level : DEFAULT_LEVEL;
   const complexityCmd = nonempty(raw.complexityCmd)
-    ? raw.complexityCmd.trim() : environmentCommand(env, "OMP_COMPLEXITY_CMD");
+    ? raw.complexityCmd.trim()
+    : environmentCommand(env, "OMP_COMPLEXITY_CMD");
   return { level, verify: verify ?? {}, complexityCmd, source: "config" };
 }
 
@@ -193,7 +247,8 @@ export function verifyFor(config, commonDir) {
   const key = canonicalPath(commonDir);
   if (Object.hasOwn(verify, key)) return verify[key];
   for (const candidate in verify)
-    if (Object.hasOwn(verify, candidate) && canonicalPath(candidate) === key) return verify[candidate];
+    if (Object.hasOwn(verify, candidate) && canonicalPath(candidate) === key)
+      return verify[candidate];
   return null;
 }
 
@@ -209,7 +264,11 @@ export function saveConfig({ level, verify, complexityCmd }, path = configPath()
   const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
   try {
     mkdirSync(dirname(path), { recursive: true });
-    const body = { level, verify, complexityCmd: isText(complexityCmd) && complexityCmd ? complexityCmd : undefined };
+    const body = {
+      level,
+      verify,
+      complexityCmd: isText(complexityCmd) && complexityCmd ? complexityCmd : undefined,
+    };
     writeFileSync(temporary, `${JSON.stringify(body, null, 2)}\n`, "utf8");
     renameSync(temporary, path);
     return { ok: true };
@@ -237,7 +296,8 @@ export function setVerifyFor(commonDir, command, env = process.env, path = confi
   const value = command === null ? null : command.trim();
   if (value === "") throw new Error("verify command must be non-empty");
   for (const candidate in config.verify)
-    if (Object.hasOwn(config.verify, candidate) && canonicalPath(candidate) === key) delete config.verify[candidate];
+    if (Object.hasOwn(config.verify, candidate) && canonicalPath(candidate) === key)
+      delete config.verify[candidate];
   if (value !== null) config.verify[key] = value;
   const saved = saveConfig(config, path);
   if (!saved.ok) return saved;
@@ -246,16 +306,24 @@ export function setVerifyFor(commonDir, command, env = process.env, path = confi
 }
 
 function modeText(mode) {
-  return mode === "block" ? "blocks" : mode === "warn" ? "warns" :
-    mode === "auto" ? "warns or blocks by diff" : "off";
+  return mode === "block"
+    ? "blocks"
+    : mode === "warn"
+      ? "warns"
+      : mode === "auto"
+        ? "warns or blocks by diff"
+        : "off";
 }
 
 /** @param {string} level @param {string | null} verifyCommand @param {string | null} complexityCmd */
 export function describeLevel(level, verifyCommand, complexityCmd) {
   const policy = policyFor(level);
   if (!policy.enabled)
-    return ["gates: OFF", "  nothing is checked; the request journal still opens and closes each request.",
-      "  re-enable with /gates enable med"].join("\n");
+    return [
+      "gates: OFF",
+      "  nothing is checked; the request journal still opens and closes each request.",
+      "  re-enable with /gates enable med",
+    ].join("\n");
   const lines = [
     `gates: ${level.toUpperCase()}`,
     `  stubs / TODOs in added lines    ${modeText(policy.completion)}`,
@@ -263,9 +331,13 @@ export function describeLevel(level, verifyCommand, complexityCmd) {
     `  subagent manifest               ${modeText(policy.manifest)}`,
     `  subagent claims vs diff         ${modeText(policy.subagentClaim)}`,
     `  snapshot tag references         ${modeText(policy.snapshot)}`,
-    `  test suite must pass            ${verifyCommand ? `${modeText(policy.verify)} (${verifyCommand})`
-      : policy.verify === "block" ? "blocks until a verify command is configured"
-        : "off (no verify command set)"}`,
+    `  test suite must pass            ${
+      verifyCommand
+        ? `${modeText(policy.verify)} (${verifyCommand})`
+        : policy.verify === "block"
+          ? "blocks until a verify command is configured"
+          : "off (no verify command set)"
+    }`,
     `  complexity linter               ${complexityCmd ? `warn (${complexityCmd})` : "unmeasured (no complexity command set)"}`,
     `  work must be committed          ${modeText(policy.commit)}`,
     `  gate integrity failures         ${modeText(policy.runtime)}`,

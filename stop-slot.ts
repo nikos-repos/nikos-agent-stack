@@ -23,7 +23,7 @@ const slotsKey = Symbol.for("nikos-agent-stack.stop-slots");
 const shared = globalThis as typeof globalThis & {
   [slotsKey]?: Map<string, Map<string, StopFn>>;
 };
-const slots = shared[slotsKey] ??= new Map<string, Map<string, StopFn>>();
+const slots = (shared[slotsKey] ??= new Map<string, Map<string, StopFn>>());
 
 /**
  * @cc [label:architecture] shared-session-stop-slots

@@ -13,7 +13,10 @@ export default function advisor(pi: ExtensionAPI): void {
           "info",
         );
       } catch (error) {
-        context.ui.notify(`advisor install: ${error instanceof Error ? error.message : String(error)}`, "error");
+        context.ui.notify(
+          `advisor install: ${error instanceof Error ? error.message : String(error)}`,
+          "error",
+        );
       }
     },
   });

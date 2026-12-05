@@ -19,7 +19,13 @@ export type GateConfig = {
 export type LedgerEnvelope = { request_id: string | null; session_id: string };
 
 /** one gate-run verification: what ran, where, on which tree, and how it ended. */
-export type VerifyReceipt = { verify_id: string; root: string; tree_key: string; command: string; passed: boolean };
+export type VerifyReceipt = {
+  verify_id: string;
+  root: string;
+  tree_key: string;
+  command: string;
+  passed: boolean;
+};
 
 /** a gate finding before grading. */
 export type Finding = { rule: string; detail: string; severity?: "block" | "warn" };
@@ -35,7 +41,12 @@ export type ReplayExpect = "catch" | "allow";
 /** one historical decision: a transcript file, the 1-based line of the event, and what the rule should do there. */
 export type ReplayCase = { rule: string; transcript: string; line: number; expect: ReplayExpect };
 /** one tool call as the transcript recorded it. */
-export type ReplayEvent = { line: number; toolName: string; input: Record<string, unknown>; isError: boolean };
+export type ReplayEvent = {
+  line: number;
+  toolName: string;
+  input: Record<string, unknown>;
+  isError: boolean;
+};
 /** the request up to and including the case line, in order. finalText is the assistant text at that line, "" for a tool call. */
 export type ReplayTrace = { prompt: string; events: ReplayEvent[]; finalText: string };
 /** Unknown when the trace lacks an observation the rule needs. */

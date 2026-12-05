@@ -21,21 +21,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const state = {
-	OMP_GATE_CONFIG: "config.json",
-	OMP_GATE_LEDGER: "ledger.jsonl",
-	OMP_GATE_FRUSTRATIONS: "frustrations.jsonl",
-	OMP_GATE_REPLAY: "replay",
-	OMNIPOTENCE_DB: "omnipotence.sqlite",
-	OMNIPOTENCE_BLUEPRINTS: "blueprints",
-	PI_CODING_AGENT_DIR: "agent",
-	TMPDIR: "",
+  OMP_GATE_CONFIG: "config.json",
+  OMP_GATE_LEDGER: "ledger.jsonl",
+  OMP_GATE_FRUSTRATIONS: "frustrations.jsonl",
+  OMP_GATE_REPLAY: "replay",
+  OMNIPOTENCE_DB: "omnipotence.sqlite",
+  OMNIPOTENCE_BLUEPRINTS: "blueprints",
+  PI_CODING_AGENT_DIR: "agent",
+  TMPDIR: "",
 };
-const routing = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"]
-	.filter((name) => name in process.env);
+const routing = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_COMMON_DIR",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_NAMESPACE",
+].filter((name) => name in process.env);
 if (process.env.GIT_CONFIG_GLOBAL !== "/dev/null" || routing.length) {
-	throw new Error(`test-workspace: refusing to run tests against live git state. ${routing.length
-		? `Unset ${routing.join(", ")} (set by a git hook?).`
-		: "Run bun test from the repo root so .env.test is loaded."}`);
+  throw new Error(
+    `test-workspace: refusing to run tests against live git state. ${
+      routing.length
+        ? `Unset ${routing.join(", ")} (set by a git hook?).`
+        : "Run bun test from the repo root so .env.test is loaded."
+    }`,
+  );
 }
 const unset = ["OMP_GATE_MUTATION_LEASE", "OMP_GATE_MUTATION_LEASE_WAIT_MS", "CLAUDE_PROJECT_DIR"];
 const environment = { ...process.env };
@@ -44,14 +54,15 @@ const environment = { ...process.env };
 export let workspace = "";
 
 beforeEach(() => {
-	workspace = mkdtempSync(join(tmpdir(), "nas-test-"));
-	mkdirSync(join(workspace, "state"));
-	for (const [name, path] of Object.entries(state)) process.env[name] = join(workspace, "state", path);
-	for (const name of unset) delete process.env[name];
+  workspace = mkdtempSync(join(tmpdir(), "nas-test-"));
+  mkdirSync(join(workspace, "state"));
+  for (const [name, path] of Object.entries(state))
+    process.env[name] = join(workspace, "state", path);
+  for (const name of unset) delete process.env[name];
 });
 
 afterEach(() => {
-	rmSync(workspace, { recursive: true, force: true });
-	for (const name of Object.keys(process.env)) if (!(name in environment)) delete process.env[name];
-	Object.assign(process.env, environment);
+  rmSync(workspace, { recursive: true, force: true });
+  for (const name of Object.keys(process.env)) if (!(name in environment)) delete process.env[name];
+  Object.assign(process.env, environment);
 });

@@ -4,7 +4,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 
 export const isText = (value) => Object.prototype.toString.call(value) === "[object String]";
-export const isRecord = (value) => value !== null && Object.prototype.toString.call(value) === "[object Object]";
+export const isRecord = (value) =>
+  value !== null && Object.prototype.toString.call(value) === "[object Object]";
 export const nonempty = (value) => isText(value) && value.trim().length > 0;
 export const shellQuote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
 export function parseJsonObject(source) {
@@ -18,16 +19,45 @@ export function parseJsonObject(source) {
 }
 
 export const DEFAULT_FORBIDDEN_MARKERS = [
-  "to" + "do: implement", "fix" + "me:", "not " + "implemented", "not yet " + "implemented",
-  "/" + "/ stub", "# " + "stub", "/" + "* stub", "def " + "stub(", "pass " + "# ",
-  "unimplemented!" + "()", "notimplemented" + "error", "raise notimplemented" + "error",
-  "/" + "/ placeholder", "/" + "* placeholder", "# " + "placeholder", "/" + "/ noop", "# " + "noop",
+  "to" + "do: implement",
+  "fix" + "me:",
+  "not " + "implemented",
+  "not yet " + "implemented",
+  "/" + "/ stub",
+  "# " + "stub",
+  "/" + "* stub",
+  "def " + "stub(",
+  "pass " + "# ",
+  "unimplemented!" + "()",
+  "notimplemented" + "error",
+  "raise notimplemented" + "error",
+  "/" + "/ placeholder",
+  "/" + "* placeholder",
+  "# " + "placeholder",
+  "/" + "/ noop",
+  "# " + "noop",
   "coming " + "soon",
 ];
 
 export const CODE_EXTENSIONS = new Set([
-  ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs", ".go",
-  ".java", ".rb", ".sh", ".c", ".h", ".cpp", ".cs", ".swift", ".kt",
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".py",
+  ".rs",
+  ".go",
+  ".java",
+  ".rb",
+  ".sh",
+  ".c",
+  ".h",
+  ".cpp",
+  ".cs",
+  ".swift",
+  ".kt",
 ]);
 export function homePathConditions() {
   const root = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent");
@@ -36,7 +66,8 @@ export function homePathConditions() {
   try {
     raw = readFileSync(path, "utf8");
   } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") throw new Error(`${path}: home-path rule file is missing`);
+    if (error.code === "ENOENT" || error.code === "ENOTDIR")
+      throw new Error(`${path}: home-path rule file is missing`);
     throw error;
   }
   const frontMatter = raw.match(/^---[ \t]*\r?\n((?:[^\n]*\n)*?)---[ \t]*(?:\r?\n|$)/);
@@ -51,19 +82,23 @@ export function homePathConditions() {
   if (!Array.isArray(patterns)) throw new Error(`${path}: missing a YAML condition list`);
   if (!patterns.length) throw new Error(`${path}: condition list is empty`);
   return patterns.map((pattern, index) => {
-    if (!nonempty(pattern)) throw new Error(`${path}: condition ${index + 1} must be a nonempty string`);
+    if (!nonempty(pattern))
+      throw new Error(`${path}: condition ${index + 1} must be a nonempty string`);
     try {
       return new RegExp(pattern);
     } catch (error) {
-      throw new Error(`${path}: invalid regular expression in condition ${index + 1}: ${String(error)}`);
+      throw new Error(
+        `${path}: invalid regular expression in condition ${index + 1}: ${String(error)}`,
+      );
     }
   });
 }
 
 export function loadForbiddenMarkers(dir, explicitPath = null) {
-  const markerPath = isText(explicitPath) && explicitPath.trim()
-    ? resolvePath(explicitPath)
-    : resolvePath(dir, ".omp/gates-markers.txt");
+  const markerPath =
+    isText(explicitPath) && explicitPath.trim()
+      ? resolvePath(explicitPath)
+      : resolvePath(dir, ".omp/gates-markers.txt");
   let source;
   try {
     source = readFileSync(markerPath, "utf8");
@@ -108,7 +143,10 @@ export function parseDiffAdditions(diff, out, fallbackPath = null) {
 
 export function contentToAdded(path, content) {
   const out = new Map();
-  out.set(path, content.split("\n").map((text, line) => ({ line: line + 1, text })));
+  out.set(
+    path,
+    content.split("\n").map((text, line) => ({ line: line + 1, text })),
+  );
   return out;
 }
 
@@ -137,10 +175,11 @@ export function checkAddedLines(added, markers) {
     for (const entry of lines) {
       const text = entry.text.toLowerCase();
       for (const [marker, needle] of lowered) {
-        if (text.includes(needle)) failures.push({
-          rule: "unfinished_code_marker",
-          detail: `\`${path}\` line ${entry.line}: this turn added a forbidden marker "${marker}" — implement it or remove it.`,
-        });
+        if (text.includes(needle))
+          failures.push({
+            rule: "unfinished_code_marker",
+            detail: `\`${path}\` line ${entry.line}: this turn added a forbidden marker "${marker}" — implement it or remove it.`,
+          });
       }
     }
   }
@@ -155,12 +194,17 @@ export function isInside(root, path) {
 export function makeClaimMatcher(changedFiles, repoRoot, cwd) {
   const normalized = new Set([...changedFiles].map(normalizePath));
   if (!repoRoot) return (claim) => normalized.has(normalizePath(claim));
-  const absolute = new Set([...changedFiles].map((file) => resolvePath(repoRoot, normalizePath(file))));
+  const absolute = new Set(
+    [...changedFiles].map((file) => resolvePath(repoRoot, normalizePath(file))),
+  );
   return (claim) => {
     const path = normalizePath(claim);
-    return normalized.has(path) || (isAbsolute(path)
-      ? absolute.has(path)
-      : absolute.has(resolvePath(cwd, path)) || absolute.has(resolvePath(repoRoot, path)));
+    return (
+      normalized.has(path) ||
+      (isAbsolute(path)
+        ? absolute.has(path)
+        : absolute.has(resolvePath(cwd, path)) || absolute.has(resolvePath(repoRoot, path)))
+    );
   };
 }
 
@@ -169,9 +213,16 @@ export const MANIFEST_CLOSE = "</changed-files>";
 export const MANIFEST_JSON_KEYS = ["changed", "changedFiles", "changed_files", "manifest"];
 
 function manifestLines(raw) {
-  return raw.replace(/\\r\\n|\\n/g, "\n")
+  return raw
+    .replace(/\\r\\n|\\n/g, "\n")
     .split("\n")
-    .map((line) => line.trim().replace(/^[-*]\s*/, "").replace(/^`|`$/g, "").trim())
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^[-*]\s*/, "")
+        .replace(/^`|`$/g, "")
+        .trim(),
+    )
     .filter((line) => line && line.toLowerCase() !== "none");
 }
 
@@ -188,7 +239,11 @@ function looksLikePath(path) {
 
 function manifestValue(value) {
   if (value === null) return [];
-  if (Array.isArray(value)) return value.filter(isText).map((item) => item.trim()).filter(Boolean);
+  if (Array.isArray(value))
+    return value
+      .filter(isText)
+      .map((item) => item.trim())
+      .filter(Boolean);
   if (!isText(value)) return null;
   const literal = manifestFromLiteral(value);
   if (literal !== null) return literal;
@@ -198,11 +253,17 @@ function manifestValue(value) {
 
 function manifestFromJson(text) {
   let parsed;
-  try { parsed = JSON.parse(text); } catch {
+  try {
+    parsed = JSON.parse(text);
+  } catch {
     const open = text.indexOf("{");
     const close = text.lastIndexOf("}");
     if (open < 0 || close <= open) return null;
-    try { parsed = JSON.parse(text.slice(open, close + 1)); } catch { return null; }
+    try {
+      parsed = JSON.parse(text.slice(open, close + 1));
+    } catch {
+      return null;
+    }
   }
   let found = null;
   const walk = (node, depth) => {
@@ -255,15 +316,25 @@ export function rawCommitIn(command) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     kept.push(line);
-    const redirects = /(?<!<)<<(?!<)(-)?\s*(?:'([^']+)'|"([^"]+)"|\\([^\s;|&<>()'"]+)|([^\s;|&<>()'"]+))/g;
+    const redirects =
+      /(?<!<)<<(?!<)(-)?\s*(?:'([^']+)'|"([^"]+)"|\\([^\s;|&<>()'"]+)|([^\s;|&<>()'"]+))/g;
     for (const match of line.matchAll(redirects)) {
       const before = line.slice(0, match.index).replace(/\\./g, "");
-      if (match[5] || line.includes("|") || /\b(?:sh|bash|zsh|dash|eval|source)\b|(?:^|[\s;&|()])\.(?=$|[\s;&|()])/.test(line) ||
-        (before.match(/'/g)?.length ?? 0) % 2 || (before.match(/"/g)?.length ?? 0) % 2)
+      if (
+        match[5] ||
+        line.includes("|") ||
+        /\b(?:sh|bash|zsh|dash|eval|source)\b|(?:^|[\s;&|()])\.(?=$|[\s;&|()])/.test(line) ||
+        (before.match(/'/g)?.length ?? 0) % 2 ||
+        (before.match(/"/g)?.length ?? 0) % 2
+      )
         return COMMIT_BOUNDARY_RE.test(command);
       const delimiter = match[2] ?? match[3] ?? match[4];
       let end = i + 1;
-      while (end < lines.length && (match[1] ? lines[end].replace(/^\t+/, "") : lines[end]) !== delimiter) end++;
+      while (
+        end < lines.length &&
+        (match[1] ? lines[end].replace(/^\t+/, "") : lines[end]) !== delimiter
+      )
+        end++;
       if (end === lines.length) return COMMIT_BOUNDARY_RE.test(command);
       i = end;
     }

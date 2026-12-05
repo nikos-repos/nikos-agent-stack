@@ -5,11 +5,11 @@ export { assertvalid, defineprocess, jsonvalueof, stablejson } from "./contracts
 export { definehook } from "./hooks.ts";
 
 export type {
-	effectkind,
-	jsonschema,
-	jsonvalue,
-	parallelrequest,
-	processcontext,
-	processparent,
+  effectkind,
+  jsonschema,
+  jsonvalue,
+  parallelrequest,
+  processcontext,
+  processparent,
 } from "./contracts.ts";
 export type { hookphase, hookresult } from "./hooks.ts";
