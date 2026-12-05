@@ -234,8 +234,8 @@ export type RiskFinding = {
  * @cc [label:product] gate.scope-request
  * One scope per session holds the active request's binding: the baseline commit, the dirty files at
  * baseline, the baseline blobs and the first-touch snapshots. `reset` forgets them; `discard` deletes a
- * request's blobs from disk. Changes are judged against that binding only, so files dirty before the
- * request are never attributed to it.
+ * request's blobs from disk. Changes are judged against that binding only: a file dirty at baseline is
+ * left out until it changes again, and then only the lines added after the baseline count.
  */
 export interface Scope {
   reset(): void;
