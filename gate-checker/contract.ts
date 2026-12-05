@@ -226,7 +226,7 @@ export type ChangeSet = {
   judges(claimed: string): boolean;
 };
 export type RiskFinding = {
-  id: string;
+  id: RiskRule;
   category: string;
   severity: "advisory";
   evidence: { path: string; line: number | null; change_type: string; detail: string };
