@@ -32,7 +32,7 @@ function noticeText(result: ToolResultEventResult | undefined) {
 test("before_agent_start appends the bundled doctrine to the existing prompt segments", async () => {
 	const { hooks } = host();
 	const doctrine = await Bun.file(new URL("./doctrine.md", import.meta.url)).text();
-	const result = hooks.before_agent_start?.({ type: "before_agent_start", prompt: "Inspect changes.", systemPrompt: ["Host policy", "Project policy"] });
+	const result = hooks.before_agent_start?.({ type: "before_agent_start", reason: "prompt", prompt: "Inspect changes.", systemPrompt: ["Host policy", "Project policy"] });
 	expect(result?.systemPrompt).toEqual(["Host policy", "Project policy", doctrine.trimEnd()]);
 });
 
