@@ -55,7 +55,7 @@ A test guards behavior a caller relies on. It changes only when that behavior ch
 
 `bun run verify` runs these steps in order and stops at the first failure:
 
-1. `bun run check`: typecheck and lint on the whole repo, not on the changed files (`verify.ts`, contract `whole-repo-check`). The repo has no formatter.
+1. `bun run check`: typecheck, lint and the `oxfmt --check` format check on the whole repo, not on the changed files (`verify.ts`, contract `whole-repo-check`). `bun run format` rewrites files in the repo's one style (`.oxfmtrc.json`: two-space indent; Markdown and YAML stay as written).
 2. The test files that own the changed modules.
 3. The `REVIEW.md` rows the diff triggers, read from HEAD. Do each check it prints.
 4. `--full`: the whole suite, before committing.

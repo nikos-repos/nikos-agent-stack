@@ -110,6 +110,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "lint": "node landmines.mjs",
+    "format": "oxfmt",
     "check": "bun run typecheck && bun run lint",
     "verify": "bun verify.ts"
   },
@@ -118,6 +119,7 @@
     "@oh-my-pi/omptype": "^18.3.5",
     "@oh-my-pi/pi-coding-agent": "^18.3.5",
     "@types/bun": "^1.4.2",
+    "oxfmt": "^0.81.0",
     "oxlint": "^1.85.0",
     "oxlint-tsgolint": "^7.0.2003",
     "typescript": "^7.0.2"
