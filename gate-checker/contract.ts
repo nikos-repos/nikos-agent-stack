@@ -162,7 +162,13 @@ export type AgentResult = {
   structuredOutput?: { data?: StructuredManifest };
 };
 export type ToolDetails = { diff?: string; results?: AgentResult[] };
-export type ToolCall = { toolName: string; toolCallId: string; input: ToolInput };
+/** `sessionId` when the event names one; otherwise the session comes from the host context. */
+export type ToolCall = {
+  toolName: string;
+  toolCallId: string;
+  input: ToolInput;
+  sessionId?: string;
+};
 /** `text` joins the result's text blocks; other blocks are not evidence. */
 export type ToolResult = {
   toolName: string;
