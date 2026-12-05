@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { workspace } from "../test-workspace.ts";
+import { workspace } from "../../test-workspace.ts";
 import {
   configPath,
   loadConfig,

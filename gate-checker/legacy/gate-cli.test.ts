@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { workspace } from "../test-workspace.ts";
+import { workspace } from "../../test-workspace.ts";
 import { acquirelease, identity } from "./lease.js";
 import { read } from "./ledger.js";
 

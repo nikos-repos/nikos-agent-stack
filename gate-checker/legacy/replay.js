@@ -169,7 +169,7 @@ const predicates = new Map([
   [
     "ncm_admit",
     async (hash) => {
-      const { admit } = await import(`../n-code-mode/ncm.ts?replay=${hash}`);
+      const { admit } = await import(`../../n-code-mode/ncm.ts?replay=${hash}`);
       return (trace, c) =>
         judgeCalls(trace, c, "ncm", (input) => (admit(input).ok ? "allow" : "catch"));
     },

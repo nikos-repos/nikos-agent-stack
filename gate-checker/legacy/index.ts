@@ -63,8 +63,8 @@ import {
   FIXED_TYPES,
   validateRecord as validateFrustration,
 } from "./frustrations.js";
-import { questionnaireStop } from "../ask-questionnaire/stop-decision.ts";
-import { omnipotenceStop } from "../omnipotence/stop-decision.ts";
+import { questionnaireStop } from "../../ask-questionnaire/stop-decision.ts";
+import { omnipotenceStop } from "../../omnipotence/legacy/stop-decision.ts";
 
 type Policy = ReturnType<typeof policyFor>;
 type AddedLine = { line: number; text: string };

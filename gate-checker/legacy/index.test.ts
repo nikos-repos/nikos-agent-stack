@@ -5,9 +5,9 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 // the zod omp hands extensions as pi.zod.
 import * as zod from "@oh-my-pi/omptype/zod";
-import { installQuestionnaireStop } from "../ask-questionnaire/stop-decision.ts";
-import { installOmnipotenceStop } from "../omnipotence/stop-decision.ts";
-import { workspace } from "../test-workspace.ts";
+import { installQuestionnaireStop } from "../../ask-questionnaire/stop-decision.ts";
+import { installOmnipotenceStop } from "../../omnipotence/legacy/stop-decision.ts";
+import { workspace } from "../../test-workspace.ts";
 import gateChecker from "./index.ts";
 import { acquirelease, identity, inspectlease, releaselease } from "./lease.js";
 import { ruleHashes } from "./replay.js";

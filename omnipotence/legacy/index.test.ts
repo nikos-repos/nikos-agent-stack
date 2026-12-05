@@ -1,7 +1,7 @@
 import { expect, jest, test } from "bun:test";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { basename, join } from "node:path";
-import { workspace } from "../test-workspace.ts";
+import { workspace } from "../../test-workspace.ts";
 import { blueprintservice } from "./blueprints.ts";
 import omnipotence from "./index.ts";
 import { omnipotenceStop } from "./stop-decision.ts";

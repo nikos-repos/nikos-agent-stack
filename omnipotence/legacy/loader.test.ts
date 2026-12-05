@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { workspace } from "../test-workspace.ts";
+import { workspace } from "../../test-workspace.ts";
 import { blueprintservice } from "./blueprints.ts";
 import { omnipotenceblueprintroot, omnipotencedbpath } from "./contracts.ts";
 import { orchestrationengine } from "./engine.ts";

@@ -21,7 +21,7 @@ import { runlabel, runsentence } from "./status.ts";
 import { orchestrationstore } from "./store.ts";
 import type { effectrecord, runrecord } from "./store.ts";
 import { installOmnipotenceStop, omnipotenceStop } from "./stop-decision.ts";
-import type { StopContext, StopDecision, StopEvent } from "../stop-slot.ts";
+import type { StopContext, StopDecision, StopEvent } from "../../stop-slot.ts";
 
 // re-exported from the imported bindings, never with a `from` clause: one binding serves both
 // the public surface and this module's own calls, so the two cannot drift apart.

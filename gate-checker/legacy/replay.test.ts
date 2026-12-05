@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { workspace } from "../test-workspace.ts";
+import { workspace } from "../../test-workspace.ts";
 import type { ReplayExpect } from "./contract.ts";
 import { readRecords, readTrace, replay, ruleHashes } from "./replay.js";
 

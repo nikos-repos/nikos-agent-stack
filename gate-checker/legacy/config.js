@@ -127,7 +127,7 @@ export const RULE_SOURCE = {
   repo_state_unreadable: "index.ts",
   hardcoded_home_path: "index.ts",
   raw_commit: "predicates.js",
-  ncm_admit: "../n-code-mode/ncm.ts",
+  ncm_admit: "../../n-code-mode/ncm.ts",
 };
 
 function environmentCommand(env, key) {

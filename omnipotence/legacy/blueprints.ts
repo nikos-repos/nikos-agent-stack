@@ -1,4 +1,4 @@
-import packagejson from "../package.json" with { type: "json" };
+import packagejson from "../../package.json" with { type: "json" };
 import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,

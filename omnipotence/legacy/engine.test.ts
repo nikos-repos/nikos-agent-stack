@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { workspace } from "../test-workspace.ts";
+import { workspace } from "../../test-workspace.ts";
 import { defineprocess, omnipotencedbpath } from "./contracts.ts";
 import type { jsonvalue, orchestrationmode } from "./contracts.ts";
 import { orchestrationengine } from "./engine.ts";

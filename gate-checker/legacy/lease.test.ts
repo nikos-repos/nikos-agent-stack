@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } fr
 import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { workspace } from "../test-workspace.ts";
+import { workspace } from "../../test-workspace.ts";
 import { acquirelease, identity, inspectlease, releaselease, releasestalelease } from "./lease.js";
 
 // the lease is keyed by the worktree's git identity; every test works in its own repository.

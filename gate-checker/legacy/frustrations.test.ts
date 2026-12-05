@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { workspace } from "../test-workspace.ts";
+import { workspace } from "../../test-workspace.ts";
 import { appendRecord, frustrationPath, readRecords, validateRecord } from "./frustrations.js";
 
 const caller = { requestId: "request-1", sessionId: "session-1", sessionFile: "session.jsonl" };
