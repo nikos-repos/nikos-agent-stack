@@ -1,5 +1,5 @@
 import { expect, jest, test } from "bun:test";
-import { definehook } from "nikos-agent-stack/omnipotence";
+import { definehook } from "./api.ts";
 import { hookdispatcherror, hookregistry } from "./hooks.ts";
 
 test("phase dispatch returns normalized hook results in priority then id order", async () => {

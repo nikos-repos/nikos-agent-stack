@@ -60,7 +60,7 @@ test("omnipotence CLI previews and installs a blueprint, starts and inspects a r
   });
 });
 
-test.todo("new: the package omnipotence subpath exports camelCase authoring functions", async () => {
+test("new: the package omnipotence subpath exports camelCase authoring functions", async () => {
   // Load the package subpath at runtime; ligation changes which file provides it.
   const subpath = "nikos-agent-stack/omnipotence";
   const authoring = await import(subpath);

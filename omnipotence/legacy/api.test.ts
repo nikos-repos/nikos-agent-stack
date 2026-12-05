@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assertvalid, defineprocess, jsonvalueof, stablejson } from "nikos-agent-stack/omnipotence";
+import { assertvalid, defineprocess, jsonvalueof, stablejson } from "./api.ts";
 
 test("the authoring API defaults to 64 turns and rejects input forbidden by the process schema", () => {
   const process = defineprocess({
