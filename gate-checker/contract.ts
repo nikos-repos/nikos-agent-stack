@@ -264,6 +264,8 @@ export type EvidenceSnapshot = {
   verifyPassed: boolean;
   snapshotTags: ReadonlySet<string>;
   subagents: readonly SubagentReport[];
+  /** keys of child reports the rules already judged in this request; see `Rules.delivery`. */
+  judgedChildren: ReadonlySet<string>;
 };
 /**
  * @cc [label:product] gate.evidence-tools
@@ -277,7 +279,10 @@ export interface Evidence {
   observeCall(call: ToolCall, cwd: string): { writes: string | null };
   observeResult(result: ToolResult): { added: AddedMap | null };
   addSubagents(reports: readonly SubagentReport[]): void;
-  markVerified(): void;
+  /** the outcome of the gate's own verify run in this delivery pass; false clears an earlier pass. */
+  setVerified(passed: boolean): void;
+  /** remember child reports the rules judged, so later continuations of this request skip them. */
+  markJudged(keys: readonly string[]): void;
   /** the findings not yet flagged in this request; marks them flagged. */
   unflagged(findings: readonly Finding[]): Finding[];
   snapshot(): EvidenceSnapshot;
@@ -286,8 +291,8 @@ export interface Evidence {
 /**
  * @cc [label:product] gate.child-manifest
  * Provenance owns the child manifest grammar: the instructions a sub agent receives, the text block and
- * JSON keys it parses, and the merge of reports by child id: a later report's non-empty fields replace the
- * earlier ones, and an empty or null field keeps the earlier value.
+ * JSON keys it parses, and the merge of reports by child id: a later report's fields replace the earlier
+ * ones, except an empty string or null, which keeps the earlier value; an explicit empty list replaces.
  */
 export interface Provenance {
   readonly childInstructions: string;
@@ -310,7 +315,13 @@ export type DeliveryInput = {
  * They read the repository's marker file and the agent home-path rule themselves and run no command.
  */
 export interface Rules {
-  delivery(input: DeliveryInput): Finding[];
+  /**
+   * findings for a finished request, and the keys of the child reports judged now. A child report whose key
+   * is in `evidence.judgedChildren` is not judged again; the root stores the returned keys with `markJudged`.
+   */
+  delivery(input: DeliveryInput): { findings: Finding[]; judged: string[] };
+  /** whether the assistant text or any child report claims tests passed: the verify run is due. */
+  claimsTestSuccess(assistantText: string, reports: readonly SubagentReport[]): boolean;
   /** forbidden-marker and home-path findings in added lines; `markersPath` names a marker file to use instead of the repository's. */
   inline(added: AddedMap, repoRoot: string, markersPath?: string | null): Finding[];
   /** whether a bash command makes a raw git commit. */
@@ -337,11 +348,19 @@ export interface Commands {
 
 export interface ConfigStore {
   readonly path: string;
-  /** the saved config, or the environment and default config with the reason the file could not be read. */
-  read(): { config: GateConfig; unreadable: string | null };
-  saveLevel(level: Level): { ok: true; config: GateConfig } | { ok: false; error: string };
-  /** the verify command saved for a repository's git common dir. */
-  verifyFor(repoRoot: string | null): { command: string | null; error: string | null };
+  /** the saved config with unknown levels read as `med`; throws when the file exists but cannot be read or parsed. */
+  read(): GateConfig;
+  /** the config from the environment and defaults alone, for when the file cannot be read. */
+  fallback(): GateConfig;
+  save(
+    config: Pick<GateConfig, "level" | "verify" | "complexityCmd">,
+  ): { ok: true } | { ok: false; error: string };
+  /** the verify command `config` holds for a repository's git common dir; `error` when the dir cannot be resolved. */
+  verifyFor(
+    config: GateConfig,
+    repoRoot: string | null,
+  ): { command: string | null; error: string | null };
+  /** re-reads the file and sets or clears (null) one repository's verify command. */
   setVerify(
     repoRoot: string,
     command: string | null,
@@ -436,7 +455,8 @@ export type VerifyReceipt = {
   command: string;
   passed: boolean;
 };
-export type LedgerRow = { ts: string; event: string } & Record<string, unknown>;
+/** any JSON object found in the ledger file; rows the gate writes carry `ts` and `event`. */
+export type LedgerRow = Record<string, unknown>;
 export type LedgerSummary = {
   chains: number;
   resolved: number;
@@ -473,7 +493,8 @@ export type FrustrationRecord = FrustrationInput & {
   request_id: string;
   session_file: string;
   session_id: string;
-  source: "agent" | "auto" | "legacy";
+  /** absent on rows written before the field existed; stats counts those as `legacy`. */
+  source?: "agent" | "auto";
   repo_root?: string;
   cwd?: string;
 };

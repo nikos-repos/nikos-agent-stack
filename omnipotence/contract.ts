@@ -182,7 +182,12 @@ export interface HookResult {
   durationms: number;
 }
 
-/** An absent field matches any hook; `blueprintname: null` matches only hooks outside every blueprint. */
+/**
+ * `version` absent: the newest version. `blueprintname` absent: any active hook, blueprint or not, and
+ * `blueprintversion` is ignored. `blueprintname: null`: only hooks outside every blueprint (with
+ * `blueprintversion` absent or null). A blueprint name: only that exact name and `blueprintversion`, so a
+ * name without its version matches nothing.
+ */
 export interface HookSelector {
   version?: string;
   blueprintname?: string | null;

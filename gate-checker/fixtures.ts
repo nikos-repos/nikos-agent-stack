@@ -128,6 +128,7 @@ export const evidence: EvidenceSnapshot = {
   verifyPassed: false,
   snapshotTags: new Set(["1A2B"]),
   subagents,
+  judgedChildren: new Set(),
 };
 
 /** one finding per stop family that rules, commands and the root produce. */
