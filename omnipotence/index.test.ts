@@ -87,8 +87,13 @@ async function installWorkflow() {
 			if (input.fail) throw new Error("review failed");
 			if (input.approval) return ctx.breakpoint("review", { required: true });
 			if (input.until) await ctx.sleep("wait", input.until);
+			if (input.child) return ctx.subprocess("phase/review/child", "factory.review", {});
 			return ctx.task("phase/review/request", { request: "review the plan" });
 		},
+	};
+	export const review = {
+		id: "factory.review", version: "1.0.0", maxturns: 2, input: {type: "object"}, output: {type: "object"},
+		run: (ctx) => ctx.task("phase/review/request", { request: "review the plan" }),
 	};`;
   await Bun.write(join(workspace, "workflow.mjs"), source);
   await Bun.write(
@@ -98,7 +103,10 @@ async function installWorkflow() {
       name: "fixture",
       version: "1.0.0",
       engine: ">=1.0.0",
-      processes: [{ id: "factory.new-project", entry: "workflow.mjs" }],
+      processes: [
+        { id: "factory.new-project", entry: "workflow.mjs" },
+        { id: "factory.review", entry: "workflow.mjs", export: "review" },
+      ],
       hooks: [],
       files: { "workflow.mjs": new Bun.CryptoHasher("sha256").update(source).digest("hex") },
       migrations: [],
@@ -178,22 +186,27 @@ test("omp schedules one hidden turn and blocks stopping; the result tool rejects
   const root = join(workspace, "review-project");
   await omp.command(
     "omnipotence",
-    `factory.new-project {\n"projectRoot": ${JSON.stringify(root)}\n}`,
+    `factory.new-project {\n"projectRoot": ${JSON.stringify(root)}, "child": true\n}`,
   );
   expect(omp.statuses.at(-1)).toEqual(["omnipotence", "𓂀 review-project · review · working"]);
   expect(omp.messages).toHaveLength(1);
   const [message, options] = omp.messages[0];
   expect(message).toMatchObject({ display: false });
   expect(options).toEqual({ deliverAs: "nextTurn", triggerTurn: true });
+  const details = typeof message === "string" ? undefined : message.details;
+  if (!details || typeof details !== "object" || !("runid" in details))
+    throw new Error("hidden turn has no run id");
+  const rootRunId = String(details.runid);
   const content = typeof message === "object" ? message.content : message;
   if (typeof content !== "string") throw new Error("expected hidden turn text");
+  const lines = content.split("\n");
   const effects: {
     runid: string;
     effectid: string;
     fence: number;
     inputhash: string;
     [field: string]: unknown;
-  }[] = JSON.parse(content.split("\n").at(-1) ?? "null");
+  }[] = JSON.parse(lines.at(-1) ?? "null");
   expect(effects).toEqual([
     {
       runid: expect.any(String),
@@ -206,13 +219,18 @@ test("omp schedules one hidden turn and blocks stopping; the result tool rejects
     },
   ]);
   const { runid: runId, effectid: effectId, fence, inputhash: inputHash } = effects[0];
+  expect(runId).not.toBe(rootRunId);
+  expect(lines.filter((line) => line.startsWith("turn budget"))).toEqual([
+    `turn budget of run ${rootRunId}: 1 of 64 turns used; it blocks after turn 64 until the user resumes it with /omnipotence-resume.`,
+    `turn budget of child run ${runId}: 1 of 2 turns used; it blocks after turn 2.`,
+  ]);
   const missing = await omp.stop();
   expect(missing).toEqual({ decision: "block", reason: expect.stringContaining(effectId) });
   expect(await omp.stop({ stop_hook_active: true })).toBeUndefined();
   expect(omp.messages).toHaveLength(1);
 
   const post = {
-    rootrunid: runId,
+    rootrunid: rootRunId,
     runid: runId,
     effectid: effectId,
     fence,

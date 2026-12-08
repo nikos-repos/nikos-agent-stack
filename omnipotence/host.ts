@@ -9,7 +9,6 @@ import type {
   EffectRecord,
   Engine,
   HookRegistry,
-  JsonValue,
   OmnipotenceModules,
   RunRecord,
   Store,
@@ -76,26 +75,6 @@ function isControl(effect: EffectRecord): boolean {
 
 function isUndispatched(effect: EffectRecord): boolean {
   return effect.dispatchingat === null && effect.dispatchedat === null;
-}
-
-function pendingMessage(rootRunId: string, effects: EffectRecord[], profile: JsonValue): string {
-  return [
-    `active omnipotence run: ${rootRunId}`,
-    `effective profile: ${stableJson(profile)}`,
-    "perform each committed effect below with normal omp tools and approvals.",
-    "after each effect, call omnipotence_result with its exact run id, effect id, fence, status, and result.",
-    stableJson(
-      effects.map((effect) => ({
-        runid: effect.runid,
-        effectid: effect.id,
-        fence: effect.fence,
-        inputhash: effect.inputhash,
-        key: effect.key,
-        kind: effect.kind,
-        input: effect.input,
-      })),
-    ),
-  ].join("\n");
 }
 
 /** One extension instance's runtime. It owns the store it is handed and closes it at shutdown. */
@@ -208,6 +187,43 @@ export class OmnipotenceHost {
     const current = this.store.getEffect(effect.runid, effect.id);
     const root = this.store.getRun(rootRunId);
     return current?.status === "requested" && root !== null && !isTerminal(root.status);
+  }
+
+  // one budget line for the root and for each child run owning a claimed effect: resolving a
+  // child's subprocess effect spends a root turn too. `turns` already counts the current turn and
+  // the engine blocks a non-persistent run once turns > maxturns. resume extends only the root's
+  // budget, so only the root's line points at it.
+  private pendingMessage(root: RunRecord, effects: EffectRecord[]): string {
+    const runIds = new Set([root.id, ...effects.map((effect) => effect.runid)]);
+    const budgets = [...runIds].map((runId) => {
+      const run = runId === root.id ? root : this.store.getRun(runId);
+      if (!run) throw new Error(`run ${runId} disappeared`);
+      const label = run === root ? `run ${run.id}` : `child run ${run.id}`;
+      if (this.modules.modes.policy(run.mode).persistent)
+        return `turn budget of ${label}: unbounded in ${run.mode} mode.`;
+      const used = `turn budget of ${label}: ${run.turns} of ${run.maxturns} turns used; it blocks after turn ${run.maxturns}`;
+      return run === root
+        ? `${used} until the user resumes it with /omnipotence-resume.`
+        : `${used}.`;
+    });
+    return [
+      `active omnipotence run: ${root.id}`,
+      `effective profile: ${stableJson(root.profile)}`,
+      ...budgets,
+      "perform each committed effect below with normal omp tools and approvals.",
+      "after each effect, call omnipotence_result with its exact run id, effect id, fence, status, and result.",
+      stableJson(
+        effects.map((effect) => ({
+          runid: effect.runid,
+          effectid: effect.id,
+          fence: effect.fence,
+          inputhash: effect.inputhash,
+          key: effect.key,
+          kind: effect.kind,
+          input: effect.input,
+        })),
+      ),
+    ].join("\n");
   }
 
   private blockRun(runId: string, reason: string): RunRecord | null {
@@ -360,7 +376,7 @@ export class OmnipotenceHost {
           this.pi.sendMessage(
             {
               customType: effectMessage,
-              content: pendingMessage(result.run.id, claimed, result.run.profile),
+              content: this.pendingMessage(result.run, claimed),
               display: false,
               details: { runid: result.run.id, effectids: claimed.map((effect) => effect.id) },
             },
