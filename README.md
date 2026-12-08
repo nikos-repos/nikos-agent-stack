@@ -231,8 +231,8 @@ terra is a passive, read-only watchdog inside omp's native advisor system.
 
 n-code-mode makes agents write less code and state contracts for the code they keep.
 
-- the omp extension appends the coding standards from [`doctrine.md`](n-code-mode/doctrine.md) to the system prompt, and its contract rules too when the session's repository uses contracts: a tracked non-markdown file declares one, as `ncm` parses it (a `CONTRACTS` file counts). it decides once per session, so the appended text stays the same every turn.
-- in such a repository, a successful `read` shows the contracts that govern the file omp says it read, selectors such as `:50-80` included. a symlink is listed as its real file, and a file in a nested repository gets none. after each `edit` or `write`, it reports findings, and the file's contracts unless a read or edit already showed them this session; an edit that adds a file's first contract lists it even after a read found none.
+- the omp extension appends the coding standards from [`doctrine.md`](n-code-mode/doctrine.md) to the system prompt, and its contract rules too when the session's repository uses contracts: it tracks a `CONTRACTS` file, a non-markdown file that declares a contract as `ncm` parses it, or no code yet (markdown, license files and dotfiles don't count), so a new repository gets the contract rules from its first session. it decides once per session, so the appended text stays the same every turn; an edit that adds the repository's first contract brings the contract rules from the next agent start.
+- in such a repository, a successful `read` shows the contracts that govern the file omp says it read, selectors such as `:50-80` included. a symlink is listed as its real file, and a file in a nested repository gets none. after each `edit` or `write`, it reports findings, and the file's contracts unless a read or edit already showed them this session; an edit that adds a file's first contract lists it even after a read found none. an edit or write outside any git repository appends nothing.
 - `ncm check` validates `@cc` grammar, labels, ids and a ceiling's `until:` line. `ncm list <path>` shows the contracts that govern a path. `ncm ledger` lists every ceiling. the tool needs `paths`; the cli's `check` and `ledger` default to the current directory. exit 0 is clean, 1 findings, 2 a usage error.
 - the contract grammar is `@cc [label:<label>] id`, where the label is `product`, `security`, `architecture` or `ceiling`. a ceiling ends with `until:`; any contract may add `deletes:`.
 - the claude code plugin records the commit at turn start (`UserPromptSubmit`) and checks every changed file at `Stop`, exiting 2 on findings.
@@ -247,7 +247,7 @@ gate checker owns the only `session_stop` handler. it decides first, then asks t
 - `bun run check` runs typecheck, landmines and `oxfmt --check`. `bun run format` formats with a two-space indent.
 - `bun test` runs the suite, including the end-to-end scenarios s1–s10 in [`scenarios/`](scenarios/). [`docs/testing.md`](docs/testing.md) explains it; [`docs/test-map.md`](docs/test-map.md) names each module's test.
 - `bun run verify` runs check and the tests owning changed sources; `--full` runs the whole suite.
-- `token-efficiency/measure.ts` measures per-task token use and cost, then scores the tasks by gate outcome: a task takes the last gate result recorded before the next user message. it prints count, share, and mean and median cost per outcome, the gate pass rate, and how many session files it couldn't read. it is dev only and not published.
+- `token-efficiency/measure.ts` measures per-task token use and cost, then scores the tasks by gate outcome: a task takes the last gate result recorded before the next user message. it prints count, share, and mean and median cost per outcome, the gate pass rate, the verify pass rate, and how many session files it couldn't read. it is dev only and not published.
 
 ## repository map
 
