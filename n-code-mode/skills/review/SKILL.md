@@ -28,7 +28,7 @@ one line per finding: `<file>:L<n>: <tag> <what>. <replacement>.`
 - `yagni:` abstraction with one implementation, config nobody sets, layer with one caller
 - `shrink:` same logic, fewer lines. show the shorter form
 
-a single assert-based self-check is the minimum, never a deletion candidate.
+an existing assert-based self-check is never a deletion candidate.
 
 ## 2. contracts
 
