@@ -162,9 +162,9 @@ the cli exits 0 on a clean check or successful list or ledger, 1 when a check fi
 - a ceiling without an `until:` last line
 - a duplicate id inside a file, or across `CONTRACTS` files; when a scoped path contains a `CONTRACTS` file, a cross-file duplicate is reported on the in-scope side
 
-`check` scans the text files in which `git grep --untracked` finds `@cc`, tracked and untracked but not ignored, so it needs a git repository. git skips binaries and never enters a nested repository. `check` skips markdown examples; `list` includes directory-wide `CONTRACTS` but skips a markdown file's own examples. `ncm` does not judge prose or verify that code complies; the review skill does that. the exported `scan` and `runcli` functions are async and accept an optional `AbortSignal`; cancellation rejects rather than returning findings or a CLI status. the OMP `ncm` tool forwards its abort signal, and each checker git call has a 10 s timeout.
+`check` scans the text files in which `git grep --untracked` finds `@cc`, tracked and untracked but not ignored, so it needs a git repository. git skips binaries and never enters a nested repository. `check` skips markdown examples; `list` includes directory-wide `CONTRACTS` but skips a markdown file's own examples. `ncm` does not judge prose or verify that code complies; the review skill does that. the exported `scan` and `runCli` functions are async and accept an optional `AbortSignal`; cancellation rejects rather than returning findings or a CLI status. the OMP `ncm` tool forwards its abort signal, and each checker git call has a 10 s timeout.
 
-source: [async checker and git deadline](../n-code-mode/ncm.ts#L138-L142), [scan](../n-code-mode/ncm.ts#L180-L190), [cli cancellation](../n-code-mode/ncm.ts#L260-L287), [tool and notice lifecycle](../n-code-mode/index.ts#L8-L40), [turn-start hook](../n-code-mode/hooks/turn-start.ts), [stop gate](../n-code-mode/hooks/stop.ts)
+source: [async checker and git deadline](../n-code-mode/ncm.ts#L196-L206), [scan](../n-code-mode/ncm.ts#L268-L273), [cli cancellation](../n-code-mode/ncm.ts#L488-L517), [tool and notice lifecycle](../n-code-mode/index.ts#L13-L112), [turn-start hook](../n-code-mode/hooks/turn-start.ts), [stop gate](../n-code-mode/hooks/stop.ts)
 
 ## review
 

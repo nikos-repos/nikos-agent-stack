@@ -26,70 +26,105 @@ const source = /\.([cm]?[jt]s|[jt]sx)$/;
 const testFile = /[._](test|spec)\.([cm]?[jt]s|[jt]sx)$/; // the files `bun test` collects, probed on Bun 1.3.14
 
 function git(argv: string[], optional = false): string {
-	const run = Bun.spawnSync(["git", ...argv]);
-	if (run.success) return run.stdout.toString();
-	if (optional) return "";
-	throw new Error(`git ${argv.join(" ")} failed: ${run.stderr.toString().trim()}`);
+  const run = Bun.spawnSync(["git", ...argv]);
+  if (run.success) return run.stdout.toString();
+  if (optional) return "";
+  throw new Error(`git ${argv.join(" ")} failed: ${run.stderr.toString().trim()}`);
 }
 
 function paths(argv: string[]): string[] {
-	return git([...argv, "-z"]).split("\0").filter(Boolean);
+  return git([...argv, "-z"])
+    .split("\0")
+    .filter(Boolean);
 }
 
 /** The body rows of the one markdown table in `text`, cells trimmed and stripped of backticks. */
 function rows(text: string): string[][] {
-	return text.split("\n").filter((line) => line.startsWith("|")).slice(2)
-		.map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim().replaceAll("`", "")));
+  return text
+    .split("\n")
+    .filter((line) => line.startsWith("|"))
+    .slice(2)
+    .map((line) =>
+      line
+        .split("|")
+        .slice(1, -1)
+        .map((cell) => cell.trim().replaceAll("`", "")),
+    );
 }
 
 function rung(name: string, command: string[]): void {
-	console.log(`verify: ${name}: ${command.join(" ")}`);
-	const { exitCode } = Bun.spawnSync(command, { stdio: ["inherit", "inherit", "inherit"] });
-	if (exitCode === 0) return;
-	console.error(`verify: ${name} failed (exit ${exitCode})`);
-	process.exit(exitCode || 1);
+  console.log(`verify: ${name}: ${command.join(" ")}`);
+  const { exitCode } = Bun.spawnSync(command, { stdio: ["inherit", "inherit", "inherit"] });
+  if (exitCode === 0) return;
+  console.error(`verify: ${name} failed (exit ${exitCode})`);
+  process.exit(exitCode || 1);
 }
 
-const review = rows(git(["show", "HEAD:REVIEW.md"], true)).map(([triggers = "", check = ""]) => ({ globs: triggers.split(/\s+/), check }));
+const review = rows(git(["show", "HEAD:REVIEW.md"], true)).map(([triggers = "", check = ""]) => ({
+  globs: triggers.split(/\s+/),
+  check,
+}));
 
 if (flags.has("--rows")) {
-	for (const { globs, check } of review) {
-		const touched = git(["log", "-1", "--since=90.days", "--format=%h", "--", ...globs.map((glob) => `:(glob)${glob}`)]);
-		if (!touched.trim()) console.log(`stale: ${globs.join(" ")}: ${check}`);
-	}
-	process.exit(0);
+  for (const { globs, check } of review) {
+    const touched = git([
+      "log",
+      "-1",
+      "--since=90.days",
+      "--format=%h",
+      "--",
+      ...globs.map((glob) => `:(glob)${glob}`),
+    ]);
+    if (!touched.trim()) console.log(`stale: ${globs.join(" ")}: ${check}`);
+  }
+  process.exit(0);
 }
 
-const changed = [...new Set([...paths(["diff", "--name-only", "--no-renames", "HEAD"]), ...paths(["ls-files", "--others", "--exclude-standard"])])];
+const changed = [
+  ...new Set([
+    ...paths(["diff", "--name-only", "--no-renames", "HEAD"]),
+    ...paths(["ls-files", "--others", "--exclude-standard"]),
+  ]),
+];
 
 rung("check", ["bun", "run", "check"]);
 
-const owner = new Map(rows(await Bun.file("docs/test-map.md").text()).map(([module = "", test = ""]) => [module, test]));
+const owner = new Map(
+  rows(await Bun.file("docs/test-map.md").text()).map(([module = "", test = ""]) => [module, test]),
+);
 const owners = new Set<string>();
 const unowned: string[] = [];
 for (const file of changed) {
-	// A file with no row counts when it exists: a test file runs itself, any other source file has no owner.
-	let test = owner.get(file);
-	if (test === undefined && existsSync(file)) test = testFile.test(file) ? file : source.test(file) ? "untested" : undefined;
-	if (test === "untested") unowned.push(file);
-	else if (test) owners.add(test);
+  // A file with no row counts when it exists: a test file runs itself, any other source file has no owner.
+  let test = owner.get(file);
+  if (test === undefined && existsSync(file))
+    test = testFile.test(file) ? file : source.test(file) ? "untested" : undefined;
+  if (test === "untested") unowned.push(file);
+  else if (test) owners.add(test);
 }
 if (unowned.length) console.log(`verify: no owning test file: ${unowned.join(", ")}`);
 if (owners.size) rung("owning tests", ["bun", "test", ...[...owners].map((file) => `./${file}`)]);
 
 for (const { globs, check } of review) {
-	const matchers = globs.map((glob) => new Bun.Glob(glob));
-	if (changed.some((file) => matchers.some((glob) => glob.match(file)))) console.log(`review: ${globs.join(" ")}: ${check}`);
+  const matchers = globs.map((glob) => new Bun.Glob(glob));
+  if (changed.some((file) => matchers.some((glob) => glob.match(file))))
+    console.log(`review: ${globs.join(" ")}: ${check}`);
 }
 
 let suite = "";
 if (flags.has("--full")) {
-	if (paths(["ls-files", "--cached", "--others", "--exclude-standard"]).some((file) => testFile.test(file) && existsSync(file))) {
-		rung("full suite", ["bun", "test"]);
-		suite = "; full suite ok";
-	} else {
-		console.log("verify: no application tests");
-		suite = "; no application tests";
-	}
+  if (
+    paths(["ls-files", "--cached", "--others", "--exclude-standard"]).some(
+      (file) => testFile.test(file) && existsSync(file),
+    )
+  ) {
+    rung("full suite", ["bun", "test"]);
+    suite = "; full suite ok";
+  } else {
+    console.log("verify: no application tests");
+    suite = "; no application tests";
+  }
 }
-console.log(`Verified: bun run verify${flags.has("--full") ? " --full" : ""} (check ok; owning tests: ${owners.size ? `${owners.size} file(s) ok` : "none"}${suite})`);
+console.log(
+  `Verified: bun run verify${flags.has("--full") ? " --full" : ""} (check ok; owning tests: ${owners.size ? `${owners.size} file(s) ok` : "none"}${suite})`,
+);

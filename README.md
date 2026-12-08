@@ -202,14 +202,14 @@ fixed types are `tooling`, `environment`, `requirements`, `workflow`, `test`, `d
 
 friction capture is optional: no gate checks whether a session filed a record. if an agent files `none` after a failed tool result or a continuation forced by another blocking rule, the extension writes the non-blocking `clean_under_errors` telemetry event.
 
-command-line gate commands use the same predicates as the extension:
+the `gate-checker` command is built from the same scope, risk, rule, ledger, scratchpad, lease, and replay modules as the extension:
 
 ```sh
-bun run gate-checker/gate-cli.js audit --kind uncommitted --cwd . --json
-bun run gate-checker/gate-cli.js cutover --base HEAD~1 --cwd .
-bun run gate-checker/gate-cli.js stats --json
-bun run gate-checker/gate-cli.js lease status [--cwd path] [--json]
-bun run gate-checker/gate-cli.js lease release [--cwd path] --stale-only
+bun run gate-checker/bin.ts audit --kind uncommitted --cwd . --json
+bun run gate-checker/bin.ts cutover --base HEAD~1 --cwd .
+bun run gate-checker/bin.ts stats --json
+bun run gate-checker/bin.ts lease status [--cwd path] [--json]
+bun run gate-checker/bin.ts lease release [--cwd path] --stale-only
 ```
 
 `stats` reports frustration counts by type and source (`agent`, `auto`, or `legacy`) and the number of `clean_under_errors` events, in both text and json output. the [gates plugin user guide](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/gates-plugin-user-guide.md) documents authorized force release.
@@ -304,27 +304,52 @@ terra advisor:
 | path                                                                                                                                      | purpose                                                                               |
 | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | [`package.json`](package.json)                                                                                                            | plugin manifest: extension entry points, exports, binary, and packaged files          |
-| [`gate-checker/index.ts`](gate-checker/index.ts)                                                                                          | gate extension: lifecycle hooks, evidence capture, enforcement, and commands          |
-| [`gate-checker/config.js`](gate-checker/config.js)                                                                                        | engagement dial, level policies, and persisted configuration                          |
-| [`gate-checker/frustrations.js`](gate-checker/frustrations.js)                                                                            | validated scratchpad records and taxonomy |
-| [`gate-checker/predicates.js`](gate-checker/predicates.js)                                                                                | shared deterministic gate predicates                                                  |
-| [`gate-checker/scope.js`](gate-checker/scope.js)                                                                                          | canonical repository scopes and baseline capture                                      |
-| [`gate-checker/risks.js`](gate-checker/risks.js)                                                                                          | change-risk classification for audited scopes                                         |
-| [`gate-checker/provenance.js`](gate-checker/provenance.js)                                                                                | subagent manifest and claim extraction                                                |
-| [`gate-checker/ledger.js`](gate-checker/ledger.js)                                                                                        | append-only record of every gate fire and outcome                                     |
-| [`gate-checker/journal.js`](gate-checker/journal.js)                                                                                      | request journal and recovery state                                                    |
-| [`gate-checker/lease.js`](gate-checker/lease.js)                                                                                          | cooperative worktree operation lease                                                   |
-| [`gate-checker/mutation-lease.ts`](gate-checker/mutation-lease.ts)                                                                        | which tool calls take the lease, how long they hold it, and `/gates lease`             |
-| [`gate-checker/gate-cli.js`](gate-checker/gate-cli.js)                                                                                    | cutover, audit, telemetry, and lease recovery command-line interface                  |
-| [`omnipotence/index.ts`](omnipotence/index.ts)                                                                                            | native omp commands, result tool, session recovery, and hidden-turn scheduling        |
-| [`omnipotence/engine.ts`](omnipotence/engine.ts)                                                                                          | deterministic process replay, effects, subprocesses, modes, and terminal behavior     |
-| [`omnipotence/store.ts`](omnipotence/store.ts)                                                                                            | sqlite event record, projections, fencing, profiles, blueprints, doctor, and repair   |
-| [`omnipotence/cli.ts`](omnipotence/cli.ts)                                                                                                | public `omnipotence` command-line interface                                           |
+| [`gate-checker/index.ts`](gate-checker/index.ts) | gate extension entry: builds the gate modules and registers them with omp |
+| [`gate-checker/extension.ts`](gate-checker/extension.ts) | request lifecycle, evidence capture, enforcement, and the session-stop decision |
+| [`gate-checker/host.ts`](gate-checker/host.ts) | omp event handlers, the `/gates` command, and the `record_frustration` tool |
+| [`gate-checker/contract.ts`](gate-checker/contract.ts) | shared gate types and one interface per gate module |
+| [`gate-checker/git.ts`](gate-checker/git.ts) | the one git runner and the repository identity |
+| [`gate-checker/config.ts`](gate-checker/config.ts) | persisted configuration: level, per-repository verify commands, and complexity command |
+| [`gate-checker/policy.ts`](gate-checker/policy.ts) | level policies, rule families, settlement grading, and status text |
+| [`gate-checker/scope.ts`](gate-checker/scope.ts) | canonical repository scopes, request binding, and baseline capture |
+| [`gate-checker/risks.ts`](gate-checker/risks.ts) | change-risk classification for audited scopes |
+| [`gate-checker/evidence.ts`](gate-checker/evidence.ts) | per-request tool evidence: questions, writes, snapshot tags, tool errors, and verify results |
+| [`gate-checker/provenance.ts`](gate-checker/provenance.ts) | subagent manifest and claim extraction, and the subagent instructions |
+| [`gate-checker/rules/`](gate-checker/rules/) | delivery rules: completion, citation, snapshot, subagent, and raw-commit checks, plus the replay catalog |
+| [`gate-checker/commands.ts`](gate-checker/commands.ts) | verify, complexity, and commit-state commands, run without a shell |
+| [`gate-checker/journal.ts`](gate-checker/journal.ts) | request journal and recovery state |
+| [`gate-checker/lease.ts`](gate-checker/lease.ts) | cooperative worktree operation lease |
+| [`gate-checker/mutation-lease.ts`](gate-checker/mutation-lease.ts) | which tool calls take the lease, how long they hold it, and `/gates lease` |
+| [`gate-checker/ledger.ts`](gate-checker/ledger.ts) | append-only record of every gate fire and outcome |
+| [`gate-checker/frustrations.ts`](gate-checker/frustrations.ts) | validated scratchpad records and taxonomy |
+| [`gate-checker/replay.ts`](gate-checker/replay.ts) | rule replay against recorded transcript cases, and replay records |
+| [`gate-checker/cli.ts`](gate-checker/cli.ts) | cutover, audit, telemetry, lease recovery, and replay commands |
+| [`gate-checker/bin.ts`](gate-checker/bin.ts) | `gate-checker` executable |
+| [`stop-slot.ts`](stop-slot.ts) | shared per-session stop slots and their decision order |
+| [`omnipotence/index.ts`](omnipotence/index.ts) | omnipotence extension entry: builds the modules and registers them with omp |
+| [`omnipotence/extension.ts`](omnipotence/extension.ts) | native omp commands, the `omnipotence_result` tool, and session lifecycle |
+| [`omnipotence/host.ts`](omnipotence/host.ts) | operation queue, blueprint loading, hidden-turn dispatch, sleep timers, session stop, and recovery |
+| [`omnipotence/contract.ts`](omnipotence/contract.ts) | shared types, authoring types, and one interface per module |
+| [`omnipotence/schema.ts`](omnipotence/schema.ts) | json schema validation, json normalization, and the authoring functions |
+| [`omnipotence/errors.ts`](omnipotence/errors.ts) | typed error codes and the cli error code each one reports under |
+| [`omnipotence/store/`](omnipotence/store/) | sqlite event record, projections, fencing, profiles, blueprints, doctor, and repair |
+| [`omnipotence/engine.ts`](omnipotence/engine.ts) | deterministic process replay, effects, subprocesses, modes, and terminal behavior |
+| [`omnipotence/engine-replay.ts`](omnipotence/engine-replay.ts) | process registry, replay identities, plan context, and context lifetime |
+| [`omnipotence/hooks.ts`](omnipotence/hooks.ts) | hook registry: selection, order, and timeouts |
+| [`omnipotence/blueprints.ts`](omnipotence/blueprints.ts) | blueprint manifests, install, rollback, removal, and verified loading |
+| [`omnipotence/profiles.ts`](omnipotence/profiles.ts) | profile validation and the effective profile merge |
+| [`omnipotence/modes.ts`](omnipotence/modes.ts) | execution policy of each mode |
+| [`omnipotence/status.ts`](omnipotence/status.ts) | status line text |
+| [`omnipotence/factory.ts`](omnipotence/factory.ts) | `/factory` flags and target resolution |
+| [`omnipotence/cli.ts`](omnipotence/cli.ts) | public `omnipotence` command-line interface |
+| [`omnipotence/bin.ts`](omnipotence/bin.ts) | `omnipotence` executable |
+| [`omnipotence/api.ts`](omnipotence/api.ts) | public authoring api, exported as `nikos-agent-stack/omnipotence` |
 | [`ask-questionnaire/index.ts`](ask-questionnaire/index.ts)                                                                                | questionnaire extension around the native `ask` tool                                  |
 | [`reasoning-locks/index.ts`](reasoning-locks/index.ts)                                                                                    | per-profile reasoning levels: drops an out-of-range `effort` from `task` calls          |
 | [`advisor/WATCHDOG.yml`](advisor/WATCHDOG.yml)                                                                                            | native terra advisor watchdog configuration and prompt-enforced evidence rules        |
 | [`advisor/index.ts`](advisor/index.ts)                                                                                                    | `/advisor-install` slash command                                                      |
-| [`advisor/cli.js`](advisor/cli.js)                                                                                                        | `nikos-advisor install` command-line installer                                        |
+| [`advisor/install.ts`](advisor/install.ts) | watchdog validation, merge, backup, and atomic write behind both install commands |
+| [`advisor/cli.ts`](advisor/cli.ts) | `nikos-advisor install` command-line installer |
 | [`orchestrate-prompt/index.ts`](orchestrate-prompt/index.ts)                                                                                       | standalone prose orchestration prompt extension                                      |
 | [`orchestrate-prompt/prompt.md`](orchestrate-prompt/prompt.md)                                                                                     | bundled editable orchestration prompt template                                      |
 | [`docs/orchestrate-prompt-user-guide.md`](docs/orchestrate-prompt-user-guide.md)                                                           | installation, customization, activation, and prompt behavior guide                  |

@@ -1,58 +1,60 @@
+/**
+ * The cooperative worktree lease around destructive native tools: which calls take a lease, how long they hold
+ * it, and the /gates lease subcommand. `lease.ts` owns the on-disk records and arbitration.
+ */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve as resolvePath } from "node:path";
-import type { ToolInput } from "./index.ts";
-import {
-  acquirelease,
-  formatleasestatus,
-  inspectlease,
-  leasefields,
-  releaselease,
-  releasestalelease,
-} from "./lease.js";
-import { isInside } from "./predicates.js";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import type {
+  CreateMutationLease,
+  Env,
+  LeaseRecord,
+  LeaseStatus,
+  MutationLeaseGate,
+  ToolCall,
+  ToolInput,
+  WorktreeLease,
+} from "./contract.ts";
 
-// the cooperative worktree lease around destructive native tools: which calls take a lease, how long
-// they hold it, and the /gates lease subcommand. lease.js owns the on-disk records and arbitration.
-
-type LeaseRecord = {
-  path?: string;
-  token?: string;
-  owner_id?: string;
-  request_id?: string;
-  session_id?: string;
-  session_file?: string;
-  agent_id?: string | null;
-  tool_call_id?: string;
-  tool_name?: string;
-  target?: string | null;
-  fence?: number;
-  repo_root?: string;
-  acquired?: boolean;
-  recovered?: boolean;
-  status?: string;
-  record?: LeaseRecord | null;
-  waited_ms?: number;
-  timed_out?: boolean;
-  error?: string;
-};
 type LeaseScope = { cwd: string; target: string | null };
-type ActiveOperation = { lease: LeaseRecord; toolName: string; target: string | null; generation: number };
-type LeaseStatus = { status?: string; stale?: boolean; record?: LeaseRecord | null };
-// a tool call the lease may cover.
-type OperationCall = { toolName: string; toolCallId: string; input: ToolInput; sessionId?: string };
-type ToolEndNotice = { toolCallId: string; isError: boolean };
+type ActiveOperation = {
+  lease: LeaseRecord;
+  toolName: string;
+  target: string | null;
+  generation: number;
+};
+/** one session's leasing state; every entry point reads and changes it. */
+type LeaseState = {
+  gate: MutationLeaseGate;
+  lease: WorktreeLease;
+  env: Env;
+  ownerId: string;
+  enabled: boolean;
+  generation: number;
+  active: Map<string, ActiveOperation>;
+  pending: Map<string, { ended: boolean }>;
+};
+
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 function absolutePathPreserving(base: string, child: string): string {
   if (isAbsolute(child)) return child;
-  return `${(isAbsolute(base) ? base : resolvePath(base)).replace(/\/+$/, "")}/${child}`;
+  return `${(isAbsolute(base) ? base : resolve(base)).replace(/\/+$/, "")}/${child}`;
+}
+function missingPath(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "ENOENT" || error.code === "ENOTDIR")
+  );
 }
 function canonicalPath(path: string): string | null {
-  let candidate = isAbsolute(path) ? path : resolvePath(path);
+  let candidate = isAbsolute(path) ? path : resolve(path);
   const missing: string[] = [];
-  for (; ;) {
+  for (;;) {
     try {
-      return resolvePath(realpathSync(candidate), ...missing);
+      return resolve(realpathSync(candidate), ...missing);
     } catch (error) {
       if (!missingPath(error)) throw error;
     }
@@ -62,8 +64,9 @@ function canonicalPath(path: string): string | null {
     candidate = parent;
   }
 }
-function missingPath(error: unknown): boolean {
-  return error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR");
+function isInside(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 function isInternalUri(value: string): boolean {
   const trimmed = value.trim();
@@ -92,16 +95,23 @@ function effectiveLeaseInput(toolName: string, input: ToolInput): ToolInput {
  * until: omp reports which paths a bash call touched.
  */
 const destructiveBash = /(?:^|[\s;&|(`'"\\/])(?:rm|rmdir|unlink|mv)(?=[\s;&|)`'"]|$)/;
-function leaseScope(event: OperationCall, context: ExtensionContext, repoRoot: string | null): LeaseScope | null {
-  const editsFile = event.toolName === "write" || event.toolName === "edit";
-  if (!repoRoot || (!editsFile && (event.toolName !== "bash" || !destructiveBash.test(event.input.command ?? ""))))
+function leaseScope(
+  call: ToolCall,
+  context: ExtensionContext,
+  repoRoot: string | null,
+): LeaseScope | null {
+  const editsFile = call.toolName === "write" || call.toolName === "edit";
+  if (
+    !repoRoot ||
+    (!editsFile && (call.toolName !== "bash" || !destructiveBash.test(call.input.command ?? "")))
+  )
     return null;
   const root = canonicalPath(repoRoot);
   if (!root) return null;
-  const input = effectiveLeaseInput(event.toolName, event.input);
+  const input = effectiveLeaseInput(call.toolName, call.input);
   const contextCwd = context.cwd || ".";
   if (editsFile) {
-    const declaredPaths = event.toolName === "edit" && input.paths ? input.paths : [input.path];
+    const declaredPaths = call.toolName === "edit" && input.paths ? input.paths : [input.path];
     if (input.cwd && isInternalUri(input.cwd)) return null;
     const declaredCwd = input.cwd ? absolutePathPreserving(contextCwd, input.cwd) : contextCwd;
     const targets: string[] = [];
@@ -120,23 +130,28 @@ function leaseScope(event: OperationCall, context: ExtensionContext, repoRoot: s
     return { cwd: root, target: targets.length === 1 ? relative(root, targets[0]) || "." : null };
   }
   const declaredCwd = input.cwd || contextCwd;
-  if (isInternalUri(declaredCwd) || /^[A-Za-z]:[\\/]/.test(declaredCwd) || declaredCwd.startsWith("\\\\")) return null;
+  if (
+    isInternalUri(declaredCwd) ||
+    /^[A-Za-z]:[\\/]/.test(declaredCwd) ||
+    declaredCwd.startsWith("\\\\")
+  )
+    return null;
   const cwd = canonicalPath(absolutePathPreserving(contextCwd, declaredCwd));
   return cwd && isInside(root, cwd) ? { cwd, target: null } : null;
 }
-function operationAgentId(sessionFile: string | null | undefined, sessionId?: string | null): string | null {
-  if (!sessionFile || !existsSync(sessionFile)) return null;
+function operationAgentId(sessionFile: string, sessionId: string): string | null {
+  if (!existsSync(sessionFile)) return null;
   const name = basename(sessionFile);
   const suffix = name.match(/\.(?:jsonl?|ndjson)$/i)?.[0] ?? "";
   const stem = suffix ? name.slice(0, -suffix.length) : name;
   if (!stem) return null;
   if (suffix && existsSync(`${dirname(sessionFile)}${suffix}`)) return stem;
-  return stem === "main" || (sessionId && (stem === sessionId || stem.endsWith(`_${sessionId}`))) ? "main" : null;
+  return stem === "main" || stem === sessionId || stem.endsWith(`_${sessionId}`) ? "main" : null;
 }
 function materializedSessionFile(value: string | null | undefined): string | null {
   if (!value?.trim()) return null;
   try {
-    const resolved = resolvePath(realpathSync(value));
+    const resolved = resolve(realpathSync(value));
     return statSync(resolved).isFile() ? resolved : null;
   } catch (error) {
     if (missingPath(error)) return null;
@@ -170,8 +185,229 @@ function resolveLeaseRelation(
   const holderParent = materializedParentSessionFile(holder);
   return currentParent && holderParent && currentParent === holderParent ? "sibling" : "unknown";
 }
+/** the valid lease a held status carries; null for every other status. */
+function heldRecord(status: LeaseStatus): LeaseRecord | null {
+  return status.status === "held" ? (status.record as LeaseRecord) : null;
+}
+
+function releaseRecord(state: LeaseState, lease: LeaseRecord, reason: string): boolean {
+  let released = false;
+  let failure: string | undefined;
+  try {
+    released = state.lease.release(lease);
+    if (!released) released = state.lease.release(lease);
+  } catch (error) {
+    failure = String(error);
+  }
+  state.gate.record("lease_released", {
+    ...state.lease.fields(lease),
+    reason,
+    released,
+    error: failure,
+  });
+  return released;
+}
+function releaseOperation(state: LeaseState, toolCallId: string, reason: string): boolean {
+  const operation = state.active.get(toolCallId);
+  if (!operation) return false;
+  state.active.delete(toolCallId);
+  for (const other of state.active.values()) if (other.lease === operation.lease) return false;
+  return releaseRecord(state, operation.lease, reason);
+}
+function releaseAll(state: LeaseState, reason: string): void {
+  state.generation++;
+  for (const id of state.active.keys()) releaseOperation(state, id, reason);
+}
+function releaseStaleSession(
+  state: LeaseState,
+  repoRoot: string | null,
+  sessionFile: string | null | undefined,
+  reason: string,
+): void {
+  if (!repoRoot || !sessionFile) return;
+  try {
+    const status = state.lease.inspect(repoRoot);
+    const record = heldRecord(status);
+    if (!record || !status.stale || record.session_file !== sessionFile) return;
+    const fields = state.lease.fields(record);
+    state.gate.record("lease_heartbeat_stale", { ...fields, reason, ts: Date.now() });
+    const released = state.lease.releaseStale(record);
+    state.gate.record("lease_released", { ...fields, reason, released });
+    if (released) state.gate.record("lease_recovered", { ...fields, reason, ts: Date.now() });
+  } catch (error) {
+    state.gate.record("lease_released", {
+      reason,
+      session_file: sessionFile,
+      released: false,
+      error: String(error),
+    });
+  }
+}
+/** the block reason, or null when the call may run under this generation's lease, a new one, or an ancestor's. */
+async function acquireOperation(
+  state: LeaseState,
+  call: ToolCall,
+  context: ExtensionContext,
+  scope: LeaseScope,
+): Promise<string | null> {
+  const sessionId = call.sessionId ?? context.sessionManager.getSessionId();
+  const sessionFile = context.sessionManager.getSessionFile() ?? null;
+  if (!sessionId || !sessionFile)
+    return "mutation lease requires the active session id and session file";
+  const metadata = {
+    cwd: scope.cwd,
+    owner_id: state.ownerId,
+    request_id: state.gate.requestId() ?? randomUUID(),
+    session_id: sessionId,
+    session_file: sessionFile,
+    agent_id: operationAgentId(sessionFile, sessionId),
+    tool_call_id: call.toolCallId,
+    tool_name: call.toolName,
+    target: scope.target,
+  };
+  // a call of the current generation shares that generation's lease.
+  const acquisitionGeneration = state.generation;
+  let shared: LeaseRecord | undefined;
+  for (const operation of state.active.values())
+    if (operation.generation === acquisitionGeneration) {
+      shared = operation.lease;
+      break;
+    }
+  let lease: LeaseRecord;
+  let recovered = false;
+  if (shared) lease = shared;
+  else {
+    let status: LeaseStatus;
+    try {
+      status = state.lease.inspect(scope.cwd);
+    } catch (error) {
+      return `mutation lease could not be inspected: ${errorText(error)}`;
+    }
+    if (
+      !status.stale &&
+      resolveLeaseRelation(sessionFile, heldRecord(status)?.session_file) === "parent"
+    )
+      return null;
+    state.gate.record("lease_wait_started", { ...metadata, ts: Date.now() });
+    const pending = { ended: false };
+    state.pending.set(call.toolCallId, pending);
+    let result: Awaited<ReturnType<WorktreeLease["acquire"]>>;
+    try {
+      // unset or unparsable, the wait is NaN, which the lease reads as its default.
+      const waitMs = Number(state.env.OMP_GATE_MUTATION_LEASE_WAIT_MS);
+      result = await state.lease.acquire({ ...metadata, waitMs });
+    } catch (error) {
+      return `mutation lease could not be acquired: ${errorText(error)}`;
+    } finally {
+      if (state.pending.get(call.toolCallId) === pending) state.pending.delete(call.toolCallId);
+    }
+    if (pending.ended || acquisitionGeneration !== state.generation) {
+      if (result.acquired)
+        releaseRecord(
+          state,
+          result.record,
+          pending.ended ? "tool_end_before_acquire" : "generation_changed",
+        );
+      return null;
+    }
+    if (!result.acquired) {
+      const relation = resolveLeaseRelation(sessionFile, heldRecord(result)?.session_file);
+      if (relation === "parent") return null;
+      const reason = state.lease.format(result, {
+        waitedMs: result.waited_ms,
+        relation,
+        cwd: scope.cwd,
+      });
+      // acquisition stops early only at a malformed record; any other refusal waited out its window.
+      if (result.status !== "malformed")
+        state.gate.record("lease_wait_timed_out", { ...metadata, reason, ts: Date.now() });
+      return reason;
+    }
+    lease = result.record;
+    recovered = result.recovered;
+  }
+  state.active.set(call.toolCallId, {
+    lease,
+    toolName: call.toolName,
+    target: scope.target,
+    generation: acquisitionGeneration,
+  });
+  if (shared) return null;
+  state.gate.record("lease_acquired", { ...state.lease.fields(lease), recovered, ts: Date.now() });
+  if (recovered)
+    state.gate.record("lease_recovered", { ...state.lease.fields(lease), ts: Date.now() });
+  return null;
+}
+function statusReport(state: LeaseState, context: ExtensionContext): string {
+  const cwd = state.gate.repoRoot() ?? context.cwd;
+  const lines = [
+    `mutation lease enabled: ${state.enabled ? "on" : "off"}`,
+    `owned active operations: ${state.active.size}`,
+  ];
+  for (const [id, operation] of state.active)
+    lines.push(
+      `  tool call: ${id} · tool name: ${operation.toolName} · target: ${operation.target ?? "unknown"}`,
+    );
+  try {
+    const status = state.lease.inspect(cwd);
+    const relation = resolveLeaseRelation(
+      context.sessionManager.getSessionFile(),
+      heldRecord(status)?.session_file,
+    );
+    lines.push(`current holder: ${state.lease.format(status, { relation, cwd })}`);
+  } catch (error) {
+    lines.push(`current holder: unknown (${errorText(error)})`);
+  }
+  return lines.join("\n");
+}
+async function command(state: LeaseState, args: string, context: ExtensionContext): Promise<void> {
+  const subcommand = args.trim().toLowerCase() || "status";
+  if (subcommand === "status") {
+    context.ui.notify(statusReport(state, context), "info");
+    return;
+  }
+  if (subcommand === "on") {
+    state.enabled = true;
+    context.ui.notify(statusReport(state, context), "info");
+    return;
+  }
+  if (subcommand !== "off") {
+    context.ui.notify("usage: /gates lease status|on|off", "error");
+    return;
+  }
+  if (state.active.size) {
+    context.ui.notify("cannot disable mutation lease while an operation is active", "error");
+    return;
+  }
+  const cwd = state.gate.repoRoot() ?? context.cwd;
+  try {
+    const record = heldRecord(state.lease.inspect(cwd));
+    if (record?.owner_id === state.ownerId) {
+      if (!state.lease.release(record)) {
+        context.ui.notify(
+          "cannot disable mutation lease: current lease could not be released",
+          "error",
+        );
+        return;
+      }
+      state.gate.record("lease_manual_release", {
+        ...state.lease.fields(record),
+        mode: "off",
+        ts: Date.now(),
+      });
+    }
+    state.enabled = false;
+    context.ui.notify(statusReport(state, context), "info");
+  } catch (error) {
+    context.ui.notify(`cannot disable mutation lease: ${errorText(error)}`, "error");
+  }
+}
 
 /**
+ * The gate supplies whether it is enabled, the active request, the bound repository and its ledger writer;
+ * `OMP_GATE_MUTATION_LEASE` set to 0, false or off starts the session with leasing off, and
+ * `OMP_GATE_MUTATION_LEASE_WAIT_MS` bounds each acquisition's wait.
+ *
  * @cc [label:product] mutation-lease-tool-span
  * edit, write and destructive bash take the worktree lease in tool_call and drop it at their
  * tool_execution_end, which omp emits for every prepared call: finished, backgrounded, denied, blocked or
@@ -186,238 +422,43 @@ function resolveLeaseRelation(
  * deletes: heartbeat timers and async-job polling.
  * until: omp reports which paths a bash call touched or offers one central lock for mutations.
  */
-export type MutationLease = {
-  // returns the block reason when a lease conflict stops the call, or null when it may run.
-  onToolCall(event: OperationCall, context: ExtensionContext): Promise<string | null>;
-  onToolEnd(event: ToolEndNotice): void;
-  releaseAll(reason: string): void;
-  releaseStaleSession(repoRoot: string | null, sessionFile: string | null | undefined, reason: string): void;
-  // the /gates lease subcommand: status, on, or off for this session.
-  command(args: string, context: ExtensionContext): Promise<void>;
-};
-
-// the gate supplies whether it is enabled, the active request, the bound repository and its ledger writer.
-export function createMutationLease(
-  gate: {
-    enabled(): boolean;
-    requestId(): string | null;
-    repoRoot(): string | null;
-    record(event: string, fields: Record<string, unknown>): void;
-  },
-): MutationLease {
-  const leaseOwnerId = randomUUID();
-  let leaseEnabled = !["0", "false", "off"].includes(
-    (process.env.OMP_GATE_MUTATION_LEASE ?? "")
-      .trim()
-      .toLowerCase(),
-  );
-  const activeOperations = new Map<string, ActiveOperation>();
-  const pendingAcquisitions = new Map<string, { ended: boolean }>();
-  let generation = 0;
-  const releaseRecord = (lease: LeaseRecord, reason: string): boolean => {
-    let released = false;
-    let failure: string | undefined;
-    try {
-      released = releaselease(lease);
-      if (!released) released = releaselease(lease);
-    } catch (error) {
-      failure = String(error);
-    }
-    gate.record("lease_released", { ...leasefields(lease), reason, released, error: failure });
-    return released;
+export const createMutationLease: CreateMutationLease = (gate, lease, env) => {
+  const state: LeaseState = {
+    gate,
+    lease,
+    env,
+    ownerId: randomUUID(),
+    enabled: !["0", "false", "off"].includes(
+      (env.OMP_GATE_MUTATION_LEASE ?? "").trim().toLowerCase(),
+    ),
+    generation: 0,
+    active: new Map(),
+    pending: new Map(),
   };
-  const releaseOperation = (toolCallId: string, reason: string): boolean => {
-    const operation = activeOperations.get(toolCallId);
-    if (!operation) return false;
-    activeOperations.delete(toolCallId);
-    for (const other of activeOperations.values())
-      if (other.lease === operation.lease) return false;
-    return releaseRecord(operation.lease, reason);
-  };
-  const releaseAllOperations = (reason: string): void => {
-    generation++;
-    for (const id of activeOperations.keys()) releaseOperation(id, reason);
-  };
-  const releaseStaleSessionLease = (
-    repoRoot: string | null,
-    sessionFile: string | null | undefined,
-    reason: string,
-  ): void => {
-    if (!repoRoot || !sessionFile) return;
-    try {
-      const status: LeaseStatus = inspectlease({ cwd: repoRoot });
-      const record = status.record;
-      if (status.status !== "held" || status.stale !== true || !record || record.session_file !== sessionFile) return;
-      gate.record("lease_heartbeat_stale", { ...leasefields(record), reason, ts: Date.now() });
-      const released = releasestalelease(record);
-      gate.record("lease_released", { ...leasefields(record), reason, released });
-      if (released) gate.record("lease_recovered", { ...leasefields(record), reason, ts: Date.now() });
-    } catch (error) {
-      gate.record("lease_released", { reason, session_file: sessionFile, released: false, error: String(error) });
-    }
-  };
-  const acquireOperation = async (
-    event: OperationCall,
-    context: ExtensionContext,
-    scope: LeaseScope,
-  ): Promise<string | null> => {
-    const sessionId = event.sessionId ?? context.sessionManager.getSessionId();
-    const sessionFile = context.sessionManager.getSessionFile() ?? null;
-    if (!sessionId || !sessionFile) return "mutation lease requires the active session id and session file";
-    const metadata = {
-      cwd: scope.cwd,
-      owner_id: leaseOwnerId,
-      request_id: gate.requestId() ?? randomUUID(),
-      session_id: sessionId,
-      session_file: sessionFile,
-      agent_id: operationAgentId(sessionFile, sessionId),
-      tool_call_id: event.toolCallId,
-      tool_name: event.toolName,
-      target: scope.target,
-    };
-    const waitMs = Number(process.env.OMP_GATE_MUTATION_LEASE_WAIT_MS);
-    const acquisitionOptions = Number.isFinite(waitMs)
-      ? { ...metadata, acquisition_wait_ms: Math.max(0, waitMs) }
-      : metadata;
-    // a call of the current generation shares that generation's lease.
-    const acquisitionGeneration = generation;
-    let shared: LeaseRecord | undefined;
-    for (const operation of activeOperations.values())
-      if (operation.generation === acquisitionGeneration) {
-        shared = operation.lease;
-        break;
-      }
-    let result: LeaseRecord;
-    if (shared) result = shared;
-    else {
-      let status: LeaseStatus;
-      try {
-        status = inspectlease({ cwd: scope.cwd });
-      } catch (error) {
-        return `mutation lease could not be inspected: ${error instanceof Error ? error.message : String(error)}`;
-      }
+  return {
+    async onToolCall(call, context) {
       if (
-        status.status === "held" &&
-        status.stale === false &&
-        resolveLeaseRelation(sessionFile, status.record?.session_file) === "parent"
+        !state.enabled ||
+        !gate.enabled() ||
+        !call.toolCallId ||
+        state.active.has(call.toolCallId)
       )
         return null;
-      gate.record("lease_wait_started", { ...metadata, ts: Date.now() });
-      const pending = { ended: false };
-      pendingAcquisitions.set(event.toolCallId, pending);
       try {
-        result = await acquirelease(acquisitionOptions);
+        const scope = leaseScope(call, context, gate.repoRoot());
+        return scope ? await acquireOperation(state, call, context, scope) : null;
       } catch (error) {
-        return `mutation lease could not be acquired: ${error instanceof Error ? error.message : String(error)}`;
-      } finally {
-        if (pendingAcquisitions.get(event.toolCallId) === pending) pendingAcquisitions.delete(event.toolCallId);
-      }
-      if (pending.ended || acquisitionGeneration !== generation) {
-        if (result.acquired === true)
-          releaseRecord(result, pending.ended ? "tool_end_before_acquire" : "generation_changed");
-        return null;
-      }
-      if (result.acquired !== true) {
-        const relation = result.status === "held" ? resolveLeaseRelation(sessionFile, result.record?.session_file) : "unknown";
-        if (relation === "parent") return null;
-        const reason = formatleasestatus(result, {
-          waited_ms: result.waited_ms ?? 0,
-          relation,
-          cwd: scope.cwd,
-        });
-        if (result.timed_out === true) gate.record("lease_wait_timed_out", { ...metadata, reason, ts: Date.now() });
-        return reason;
-      }
-    }
-    activeOperations.set(event.toolCallId, {
-      lease: result,
-      toolName: event.toolName,
-      target: scope.target,
-      generation: acquisitionGeneration,
-    });
-    if (shared) return null;
-    gate.record("lease_acquired", { ...leasefields(result), recovered: result.recovered, ts: Date.now() });
-    if (result.recovered === true) gate.record("lease_recovered", { ...leasefields(result), ts: Date.now() });
-    return null;
-  };
-  const leaseStatusReport = (context: ExtensionContext): string => {
-    const cwd = gate.repoRoot() ?? context.cwd;
-    const lines = [
-      `mutation lease enabled: ${leaseEnabled ? "on" : "off"}`,
-      `owned active operations: ${activeOperations.size}`,
-    ];
-    for (const [id, operation] of activeOperations)
-      lines.push(`  tool call: ${id} · tool name: ${operation.toolName} · target: ${operation.target ?? "unknown"}`);
-    try {
-      const status: LeaseStatus = inspectlease({ cwd });
-      const formatted = formatleasestatus(status, {
-        relation: status.status === "held" ? resolveLeaseRelation(context.sessionManager.getSessionFile(), status.record?.session_file) : "unknown",
-        cwd,
-      });
-      lines.push(`current holder: ${formatted}`);
-    } catch (error) {
-      lines.push(`current holder: unknown (${error instanceof Error ? error.message : String(error)})`);
-    }
-    return lines.join("\n");
-  };
-  const command = async (args: string, context: ExtensionContext): Promise<void> => {
-    const subcommand = args.trim().toLowerCase() || "status";
-    if (subcommand === "status") {
-      context.ui.notify(leaseStatusReport(context), "info");
-      return;
-    }
-    if (subcommand === "on") {
-      leaseEnabled = true;
-      context.ui.notify(leaseStatusReport(context), "info");
-      return;
-    }
-    if (subcommand !== "off") {
-      context.ui.notify("usage: /gates lease status|on|off", "error");
-      return;
-    }
-    if (activeOperations.size) {
-      context.ui.notify("cannot disable mutation lease while an operation is active", "error");
-      return;
-    }
-    const cwd = gate.repoRoot() ?? context.cwd;
-    try {
-      const status: LeaseStatus = inspectlease({ cwd });
-      const record = status.record;
-      if (status.status === "held" && record?.owner_id === leaseOwnerId) {
-        const released = releaselease(record);
-        if (!released) {
-          context.ui.notify("cannot disable mutation lease: current lease could not be released", "error");
-          return;
-        }
-        gate.record("lease_manual_release", { ...leasefields(record), mode: "off", ts: Date.now() });
-      }
-      leaseEnabled = false;
-      context.ui.notify(leaseStatusReport(context), "info");
-    } catch (error) {
-      context.ui.notify(
-        `cannot disable mutation lease: ${error instanceof Error ? error.message : String(error)}`,
-        "error",
-      );
-    }
-  };
-
-  return {
-    async onToolCall(event, context) {
-      if (!leaseEnabled || !gate.enabled() || !event.toolCallId || activeOperations.has(event.toolCallId)) return null;
-      try {
-        const scope = leaseScope(event, context, gate.repoRoot());
-        return scope ? await acquireOperation(event, context, scope) : null;
-      } catch (error) {
-        return `mutation lease could not be checked: ${error instanceof Error ? error.message : String(error)}`;
+        return `mutation lease could not be checked: ${errorText(error)}`;
       }
     },
-    onToolEnd(event) {
-      const pending = pendingAcquisitions.get(event.toolCallId);
+    onToolEnd(end) {
+      const pending = state.pending.get(end.toolCallId);
       if (pending) pending.ended = true;
-      releaseOperation(event.toolCallId, event.isError ? "tool_error" : "tool_result");
+      releaseOperation(state, end.toolCallId, end.isError ? "tool_error" : "tool_result");
     },
-    releaseAll: releaseAllOperations,
-    releaseStaleSession: releaseStaleSessionLease,
-    command,
+    releaseAll: (reason) => releaseAll(state, reason),
+    releaseStaleSession: (repoRoot, sessionFile, reason) =>
+      releaseStaleSession(state, repoRoot, sessionFile, reason),
+    command: (args, context) => command(state, args, context),
   };
-}
+};

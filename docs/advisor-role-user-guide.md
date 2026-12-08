@@ -8,7 +8,7 @@ source: [package](../package.json), [command registration](../advisor/index.ts),
 
 for the omp flow, use an omp installation with plugin support and the `omp plugin` command. use bun 1.3.14 or later for this package.
 
-the `nikos-advisor` command is optional. the package exposes it as a shell bin, and `advisor/cli.js` starts with `#!/usr/bin/env bun`. to use this command, make `bun` and the global bun bin directory available on `PATH`:
+the `nikos-advisor` command is optional. the package exposes it as a shell bin, and `advisor/cli.ts` starts with `#!/usr/bin/env bun`. to use this command, make `bun` and the global bun bin directory available on `PATH`:
 
 ```sh
 bun add --global nikos-agent-stack@3.0.0
@@ -17,7 +17,7 @@ export PATH="$(bun pm bin -g):$PATH"
 
 an omp plugin install does not install the `nikos-advisor` shell bin.
 
-source: [package](../package.json), [shell command](../advisor/cli.js)
+source: [package](../package.json), [shell command](../advisor/cli.ts)
 
 ## install and start
 
@@ -62,7 +62,7 @@ nikos-advisor install [model]
 
 the command accepts `install` with one optional nonblank model selector. the selector may be any nonblank string; the installer trims it and stores it as `model` on the shipped `terra` entry. with no model argument, the terra entry omits `model`, including on reinstall, and the native omp host resolves its `advisor` model role. a pinned `model` takes precedence over that role. success prints `advisor install: installed terra at <path>` and `start a new omp session to activate the advisor`, then returns exit code `0`. an installation error prints an `advisor install:` error to stderr and returns exit code `2`; an unknown subcommand instead prints `advisor: unknown subcommand "<value>"` and the `usage: nikos-advisor install [model]` line to stderr.
 
-source: [package](../package.json), [command registration](../advisor/index.ts), [shell installer](../advisor/cli.js), [installer](../advisor/install.js)
+source: [package](../package.json), [command registration](../advisor/index.ts), [shell installer](../advisor/cli.ts), [installer](../advisor/install.ts)
 
 ## watchdog configuration
 
@@ -85,11 +85,11 @@ it writes the new yaml to a file in a sibling temporary directory named `.watchd
 
 yaml parse errors, validation errors, packaged-profile errors, directory errors, write errors, and rename errors stop installation. on failure, the commands do not print a success result; temporary-directory cleanup runs after a temporary directory exists. `/advisor-install` reports the error in the omp ui. `nikos-advisor install` writes the error to stderr and returns exit code `2`.
 
-source: [installer](../advisor/install.js), [command registration](../advisor/index.ts), [shell installer](../advisor/cli.js)
+source: [installer](../advisor/install.ts), [command registration](../advisor/index.ts), [shell installer](../advisor/cli.ts)
 
 ### restore a compatible retained profile
 
-keep the selected backup and the compatible retained package before changing profiles. to select an earlier packaged terra profile, invoke `nikos-advisor install` from that retained package's `advisor/cli.js` with `PI_CODING_AGENT_DIR` set to the intended agent directory. inspect the resulting terra entry and preserved peer settings. running the new package's installer again reselects the new profile; it is not rollback.
+keep the selected backup and the compatible retained package before changing profiles. to select an earlier packaged terra profile, invoke `nikos-advisor install` through that retained package's own advisor command script with `PI_CODING_AGENT_DIR` set to the intended agent directory. inspect the resulting terra entry and preserved peer settings. running the new package's installer again reselects the new profile; it is not rollback.
 
 when the original comments or formatting are needed, restore the retained pre-merge file after checking that doing so will not overwrite later user edits. a subsequent installer merge can serialize it again. use a new omp session to inspect the restored selection; do not restart an active session merely to activate it.
 
@@ -171,7 +171,7 @@ bun remove --global nikos-agent-stack
 
 to remove terra configuration, edit the selected watchdog file and remove every advisor whose normalized name is `terra`. preserve all other top-level keys and advisors. `/advisor on` and `/advisor status` control or report native state; neither command removes configuration. start a new omp session after removal.
 
-source: [installer](../advisor/install.js), [package](../package.json)
+source: [installer](../advisor/install.ts), [package](../package.json)
 
 ## troubleshooting
 
@@ -206,4 +206,4 @@ native omp can accept the note because it validates only `note` and `severity`. 
 
 the packaged profile has no pinned model. a no-argument install leaves terra's `model` unset, so the native omp host resolves its `advisor` model role. a `model` on the terra entry takes precedence over that role: when `/advisor status` shows a model other than the `advisor` role set with `/model`, rerun `/advisor-install` with no argument to clear it. to pin a model explicitly, rerun `/advisor-install [model]` or `nikos-advisor install [model]` with a nonblank selector. then start a new omp session, enable the advisor, and check `/advisor status`.
 
-source: [terra profile](../advisor/WATCHDOG.yml), [installer](../advisor/install.js), [shell installer](../advisor/cli.js), [command registration](../advisor/index.ts)
+source: [terra profile](../advisor/WATCHDOG.yml), [installer](../advisor/install.ts), [shell installer](../advisor/cli.ts), [command registration](../advisor/index.ts)

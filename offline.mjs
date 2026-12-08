@@ -16,13 +16,16 @@ import net from "node:net";
 const LOCAL = new Set(["localhost", "127.0.0.1", "::1"]);
 
 function refuse(what) {
-  throw new Error(`a test reached for the network: ${what}; answer it with a double at the boundary (MSW for HTTP)`);
+  throw new Error(
+    `a test reached for the network: ${what}; answer it with a double at the boundary (MSW for HTTP)`,
+  );
 }
 
 /** The host a connect call dials, or null for a Unix socket path. */
 function host(args) {
   const [first, second] = Array.isArray(args[0]) ? args[0] : args;
-  if (typeof first === "object" && first !== null) return first.path ? null : (first.host ?? "localhost");
+  if (typeof first === "object" && first !== null)
+    return first.path ? null : (first.host ?? "localhost");
   if (typeof first === "string" && !/^\d+$/.test(first)) return null;
   return typeof second === "string" ? second : "localhost";
 }

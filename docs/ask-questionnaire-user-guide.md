@@ -33,7 +33,7 @@ omp owns the native ask contract and ui. native omp handles question validation,
 
 there is no questionnaire bin, package export, slash command, environment trigger, or extension setting. ordinary chat text does not open a questionnaire. only an executed `questionnaire_open` tool call can open one.
 
-sources: [extension source](../ask-questionnaire/index.ts#L1-L112), [package manifest](../package.json#L34-L53), [native ask source](https://unpkg.com/@oh-my-pi/pi-coding-agent@17.2.15/src/tools/ask.ts)
+sources: [extension source](../ask-questionnaire/index.ts#L1-L124), [package manifest](../package.json#L35-L55), [native ask source](https://unpkg.com/@oh-my-pi/pi-coding-agent@17.2.15/src/tools/ask.ts)
 
 ## quick start
 
@@ -69,7 +69,7 @@ the call has these results:
 
 a declaration call that does not execute successfully does not arm the policy.
 
-source: [declaration registration and results](../ask-questionnaire/index.ts#L72-L104)
+source: [declaration registration and results](../ask-questionnaire/index.ts#L55-L83)
 
 ## native ask fields
 
@@ -184,7 +184,7 @@ every other tool receives a block result with the declaration reason:
 
 the allowlist is closed. `questionnaire_open` is allowed for retries, but it cannot create a second pending slot. with no pending value, the tool-call handler returns nothing.
 
-source: [guidance and allowlist handlers](../ask-questionnaire/index.ts#L111-L131)
+source: [guidance and allowlist handlers](../ask-questionnaire/index.ts#L85-L105)
 
 ## outcomes
 
@@ -202,7 +202,7 @@ the extension closes its gate only when a native `ask` result has `toolName === 
 
 the extension does not judge whether answers are useful, complete, or high quality. a native non-error result is enough to clear the gate.
 
-source: [extension result handler](../ask-questionnaire/index.ts#L133-L138), [pinned native ask outcomes](https://unpkg.com/@oh-my-pi/pi-coding-agent@17.2.15/src/tools/ask.ts)
+source: [extension result handler](../ask-questionnaire/index.ts#L107-L112), [pinned native ask outcomes](https://unpkg.com/@oh-my-pi/pi-coding-agent@17.2.15/src/tools/ask.ts)
 
 ## lifecycle and stop continuation
 
@@ -215,9 +215,9 @@ pending state is one in-memory `{ owner, reason }` object per loaded extension i
 
 the value does not persist in a session file, plugin state, or restart. a reload or process restart starts with no pending questionnaire.
 
-the questionnaire module does not register its own `session_stop` handler. it installs a callback for the current session on `session_start`, `session_switch`, and `session_branch`, releases the previous registration when changing sessions, and releases it on `session_shutdown`. it exports `questionnaireStop`. `stop-slot.ts` shares registrations by owner and session id across module copies in one process: a second install replaces that session's callback without throwing. `install()` returns a release function; there is no separate release/reset export, and releasing an old registration cannot remove its replacement. `decide()` returns `undefined` when the requested session has no callback.
+the questionnaire module does not register its own `session_stop` handler. it installs a callback for the current session through `installStop` on `session_start`, `session_switch`, and `session_branch`, releases the previous registration when changing sessions, and releases it on `session_shutdown`. it exports only its extension factory. `stop-slot.ts` shares registrations by owner and session id across module copies in one process: a second install replaces that session's callback without throwing. `installStop()` returns a release function; there is no separate release/reset export, and releasing an old registration cannot remove its replacement. `decideStop()` returns `undefined` when no owner has a decision for the requested session, and it skips an owner whose callback fails.
 
-gate-checker owns the package `session_stop` handler. at [the current stop chain](../gate-checker/index.ts#L1133), it evaluates completion, then questionnaire, then omnipotence. if completion returns nothing and a questionnaire is pending, the questionnaire decision returns:
+gate-checker owns the package `session_stop` handler. at [the current stop chain](../gate-checker/extension.ts#L776-L786), it evaluates completion, then questionnaire, then omnipotence. if completion returns nothing and a questionnaire is pending, the questionnaire decision returns:
 
 ```json
 {
@@ -228,7 +228,7 @@ gate-checker owns the package `session_stop` handler. at [the current stop chain
 
 omp treats this as one continuation turn. after a successful ask, or when no questionnaire is pending, the questionnaire decision returns nothing. if the completion decision returns a continuation first, the questionnaire decision does not replace it for that stop.
 
-sources: [questionnaire stop installer](../ask-questionnaire/stop-decision.ts), [shared session stop slots](../stop-slot.ts#L10-L40), [questionnaire lifecycle handlers](../ask-questionnaire/index.ts#L49-L59), [shutdown release](../ask-questionnaire/index.ts#L117-L126)
+sources: [questionnaire stop installer](../ask-questionnaire/index.ts#L43-L53), [shared session stop slots](../stop-slot.ts#L30-L67), [questionnaire lifecycle handlers](../ask-questionnaire/index.ts#L114-L117), [shutdown release](../ask-questionnaire/index.ts#L118-L123)
 
 ## configuration
 
@@ -273,14 +273,14 @@ the manifest exposes this package surface:
 
 | manifest field | current behavior |
 |---|---|
-| `omp.extensions` | loads `./gate-checker/index.ts`, `./omnipotence/index.ts`, `./ask-questionnaire/index.ts`, `./orchestrate-prompt/index.ts`, `./n-code-mode/index.ts`, and `./advisor/index.ts` |
-| `files` | publishes `ask-questionnaire/index.ts`, `ask-questionnaire/stop-decision.ts`, and `stop-slot.ts` among the package files |
+| `omp.extensions` | loads `./gate-checker/index.ts`, `./omnipotence/index.ts`, `./ask-questionnaire/index.ts`, `./orchestrate-prompt/index.ts`, `./n-code-mode/index.ts`, `./advisor/index.ts`, and `./reasoning-locks/index.ts` |
+| `files` | publishes `ask-questionnaire/index.ts` and `stop-slot.ts` among the package files |
 | `bin` | provides `gate-checker`, `omnipotence`, `ncm`, and `nikos-advisor`; none is questionnaire-specific |
 | `exports` | provides only `./gate-cli` and `./omnipotence` |
 
 `docs/ask-questionnaire-user-guide.md` is repository documentation. it is not in the published `files` list. there is no questionnaire-specific install command or published questionnaire executable.
 
-source: [package manifest](../package.json#L34-L53)
+source: [package manifest](../package.json#L35-L125)
 
 ## troubleshooting
 
@@ -335,4 +335,4 @@ while pending, the questionnaire stop decision supplies the declaration reason a
 - rich native ui can render `preview`; the native fallback drops it.
 - no text detector, request-text trigger, rpc trigger, headless trigger, questionnaire setting, questionnaire slash command, questionnaire bin, or questionnaire export exists in this package.
 
-sources: [extension scope and handlers](../ask-questionnaire/index.ts#L1-L116), [pinned native ask source](https://unpkg.com/@oh-my-pi/pi-coding-agent@17.2.15/src/tools/ask.ts), [pinned native settings](https://unpkg.com/@oh-my-pi/pi-coding-agent@17.2.15/src/config/settings-schema.ts)
+sources: [extension scope and handlers](../ask-questionnaire/index.ts#L1-L124), [pinned native ask source](https://unpkg.com/@oh-my-pi/pi-coding-agent@17.2.15/src/tools/ask.ts), [pinned native settings](https://unpkg.com/@oh-my-pi/pi-coding-agent@17.2.15/src/config/settings-schema.ts)

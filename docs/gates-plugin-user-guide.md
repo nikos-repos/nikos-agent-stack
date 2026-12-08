@@ -10,7 +10,7 @@
 - [engagement levels](#engagement-levels)
 - [automatic extension behavior](#automatic-extension-behavior)
   - [request journal](#request-journal)
-  - [session-stop decision order](#session-stop-decision-order)
+  - [session-stop precedence](#session-stop-precedence)
 - [gate rule reference](#gate-rule-reference)
 - [advisory risk rules](#advisory-risk-rules)
 - [configuration](#configuration)
@@ -30,11 +30,11 @@
 
 this installation has one enforcement layer: the `nikos-agent-stack` plugin declares `./gate-checker/index.ts` in `package.json#omp.extensions`. omp loads that entry from the installed plugin at startup. the extension collects request evidence, warns during edits, checks the final response, runs an optional verification command, and can require a clean tracked working tree.
 
-the extension and the `gate-cli.js` command-line surface both use `predicates.js` for added-line parsing, forbidden-marker checks, path matching, manifests, and the clean-tree predicate. this avoids two gate implementations with different results.
+the extension and the `gate-checker` command are built from the same modules. both read changed files and added lines through `gate-checker/scope.ts` and find forbidden markers with the rules in `gate-checker/rules/`. this avoids two gate implementations with different results.
 
 the plugin manager owns the installed files. no procedure in this guide requires manual file placement in an omp runtime directory.
 
-sources: [package manifest](../package.json), [extension entry point](../gate-checker/index.ts), [shared predicates](../gate-checker/predicates.js)
+sources: [package manifest](../package.json), [extension entry point](../gate-checker/index.ts), [command entry point](../gate-checker/bin.ts), [shared scope](../gate-checker/scope.ts), [shared rules](../gate-checker/rules/index.ts)
 
 ## installation
 
@@ -146,7 +146,7 @@ excluded. restart omp after an update because extension discovery occurs at
 startup. see [installation](#installation) for install, link, enable, disable,
 and removal.
 
-source: [command registration and live policy updates](../gate-checker/index.ts), [level descriptions](../gate-checker/config.js), [runtime file allowlist](../package.json)
+source: [command registration](../gate-checker/host.ts), [live policy updates](../gate-checker/extension.ts), [level descriptions](../gate-checker/policy.ts), [runtime file allowlist](../package.json)
 
 ## engagement levels
 
@@ -177,7 +177,7 @@ med and hi report `no_verify_command` when files changed and no verification com
 
 warnings appear in the user interface and ledger, but they never force another model turn. blocking failures can force a continuation.
 
-source: [policy matrix and rule mapping](../gate-checker/config.js), [settlement grading](../gate-checker/settlement.ts)
+source: [policy matrix, rule mapping, and settlement grading](../gate-checker/policy.ts)
 
 ## automatic extension behavior
 
@@ -204,13 +204,13 @@ session stop
   -> warn, release, or force a continuation
 ```
 
-source: [extension hooks](../gate-checker/index.ts)
+source: [extension hooks](../gate-checker/host.ts), [lifecycle handlers](../gate-checker/extension.ts)
 
 ### inline marker feedback
 
 successful `write` and `edit` results receive an inline notice when that call adds a forbidden marker. the check examines only text introduced by the current tool call. the final session check remains a backstop for bash edits and subagent edits.
 
-source: [inline additions and tool-result hook](../gate-checker/index.ts), [completion predicate](../gate-checker/predicates.js)
+source: [inline additions](../gate-checker/evidence.ts), [tool-result handler](../gate-checker/extension.ts), [completion predicate](../gate-checker/rules/completion.ts)
 
 ### final response enforcement
 
@@ -225,13 +225,13 @@ at session stop, the plugin grades findings and renders the status line from one
 
 an identical blocking result after one forced continuation is a stalemate. the plugin allows at most three forced continuations. warnings and unresolved releases are recorded in the ledger and journal; `passed_with_warnings` remains the journal outcome for `unknown`.
 
-source: [settlement and status text](../gate-checker/settlement.ts), [session-stop enforcement and runaway protection](../gate-checker/index.ts)
+source: [settlement and status text](../gate-checker/policy.ts), [session-stop enforcement and runaway protection](../gate-checker/extension.ts)
 
-### session-stop decision order
+### session-stop precedence
 
-gate-checker registers the package's only `session_stop` handler. it evaluates the gate completion decision first, then the ask-questionnaire decision, then the omnipotence decision, through independent write-once slots. the first decision that qualifies wins, so stop precedence does not depend on extension load order.
+gate-checker registers the package's only `session_stop` handler. it evaluates the gate completion decision first, then the ask-questionnaire decision, then the omnipotence decision, through shared per-session stop slots. the first decision that qualifies wins, so stop precedence does not depend on extension load order. a decision that fails is logged and skipped.
 
-source: [session-stop handler registration](../gate-checker/index.ts), [write-once stop slots](../stop-slot.ts)
+source: [session-stop handler registration](../gate-checker/host.ts), [stop decision order](../gate-checker/extension.ts), [shared stop slots](../stop-slot.ts)
 
 ### when final enforcement is skipped
 
@@ -245,7 +245,7 @@ a `write` or `edit`, or any failed tool call, keeps the final checks running eve
 
 commit checks require at least one observed changed file. read-only work does not require verification unless the assistant or a subagent claims tests passed.
 
-source: [session-stop early returns and change gate](../gate-checker/index.ts)
+source: [session-stop early returns and change gate](../gate-checker/extension.ts)
 
 ### request journal
 
@@ -257,7 +257,7 @@ the snapshot map and baseline-dirty text are stored by content hash under `<git 
 
 terminal outcomes include `passed`, `passed_with_warnings`, `released_with_failures`, and `superseded`. a non-slash prompt submitted while idle closes an open forced-continuation chain as `superseded` before the next agent start; slash commands and steering input during a run leave it open. a request that is still open without a forced continuation when the next agent start arrives, for example after an aborted run, also closes as `superseded` before the new request starts. an unresolved release carries `stalemate` or `continuation_cap`; disabled and non-work-bearing requests carry an explicit skip reason. a release with unresolved findings is never reported as a pass. request start and terminal bookkeeping still close the request when the engagement level is off, although delivery checks and gate telemetry are disabled.
 
-source: [journal reducer](../gate-checker/journal.js), [journal lifecycle and prompt boundary](../gate-checker/index.ts), [baseline blob store](../gate-checker/scope.js)
+source: [journal reducer](../gate-checker/journal.ts), [journal lifecycle and prompt boundary](../gate-checker/extension.ts), [baseline blob store](../gate-checker/scope.ts)
 
 ## gate rule reference
 
@@ -283,7 +283,7 @@ advisory `risk.*` ids — `risk.auth_permissions`, `risk.dependencies`, `risk.mi
 
 file-claim detection targets modification verbs followed by a backticked path that contains a slash and file extension. test-claim detection recognizes common statements such as “tests passed”.
 
-sources: [rule mapping](../gate-checker/config.js), [claim and snapshot checks](../gate-checker/index.ts), [marker predicate](../gate-checker/predicates.js)
+sources: [rule mapping](../gate-checker/policy.ts), [claim and snapshot checks](../gate-checker/rules/citation.ts), [marker predicate](../gate-checker/rules/completion.ts)
 
 ## advisory risk rules
 
@@ -291,7 +291,7 @@ the request audit reports advisory findings when changed paths match authenticat
 
 these findings use stable `risk.*` ids and remain advisory at every enabled engagement level. no finding means that no deterministic rule matched; it does not prove that the change is safe.
 
-source: [advisory risk rules](../gate-checker/risks.js), [risk integration](../gate-checker/index.ts)
+source: [advisory risk rules](../gate-checker/risks.ts), [risk integration](../gate-checker/extension.ts)
 
 ## configuration
 
@@ -353,7 +353,7 @@ omp
 
 because the persisted file has higher precedence, remove or edit it before an environment-only override can change the level. slash commands that change a setting read the file before writing it. `/gates disable` preserves the verification map for later re-engagement.
 
-source: [configuration loading, saving, and precedence](../gate-checker/config.js), [slash command behavior](../gate-checker/index.ts)
+source: [configuration loading, saving, and precedence](../gate-checker/config.ts), [slash command behavior](../gate-checker/host.ts)
 
 ## custom forbidden markers
 
@@ -407,7 +407,7 @@ an added marker in markdown, html, or any other path produces no completion find
 
 broad words such as bare `stub`, `placeholder`, `noop`, and `fixme` are not defaults because they can occur in legitimate identifiers or calls.
 
-source: [marker list and loading](../gate-checker/predicates.js)
+source: [marker list and loading](../gate-checker/rules/completion.ts)
 
 ### absolute home-path rule
 
@@ -415,7 +415,7 @@ the installed `<agent-dir>/rules/no-absolute-home-path.md` is the only source of
 
 on every enabled stop with added lines to judge, the final check applies these conditions to those lines, even if native TTSR did not fire. findings follow the completion family's grade. use a relative path, an environment variable, or configuration instead of writing a machine-specific home path into source.
 
-source: [home-path conditions and matching](../gate-checker/predicates.js), [rule application](../gate-checker/index.ts)
+source: [home-path conditions and matching](../gate-checker/rules/completion.ts), [rule application](../gate-checker/rules/index.ts)
 
 ## git and no-git behavior
 
@@ -437,7 +437,7 @@ baseline dirt that never changes stays out of the request. a baseline-dirty path
 
 an untracked nested repository counts as one opaque path of type `nested_repo`, as git itself treats it, and `audit` reports it as advisory `risk.nested_repo`. a baseline with more than 2,000 dirty paths is not captured: the request stays in git mode and reports `repo_state_unreadable` at session stop. a git failure in the working directory other than an absent repository or a missing first commit, such as a timeout or a repository git refuses to open, also keeps git mode and reports `repo_state_unreadable`; the same failure in a directory a later tool call names is written to the omp log and that directory is not bound. untracked-file collection, excluding baseline dirt, also fails closed above 2,000 paths or 16 mib total rather than returning a partial scope. background git inspection uses `GIT_OPTIONAL_LOCKS=0`. gitignore generated or scratch trees to keep the scope bounded.
 
-source: [baseline and diff derivation](../gate-checker/index.ts), [request scope](../gate-checker/scope.js)
+source: [baseline, diff derivation, and request scope](../gate-checker/scope.ts), [request start and stop](../gate-checker/extension.ts)
 
 ### low: no git
 
@@ -468,7 +468,7 @@ limitations:
 - line-set comparison can identify newly present text but is less exact than a git hunk.
 - one request has one authoritative repository.
 
-source: [no-git diff and repository binding](../gate-checker/index.ts), [snapshot implementation](../gate-checker/predicates.js)
+source: [no-git diff, repository binding, and snapshots](../gate-checker/scope.ts), [binding on tool activity](../gate-checker/extension.ts)
 
 ## verification command behavior
 
@@ -491,7 +491,7 @@ while the request remains current, each verification attempt records the same re
 
 the plugin does not guess a default test command. when med or hi sees changed files and the request has no repository command, it emits `no_verify_command`, graded by the verification family.
 
-source: [verification execution and cache](../gate-checker/index.ts), [level display](../gate-checker/config.js)
+source: [verification execution](../gate-checker/commands.ts), [verification cache](../gate-checker/extension.ts), [level display](../gate-checker/policy.ts)
 
 ## complexity command behavior
 
@@ -499,7 +499,7 @@ when changed files exist and a complexity command is configured, the extension a
 
 the command runs asynchronously in a detached process group, with the same 15-minute group-killing timeout, last 64 kib captured per stream, and closed standard input as verification. a json array of linter reports in the captured output is reduced to its messages; other output uses the last 20 lines. a refused command, reported findings, a nonzero exit, a timeout, or an execution error produce warning-only `complexity_check_failed`. the complexity command never forces a continuation at any engagement level.
 
-source: [complexity execution and output parsing](../gate-checker/index.ts), [level policy](../gate-checker/config.js)
+source: [complexity execution and output parsing](../gate-checker/commands.ts), [level policy](../gate-checker/policy.ts)
 
 ## commit routing
 
@@ -519,7 +519,7 @@ await d.commit('<type(scope): message>')
 
 the draft selects only the lines the agent and its subagents wrote, and commits them through a private index. the extension never rewrites the shell command, so operators such as `||` and flags such as `-a` or `-F` cannot silently change meaning. the block grants no publication authority; a push still needs niko's express permission.
 
-source: [commit routing implementation](../gate-checker/index.ts), [raw commit predicate and limits](../gate-checker/predicates.js)
+source: [commit routing implementation](../gate-checker/extension.ts), [raw commit predicate and limits](../gate-checker/rules/commit.ts)
 
 ## subagent contract
 
@@ -556,7 +556,7 @@ subagent adjudication starts only when the parent response refers to delegated o
 
 the extension collects provenance from native `task` result details and child message events. it can read a text manifest inside an identified child's report, but the outer `task` result text never supplies provenance. if neither native source supplied a record, the four subagent citation rules have no report to check; parent claims and the diff are still checked. use native task evidence or verify the work yourself before relying on a report. a finished child's lifecycle event only triggers stale-lease recovery for that child session. the extension does not register or replace `task`.
 
-source: [subagent injection and citation checks](../gate-checker/index.ts), [manifest parser](../gate-checker/predicates.js)
+source: [subagent injection](../gate-checker/host.ts), [subagent claim checks](../gate-checker/rules/subagent.ts), [manifest parser and subagent instructions](../gate-checker/provenance.ts)
 
 ## scratchpad records
 
@@ -617,7 +617,7 @@ for type `none`, the extension ignores caller evidence and injects exactly one t
 
 if a `none` record follows any failed tool result or a continuation forced by another blocking rule, the record remains valid and the ledger receives `clean_under_errors`. this event is telemetry only; it never re-prompts the agent.
 
-source: [scratchpad tool](../gate-checker/index.ts), [record validation and taxonomy](../gate-checker/frustrations.js)
+source: [scratchpad tool](../gate-checker/host.ts), [record validation and taxonomy](../gate-checker/frustrations.ts)
 
 ## command-line tools
 
@@ -659,7 +659,7 @@ unknown command prints the usage summary. terra advisor setup is separate: the `
 command and the `/advisor-install` slash command. see the [advisor role user guide](advisor-role-user-guide.md)
 for what terra does.
 
-from a repository checkout, `bun run gate-checker/gate-cli.js <command>` runs
+from a repository checkout, `bun run gate-checker/bin.ts <command>` runs
 the same interface without a global install or link.
 
 ### cutover
@@ -696,7 +696,7 @@ exit codes:
 - `1`: findings printed to standard output.
 - `2`: unknown command, unavailable baseline, or scope collection failure.
 
-source: [cutover cli](../gate-checker/gate-cli.js)
+source: [cutover cli](../gate-checker/cli.ts)
 
 ### replay
 
@@ -704,7 +704,9 @@ Run `gate-checker replay <rule> [--cases <file>]` to compare the current rule wi
 
 a successful replay also needs at least one caught case and one allowed case. replay currently supports `raw_commit` and `ncm_admit`; these are tool-call rules, not stop-time families. the CLI does not yet produce records for the stop-time families listed under `blocks only after replay`.
 
-source: [replay predicates and record publication](../gate-checker/replay.js)
+a record names the hash of its predicate's source file: `gate-checker/rules/commit.ts` for `raw_commit` and `n-code-mode/ncm.ts` for `ncm_admit`. when that file changes, the record stops counting until the rule is replayed again.
+
+source: [replay runner and record publication](../gate-checker/replay.ts), [replay predicates](../gate-checker/rules/index.ts)
 
 ### stats
 
@@ -729,7 +731,7 @@ gate-checker stats \
 
 stats cover the current ledger and frustrations files plus each retained `.1` generation, not all-time history. they include valid record count, skipped malformed ledger lines, continuation chains, resolved chains, cap hits, cap-hit rate, forced retries, inline flags, low: no git runs, counts by rule, `clean_under_errors`, and frustration counts by type and source (`agent`, `auto`, or `legacy`). `--json` returns the ledger path, record count, every ledger summary field including `malformedLines`, `clean_under_errors`, and a nested `frustrations` object with its record count, `byType`, and `bySource` maps.
 
-source: [stats cli](../gate-checker/gate-cli.js), [ledger aggregation](../gate-checker/ledger.js), [scratchpad reader](../gate-checker/frustrations.js)
+source: [stats cli](../gate-checker/cli.ts), [ledger aggregation](../gate-checker/ledger.ts), [scratchpad reader](../gate-checker/frustrations.ts)
 
 ### lease
 
@@ -759,7 +761,7 @@ the last sharing operation's `tool_execution_end` releases the lease. omp emits 
 
 if a mutation path or a session file used to check an ancestor holder cannot be resolved due to an error other than a missing path, the tool is refused with the cause instead of running without a proven lease or ancestry. repair the path or file access, then retry the tool. `/gates lease status` reports an ancestry read error as `current holder: unknown` with the cause.
 
-source: [lease cli](../gate-checker/gate-cli.js), [lease records and recovery](../gate-checker/lease.js), [tool-call lease integration](../gate-checker/mutation-lease.ts), [ledger](../gate-checker/ledger.js)
+source: [lease cli](../gate-checker/cli.ts), [lease records and recovery](../gate-checker/lease.ts), [tool-call lease integration](../gate-checker/mutation-lease.ts), [ledger](../gate-checker/ledger.ts)
 
 ## repository scopes and audit
 
@@ -783,7 +785,7 @@ gate-checker audit --kind commit --commit <ref> [--folder path] [--json]
 
 `uncommitted` is the default kind. `request` and `base` require `--base`; `commit` requires `--commit`. `--folder` limits the immutable scope. audit prints changed files and advisory risks; `--json` returns the complete scope and risk data. audit never fetches, checks out, writes, commits, changes approval, or starts an agent. invalid kinds, missing required references, and scope errors return exit code `2`.
 
-source: [scope resolver](../gate-checker/scope.js), [audit cli](../gate-checker/gate-cli.js), [advisory risks](../gate-checker/risks.js)
+source: [scope resolver](../gate-checker/scope.ts), [audit cli](../gate-checker/cli.ts), [advisory risks](../gate-checker/risks.ts)
 
 ## telemetry and tuning
 
@@ -819,7 +821,7 @@ record types:
 - **low: no git runs:** requests that started without git evidence, recorded as `no_git_runs`.
 - **rule counts:** frequent rules show where users or predicates need attention.
 
-source: [ledger writer and aggregation](../gate-checker/ledger.js)
+source: [ledger writer and aggregation](../gate-checker/ledger.ts)
 
 ## troubleshooting
 
@@ -844,27 +846,27 @@ source: [declared extension entries](../package.json)
 release 3.0.0 installs the gate cli as `nikos-gates`. `gate-checker` comes from
 `bun link` in a repository checkout until the next release. ensure the directory
 reported by `bun pm bin -g` is on your path. from a checkout, use
-`bun run gate-checker/gate-cli.js <command>` as the direct fallback.
+`bun run gate-checker/bin.ts <command>` as the direct fallback.
 
-source: [declared executable](../package.json), [cli entry point](../gate-checker/gate-cli.js)
+source: [declared executable](../package.json), [cli entry point](../gate-checker/bin.ts)
 
 ### a level change does not take effect
 
 slash level changes apply live and read the file before saving. if the config is unreadable, the command reports the error and leaves the level unchanged. an environment setting takes effect on startup only when the persisted config does not take precedence.
 
-source: [configuration precedence](../gate-checker/config.js)
+source: [configuration precedence](../gate-checker/config.ts)
 
 ### hi reports no verification command
 
 hi does not invent a test command. with changed files and no configured repository command, med and hi report `no_verify_command` under the verification family's grade. in the repository, set a command with `/gates verify bun test` or name the program that verifies your project.
 
-source: [high-level description](../gate-checker/config.js), [no-test-run check](../gate-checker/index.ts)
+source: [high-level description](../gate-checker/policy.ts), [no-verify-command check](../gate-checker/extension.ts)
 
 ### a test-success statement is rejected
 
 configure a verification command with `/gates verify` or remove the claim. only the gate's own passing verification for the current tree counts; a manual run or a subagent report is not gate verification.
 
-source: [test evidence checks](../gate-checker/index.ts)
+source: [test claim check](../gate-checker/rules/citation.ts), [verification cache](../gate-checker/extension.ts)
 
 ### a subagent manifest fails
 
@@ -875,13 +877,13 @@ check all of these conditions:
 - a read-only report uses an empty manifest.
 - the parent gate verified the current tree before the parent repeated a test-success claim.
 
-source: [manifest and subagent claim checks](../gate-checker/index.ts), [manifest parser](../gate-checker/predicates.js)
+source: [manifest and subagent claim checks](../gate-checker/rules/subagent.ts), [manifest parser](../gate-checker/provenance.ts)
 
 ### a pre-existing marker blocks delivery
 
 normal git mode checks added lines only. if an untouched pre-existing marker appears in a finding, confirm that the baseline was captured before the request and that the file was not rewritten wholesale. `write` treats the complete replacement body as authored by that call for inline feedback.
 
-source: [added-line derivation](../gate-checker/index.ts), [whole-file write handling](../gate-checker/predicates.js)
+source: [added-line derivation](../gate-checker/scope.ts), [whole-file write handling](../gate-checker/evidence.ts)
 
 ### a response is released with unresolved failures
 
@@ -890,19 +892,19 @@ inspect the status and ledger. the plugin releases when:
 - the exact blocking failure repeats after a forced continuation, which records `stalemate`.
 - changing blocking failures exceed three forced continuations, which records `continuation_cap`.
 
-source: [runaway protection](../gate-checker/index.ts)
+source: [runaway protection](../gate-checker/extension.ts)
 
 ### hi blocks on a dirty tree
 
 commit all tracked staged and unstaged changes. untracked files do not fail the commit gate. if the request must not create a commit, use med instead of hi.
 
-source: [commit policy](../gate-checker/config.js), [clean-tree predicate](../gate-checker/predicates.js)
+source: [commit policy](../gate-checker/policy.ts), [clean-tree predicate](../gate-checker/commands.ts)
 
 ### raw git commit is not blocked
 
 confirm that the git-commit skill exists at `skills/git-commit/SKILL.md` under `PI_CODING_AGENT_DIR` when set, otherwise under `~/.omp/agent/`. routing is disabled when the skill is absent or the active level is off. `--amend` is not exempt.
 
-source: [commit routing activation](../gate-checker/index.ts)
+source: [commit routing activation](../gate-checker/extension.ts)
 
 ### the plugin reports low: no git
 
@@ -911,4 +913,4 @@ watches `write` and `edit` paths. the first later tool call with a repository
 `cwd` or path binds that repository automatically. until then, the plugin cannot
 run verification, enforce commits, or prove changes made outside watched hooks.
 
-source: [baseline and automatic repository binding](../gate-checker/index.ts)
+source: [baseline and automatic repository binding](../gate-checker/scope.ts), [binding on tool activity](../gate-checker/extension.ts)

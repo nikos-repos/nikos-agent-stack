@@ -8,11 +8,5 @@
   },
   "homepage": "https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/n-code-mode-user-guide.md",
   "repository": "https://github.com/nikos-repos/nikos-agent-stack",
-  "keywords": [
-    "contracts",
-    "review",
-    "yagni",
-    "ceilings",
-    "lazy"
-  ]
+  "keywords": ["contracts", "review", "yagni", "ceilings", "lazy"]
 }

@@ -1,8 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "extends": [
-    "./node_modules/@interfere/landmines/configs/recommended.json"
-  ],
+  "extends": ["./node_modules/@interfere/landmines/configs/recommended.json"],
   "options": {
     "typeAware": true
   },
@@ -11,9 +9,7 @@
   },
   "overrides": [
     {
-      "files": [
-        "landmines.mjs"
-      ],
+      "files": ["landmines.mjs"],
       "rules": {
         "typescript/require-array-sort-compare": "off"
       }
