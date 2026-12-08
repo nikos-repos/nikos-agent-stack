@@ -9,7 +9,6 @@
 - [quick start](#quick-start)
 - [engagement levels](#engagement-levels)
 - [automatic extension behavior](#automatic-extension-behavior)
-  - [interrogate tool](#interrogate-tool)
   - [request journal](#request-journal)
   - [session-stop decision order](#session-stop-decision-order)
 - [gate rule reference](#gate-rule-reference)
@@ -90,7 +89,7 @@ omp plugin enable nikos-agent-stack
 ```
 
 a disabled plugin stays installed and loads no extension. this is not the same
-as `/gates-disable`, which keeps the extension loaded and turns off its rules.
+as `/gates disable`, which keeps the extension loaded and turns off its rules.
 
 ### remove
 
@@ -114,47 +113,27 @@ source: [declared extension entries and package contents](../package.json)
 
 ## quick start
 
-### inspect the current state
+`/gates` is the single gate command:
 
 ```text
-/gates-engage
+/gates [status]
+/gates enable lo|med|hi
+/gates disable
+/gates verify [<command>|off]
+/gates lease [status|on|off]
 ```
 
-with no argument, this command prints the active level, the marker, claim, manifest, subagent, snapshot, verification, complexity, commit, runtime, and runaway status lines, plus the configuration source. it prints no separate lines for the inline notice, `no-absolute-home-path`, missing interrogation, or advisory risk; see [engagement levels](#engagement-levels) for those modes.
+`/gates` or `/gates status` prints the active level, the marker, claim, manifest, subagent, snapshot, verification, complexity, commit, runtime, and runaway status lines, plus the configuration source. `blocks only after replay` lists families that currently warn because their replay evidence is missing or stale. it prints no separate lines for the inline notice, `hardcoded_home_path`, or advisory risk; see [engagement levels](#engagement-levels) for those modes.
 
-### use the normal coding profile
+`/gates verify` shows the stored command for the session's repository, or says none is set, and shows the config path. pass a command to set it, or `off` to clear it. the command must name one program with plain arguments, and the session must be in a git work tree.
 
-```text
-/gates-engage medium
-```
+`/gates enable med` selects the normal coding profile: it is set to block unfinished added lines, absolute home paths in added lines, unsupported file or test claims, contradicted subagent reports, missing test evidence, failing verification, and runtime or scope recovery failures. families marked `block` require [current replay evidence](#engagement-levels). med does not require a commit.
 
-medium blocks unfinished added lines, home paths left after a `no-absolute-home-path` interruption, unsupported file or test claims, contradicted subagent reports, missing interrogation, missing test evidence, failing verification, runtime or scope recovery failures. it does not require a commit.
+`/gates enable hi` selects strict delivery checks. hi is set to block the completion, citation, snapshot, manifest, subagent-claim, verification, commit, and runtime families when they have current replay evidence. a configured complexity command stays warning-only at every level, and scope risk findings stay advisory at every level. `/gates enable lo` keeps delivery findings advisory.
 
-### use strict delivery checks
+`/gates disable` stops enforcement. the extension still opens a `request_start` journal entry and a terminal journal entry for each request, and still records a `no_git` ledger entry when the working directory is not a git repository. `/gates lease` reports or changes the current session's cooperative lease.
 
-```text
-/gates-engage high
-```
-
-high blocks the completion, citation, snapshot, manifest, subagent-claim, verification, commit, and runtime families. a configured complexity command stays warning-only at every level, and scope risk findings stay advisory at every level. it blocks a failing configured verification command, but it does not invent a verifier. configure verification with `OMP_VERIFY_CMD` before a session or with `verifyCmd` in persisted configuration; trailing command text is rejected.
-
-### use warnings only
-
-```text
-/gates-engage low
-```
-
-low keeps delivery findings advisory.
-
-### disable gate checks
-
-```text
-/gates-disable
-```
-
-`/gates-disable` stops enforcement. the extension still opens a `request_start` journal entry and a terminal journal entry for each request, and still records a `no_git` ledger entry when the working directory is not a git repository.
-
-slash level changes apply in the current session and persist for later sessions. direct edits to persisted configuration are not reloaded by a live slash call: restart omp before a slash level change after an edit, or set the relevant `OMP_*` environment before the session.
+slash level changes apply in the current session and persist for later sessions. they read the config file before saving, so changing the level does not discard verification commands set for other repositories.
 
 ### update the running plugin
 
@@ -171,24 +150,25 @@ source: [command registration and live policy updates](../gate-checker/index.ts)
 
 ## engagement levels
 
-| rule family | off | low | medium | high |
+| rule family | off | lo | med | hi |
 |---|---:|---:|---:|---:|
 | inline marker notice after `write` or `edit` | off | on | on | on |
 | forbidden markers in added lines | off | warn | block | block |
-| absolute home path left in an added line after a `no-absolute-home-path` interruption | off | warn | block | block |
-| missing interrogate call for a changed generation (`missing_interrogation`) | off | warn | block | block |
+| absolute home path in an added line | off | warn | block | block |
 | parent file and test claims | off | warn | block | block |
 | snapshot tag references | off | off | warn | block |
 | missing subagent manifest | off | off | auto | block |
 | subagent claims against the diff | off | warn | block | block |
 | configured verification command | off | warn | block | block |
-| configured complexity command on changed paths (`complexity_failed`) | off | warn | warn | warn |
+| configured complexity command on changed paths (`complexity_check_failed`) | off | warn | warn | warn |
 | clean tracked working tree | off | off | off | block |
 | session-stop runtime findings, such as journal recovery or an unreadable scope | off | warn | block | block |
 | telemetry | off | on | on | on |
 | stalemate release and continuation cap | not applicable | on | on | on |
 
-medium and high emit blocking `no_test_run` when files changed, no verification command is configured, and no passing test runner was observed. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a destructive operation, not at session stop: a live lease conflict blocks that operation at every enabled level, except when the holder is an ancestor session, independent of this warning and block matrix.
+`block` is the configured grade. a block-graded family warns instead unless every rule in it has a replay record matching the current source hash. each extension instance, including a subagent's, reads records and hashes at startup. if either cannot be read, the error goes to the omp log and the instance proceeds without replay evidence. restart the session to pick up new records. see [replay](#replay).
+
+med and hi report `no_verify_command` when files changed and no verification command is configured for the request's repository; it follows the verification family's replay grade. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a destructive operation, not at session stop: a live lease conflict blocks that operation at every enabled level, except when the holder is an ancestor session, independent of this warning and block matrix.
 
 `auto` means:
 
@@ -197,7 +177,7 @@ medium and high emit blocking `no_test_run` when files changed, no verification 
 
 warnings appear in the user interface and ledger, but they never force another model turn. blocking failures can force a continuation.
 
-source: [policy matrix and rule mapping](../gate-checker/config.js), [policy application and severity handling](../gate-checker/index.ts)
+source: [policy matrix and rule mapping](../gate-checker/config.js), [settlement grading](../gate-checker/settlement.ts)
 
 ## automatic extension behavior
 
@@ -220,7 +200,7 @@ tool result
 session stop
   -> derive changed files and added lines
   -> run configured verification and commit gates
-  -> check claims, manifests, snapshots, and markers
+  -> check claims, manifests, snapshots, markers, and added home paths
   -> warn, release, or force a continuation
 ```
 
@@ -232,22 +212,20 @@ successful `write` and `edit` results receive an inline notice when that call ad
 
 source: [inline additions and tool-result hook](../gate-checker/index.ts), [completion predicate](../gate-checker/predicates.js)
 
-### interrogate tool
-
-the extension registers an `interrogate` tool with write approval and three required string fields: `unnecessary`, `deleted`, and `simplified`. while gates are enabled and the request changed files, one call is required when the generation adds a file, renames a file, creates an untracked file, or changes a dependency manifest or lockfile. a missing call warns at low and blocks at medium and high with rule `missing_interrogation`. the answer is recorded against the generation fingerprint, so a later changed generation needs a new call.
-
-source: [interrogate tool and trigger checks](../gate-checker/index.ts)
-
 ### final response enforcement
 
-at session stop, the plugin partitions findings into warnings and blocks:
+at session stop, the plugin grades findings and renders the status line from one settlement:
 
-- warnings are recorded and shown, then the response is released.
-- blocks return `continue: true` with deterministic failure details, so the agent must continue work.
-- an identical blocking result after one forced continuation is a stalemate. the plugin releases the response and records the outcome.
-- the plugin allows at most three forced continuations. unresolved failures then release for manual review.
+| state | stop decision and status |
+|---|---|
+| `satisfied` | no remaining findings; the response is released and the status says `✓ gates passed` |
+| `unknown` | warnings only; the response is released and the status shows the unsettled count and rule names, not a pass |
+| `contradicted` | at least one blocking finding; the status shows the failure count and continuation progress, and the agent receives deterministic details to fix |
+| `released` | blocking findings remain after a stalemate or the continuation cap; the status shows the reason, count, and rule names, not a pass |
 
-source: [session-stop enforcement and runaway protection](../gate-checker/index.ts)
+an identical blocking result after one forced continuation is a stalemate. the plugin allows at most three forced continuations. warnings and unresolved releases are recorded in the ledger and journal; `passed_with_warnings` remains the journal outcome for `unknown`.
+
+source: [settlement and status text](../gate-checker/settlement.ts), [session-stop enforcement and runaway protection](../gate-checker/index.ts)
 
 ### session-stop decision order
 
@@ -261,19 +239,23 @@ final checks do not run when:
 
 - the active level is off.
 - no final assistant text exists, the request did not use the user-question tool, changed no file, had no tool error, and no journal recovery exists.
-- the request used the user-question tool, changed no file, and has no journal recovery.
+- the request used the user-question tool, changed no file, and has no journal recovery, unavailable scope, or home-path finding.
 
 a `write` or `edit`, or any failed tool call, keeps the final checks running even with no final assistant text.
 
-verification and commit checks also require at least one observed changed file. read-only work is not required to run tests or create a commit.
+commit checks require at least one observed changed file. read-only work does not require verification unless the assistant or a subagent claims tests passed.
 
 source: [session-stop early returns and change gate](../gate-checker/index.ts)
 
 ### request journal
 
-the extension writes `omp.gate-checker.journal` custom session entries for request start, repository binding, verification, continuation, and terminal outcome. it reconstructs active request state after session start, branch, and tree navigation from the latest `request_start` onward, so a request left open by a crash does not affect later requests. a malformed, stale, or policy-incompatible latest request closes as `recovery_required` instead of guessing the request state. the journal stores a baseline snapshot blob hash, not the snapshot map. the map and baseline-dirty text live in the content-addressed store under `<git common dir>/omp-gates/blobs`, and a restored request diffs against that store. a missing or unreadable snapshot blob, or an active legacy journal with an inline baseline instead of a blob hash, requires journal recovery; finished legacy journals still read as terminal. blobs are not pruned.
+the extension writes `omp.gate-checker.journal` custom session entries for request start, repository binding, verification, continuation, and terminal outcome. it reconstructs active request state after session start, branch, and tree navigation by reading every entry in order. each `request_start` opens a fresh request, so neither a request left open by a crash nor a malformed earlier request affects later requests. a malformed, stale, or policy-incompatible latest request closes as `recovery_required` instead of guessing the request state. the journal stores a baseline snapshot blob hash, not the snapshot map. a missing snapshot blob, a blob that is not valid json, or an active request without a blob hash requires journal recovery; a blob or repository that exists but cannot be read requires journal recovery with that read error as the reason. finished requests read as terminal whatever baseline they carry. if a journal entry cannot be written, the next session stop reports `gate_state_unrecoverable` with the write error.
 
-terminal outcomes include `passed`, `passed_with_warnings`, `released_with_failures`, and `superseded`. a non-slash prompt submitted while idle closes an open forced-continuation chain as `superseded` before the next agent start; slash commands and steering input during a run leave it open. an unresolved release carries `stalemate` or `continuation_cap`; disabled and non-work-bearing requests carry an explicit skip reason. a release with unresolved findings is never reported as a pass. request start and terminal bookkeeping still close the request when the engagement level is off, although delivery checks and gate telemetry are disabled.
+an unreadable first-touch snapshot also records its path and error in the journal. restoring that request preserves the finding; start a fresh request after restoring file access.
+
+the snapshot map and baseline-dirty text are stored by content hash under `<git common dir>/omp-gates/blobs/<request id>/`. a resumed request uses that same directory until the gate records its terminal event. the gate removes the directory on a terminal event or when it abandons an unrestorable request; cleanup errors are logged without blocking the stop. a session that crashes and is never resumed leaves its request directory behind. older flat blobs under `omp-gates/blobs/` are not read, migrated or removed.
+
+terminal outcomes include `passed`, `passed_with_warnings`, `released_with_failures`, and `superseded`. a non-slash prompt submitted while idle closes an open forced-continuation chain as `superseded` before the next agent start; slash commands and steering input during a run leave it open. a request that is still open without a forced continuation when the next agent start arrives, for example after an aborted run, also closes as `superseded` before the new request starts. an unresolved release carries `stalemate` or `continuation_cap`; disabled and non-work-bearing requests carry an explicit skip reason. a release with unresolved findings is never reported as a pass. request start and terminal bookkeeping still close the request when the engagement level is off, although delivery checks and gate telemetry are disabled.
 
 source: [journal reducer](../gate-checker/journal.js), [journal lifecycle and prompt boundary](../gate-checker/index.ts), [baseline blob store](../gate-checker/scope.js)
 
@@ -281,32 +263,31 @@ source: [journal reducer](../gate-checker/journal.js), [journal lifecycle and pr
 
 | rule id | condition | resolution |
 |---|---|---|
-| `forbidden_marker` | an added line contains a default or project marker | implement the behavior or remove the marker |
-| `no-absolute-home-path` | an added line still carries an absolute home path after an interruption | remove the absolute home path from the added line |
-| `missing_interrogation` | the changed generation has no interrogate call | call `interrogate` for this generation |
-| `fabricated_modification` | the final response claims a backticked file changed, but the observed diff does not contain it | change the file or remove the claim |
-| `fabricated_test_result` | the final response claims tests passed without a successful recognized test-runner call or configured verification run | run the tests or remove the claim |
-| `ungrounded_snapshot_tag` | the response cites a four-hex read or edit snapshot tag that this request did not receive | use a current tool result or remove the tag |
-| `subagent_missing_manifest` | a referenced subagent report has no literal or json changed-file manifest | add the manifest or verify the work without relying on the report |
-| `subagent_manifest_mismatch` | a manifest lists a file outside the observed diff | correct the manifest or the work |
-| `subagent_fabricated_modification` | subagent prose claims a file changed outside the observed diff | verify and correct the report |
-| `subagent_unverified_test` | a subagent claims tests passed without parent-session test evidence | run the tests in the parent session |
-| `verify_failed` | the configured verification command exits nonzero or times out | fix the failure; do not weaken the check |
-| `no_test_run` | medium or high changed files with no configured verifier and no observed passing test runner | run the project test command or set a verify command |
-| `complexity_failed` | the configured complexity command failed on the changed paths | warning only |
-| `uncommitted_changes` | high mode finds tracked unstaged or staged changes | commit the logical unit or lower the engagement level |
-| `recovery_required` | the request journal is malformed, stale, policy-incompatible, or lacks a readable baseline snapshot blob | start a fresh request |
-| `scope_unavailable` | git is present but the repository scope could not be resolved | repair the repository, then retry |
+| `unfinished_code_marker` | an added line contains a default or project marker, or the project marker file exists but cannot be read | implement the behavior or remove the marker; make the marker file readable |
+| `hardcoded_home_path` | an added line contains an absolute home path, or the installed rule or its conditions could not be loaded while checking added lines | remove the absolute home path or restore the installed rule and fix its conditions |
+| `claimed_edit_not_in_diff` | the final response claims a backticked file changed, but the observed diff does not contain it | change the file or remove the claim |
+| `test_claim_unverified` | the final response claims tests passed but the gate did not verify the current tree | configure verification with `/gates verify` or remove the claim |
+| `unknown_snapshot_tag` | the response cites a four-hex read or edit snapshot tag that this request did not receive | use a current tool result or remove the tag |
+| `subagent_no_changed_files_list` | a referenced subagent report has no literal or json changed-file manifest | add the manifest or verify the work without relying on the report |
+| `subagent_listed_file_not_in_diff` | a manifest lists a file outside the observed diff | correct the manifest or the work |
+| `subagent_claimed_edit_not_in_diff` | subagent prose claims a file changed outside the observed diff | verify and correct the report |
+| `subagent_test_claim_unverified` | a referenced subagent claims tests passed but the parent gate did not verify the current tree | configure verification with `/gates verify` or do not repeat the claim |
+| `verify_command_failed` | the configured verification command is refused, fails to start, exits nonzero, times out, or does not verify an unchanged tree | fix the failure; do not weaken the check or let it change the tree |
+| `no_verify_command` | med or hi sees changed files without a verifier for the request's repository | configure verification with `/gates verify`, or use lo outside a repository |
+| `complexity_check_failed` | the configured complexity command was refused, failed, or reported findings on the changed paths | warning only |
+| `uncommitted_changes` | hi mode finds tracked unstaged or staged changes | commit the logical unit or lower the engagement level |
+| `gate_state_unrecoverable` | the request journal is malformed, stale, policy-incompatible, or lacks a readable baseline snapshot blob | start a fresh request |
+| `repo_state_unreadable` | the gate could not read the repository scope, commit state, or watched-file evidence | repair the repository or file access, then retry; start a fresh request if the first-touch snapshot was unreadable |
 
-advisory `risk.*` ids — `risk.auth_permissions`, `risk.dependencies`, `risk.migration`, `risk.public_contract`, `risk.file_deletion`, `risk.rename`, `risk.mode_change`, `risk.binary`, `risk.submodule`, `risk.nested_repo`, `risk.destructive_operation` — are listed under [advisory risk rules](#advisory-risk-rules).
+advisory `risk.*` ids — `risk.auth_permissions`, `risk.dependencies`, `risk.migration`, `risk.public_contract`, `risk.file_deletion`, `risk.rename`, `risk.mode_change`, `risk.binary`, `risk.submodule`, `risk.nested_repo`, `risk.destructive_operation`, `risk.oracle_changed` — are listed under [advisory risk rules](#advisory-risk-rules).
 
-file-claim detection targets modification verbs followed by a backticked path that contains a slash and file extension. test-claim detection recognizes common statements such as “tests passed” and common runners for node, python, rust, go, ruby, java, and deno.
+file-claim detection targets modification verbs followed by a backticked path that contains a slash and file extension. test-claim detection recognizes common statements such as “tests passed”.
 
 sources: [rule mapping](../gate-checker/config.js), [claim and snapshot checks](../gate-checker/index.ts), [marker predicate](../gate-checker/predicates.js)
 
 ## advisory risk rules
 
-the request audit reports advisory findings when changed paths match authentication or permissions, dependency manifests or lockfiles, migrations or schemas, or public contract surfaces. it also reports tracked deletion, rename, mode change, binary content, submodule changes, untracked nested repositories, and added destructive commands such as `drop table`, `truncate table`, `delete from`, or `rm -rf`.
+the request audit reports advisory findings when changed paths match authentication or permissions, dependency manifests or lockfiles, migrations or schemas, or public contract surfaces. it also reports tracked deletion, rename, mode change, binary content, submodule changes, untracked nested repositories, and added destructive commands such as `drop table`, `truncate table`, `delete from`, or `rm -rf`. an existing test whose expectations changed alongside non-test code is reported as well.
 
 these findings use stable `risk.*` ids and remain advisory at every enabled engagement level. no finding means that no deterministic rule matched; it does not prove that the change is safe.
 
@@ -316,7 +297,7 @@ source: [advisory risk rules](../gate-checker/risks.js), [risk integration](../g
 
 ### persisted configuration
 
-by default, slash commands atomically save configuration through a temporary file and rename: readers see the previous complete file or the new one, and failed saves leave the previous file intact. the path is:
+by default, slash commands save configuration atomically through a temporary file and rename: readers see the previous complete file or the new one, and failed saves leave the previous file intact. an absent file falls back to the environment and the default level. if the file is unreadable or invalid at startup, the gate stays armed on the environment or default level, the status shows `⚠ config unreadable`, and the omp log names the file and error. a slash command that updates the config refuses to replace an unreadable or invalid file. fix the file and restart omp, or retry the command after fixing the file. the path is:
 
 ```text
 ~/.omp/gate-checker/config.json
@@ -326,23 +307,27 @@ format:
 
 ```json
 {
-  "level": "medium",
-  "verifyCmd": "bun test"
+  "level": "med",
+  "verify": { "/path/to/repo/.git": "bun test" },
+  "complexityCmd": "bun run lint:complexity"
 }
 ```
 
-set `verifyCmd` to the verification command your project uses.
+verification is configured per repository. the `verify` object maps absolute git common-directory paths to non-empty commands. linked worktrees share an entry. use `/gates verify` to show, set, or clear the current repository's command.
 
-set `complexityCmd` to the project complexity command. when a request changed files, the configured command runs against those paths and produces warning-only `complexity_failed` findings.
+set `complexityCmd` to the program and arguments that check complexity, such as the `lint:complexity` package script in the example. when a request changed files, the gate appends their paths and reports any `complexity_check_failed` findings as warnings.
+
+both commands name one program with plain arguments, started directly in the request's root without a shell. surrounding whitespace is ignored and runs of whitespace separate arguments. the gate refuses a program named `cd` (including a path ending in `/cd`), embedded line breaks, and tokens containing `|`, `&`, `;`, `<`, `>`, `(`, `)`, `$`, `` ` ``, `\`, `"`, `'`, `*`, or `~`.
+
+put compound steps or arguments that need shell quoting in an executable script or package script and name it in the configuration. an environment-assignment prefix such as `CI=1 bun test` tries to start `CI=1` as a program and fails; set the variable in the environment or in the script instead. a program that needs a shell wrapper to start, such as a Windows `.cmd` shim, cannot be used as the gate command.
 
 ### configuration precedence
 
 1. the persisted configuration file.
 2. `OMP_GATES_LEVEL`.
-3. `OMP_DELIVERY_GATES`, which maps any enabled value to high.
-4. the default level, medium.
+3. the default level, med.
 
-`OMP_VERIFY_CMD` supplies a verification command when the persisted configuration does not contain one.
+saved legacy level names silently fall back to `med`; run `/gates enable <level>` once to save a current level.
 
 `OMP_COMPLEXITY_CMD` supplies a complexity command when the persisted configuration does not contain one.
 
@@ -350,12 +335,11 @@ set `complexityCmd` to the project complexity command. when a request changed fi
 
 | variable | purpose |
 |---|---|
-| `OMP_GATES_LEVEL` | selects `off`, `low`, `medium`, or `high` when no persisted config takes precedence |
-| `OMP_VERIFY_CMD` | sets the verification command when the config file does not set one |
+| `OMP_GATES_LEVEL` | selects `off`, `lo`, `med`, or `hi` when no persisted config takes precedence |
 | `OMP_COMPLEXITY_CMD` | sets the complexity command when the config file does not set one |
-| `OMP_DELIVERY_GATES` | maps an enabled value to high |
 | `OMP_GATE_CONFIG` | redirects the persisted configuration file |
 | `OMP_GATE_LEDGER` | redirects the telemetry ledger |
+| `OMP_GATE_REPLAY` | redirects the replay directory for case files and replay records |
 | `OMP_GATE_FRUSTRATIONS` | redirects the scratchpad record file |
 | `OMP_GATE_MUTATION_LEASE` | enables the mutation lease at startup by default; set it to `0`, `false`, or `off` to disable it at startup |
 | `OMP_GATE_MUTATION_LEASE_WAIT_MS` | sets how long a destructive tool call waits for a cooperative lease; the default is 5000 ms and negative values become zero |
@@ -363,12 +347,11 @@ set `complexityCmd` to the project complexity command. when a request changed fi
 shell examples:
 
 ```sh
-export OMP_GATES_LEVEL=medium
-export OMP_VERIFY_CMD='bun test'
+export OMP_GATES_LEVEL=med
 omp
 ```
 
-because the persisted file has higher precedence, remove or edit it before an environment-only override can change the level. slash commands preserve the in-memory verification and complexity commands. after editing the persisted file, restart omp before any slash level change; a live slash call does not reload disk and can rewrite the stale verifier. alternatively, set the relevant `OMP_*` environment before the session, subject to persisted-config precedence. `/gates-disable` also preserves the verifier for later re-engagement.
+because the persisted file has higher precedence, remove or edit it before an environment-only override can change the level. slash commands that change a setting read the file before writing it. `/gates disable` preserves the verification map for later re-engagement.
 
 source: [configuration loading, saving, and precedence](../gate-checker/config.js), [slash command behavior](../gate-checker/index.ts)
 
@@ -397,7 +380,7 @@ rules:
 - matching is case-insensitive.
 - checks apply only to added lines in code files: `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.rs`, `.go`, `.java`, `.rb`, `.sh`, `.c`, `.h`, `.cpp`, `.cs`, `.swift`, and `.kt`.
 
-an added marker in markdown, html, or any other path produces no completion finding. the inline notice, the final check, and the cutover command share this predicate.
+an added marker in markdown, html, or any other path produces no completion finding. the inline notice, the final check, and the cutover command share this predicate. a marker file that exists but cannot be read is never replaced by the defaults: the final check reports it as an `unfinished_code_marker` finding, the inline notice logs a warning and emits no notice, and cutover exits with status 2.
 
 ### default markers
 
@@ -428,9 +411,9 @@ source: [marker list and loading](../gate-checker/predicates.js)
 
 ### absolute home-path rule
 
-the extension reads path conditions from `<agent-dir>/rules/no-absolute-home-path.md`, where `<agent-dir>` is `PI_CODING_AGENT_DIR` when set and `~/.omp/agent` otherwise. it reads the `condition` list from yaml front matter. when that file is absent, malformed, or has no usable condition, the built-in conditions match user-specific linux `/home/...`, macos `/Users/...`, and windows `Users` paths.
+the installed `<agent-dir>/rules/no-absolute-home-path.md` is the only source of path conditions; `<agent-dir>` is `PI_CODING_AGENT_DIR` when set and `~/.omp/agent` otherwise. the file needs yaml front matter with a nonempty `condition:` list of valid javascript regular expressions. a missing or unreadable file, missing front matter or list, empty list, or invalid condition produces a `hardcoded_home_path` finding. restore or fix the rule file and retry.
 
-when native TTSR reports the `no-absolute-home-path` rule during the request, the final check applies these conditions to added lines. a remaining match warns at low and blocks at medium and high. use a relative path, an environment variable, or configuration instead of writing a machine-specific home path into source.
+on every enabled stop with added lines to judge, the final check applies these conditions to those lines, even if native TTSR did not fire. findings follow the completion family's grade. use a relative path, an environment variable, or configuration instead of writing a machine-specific home path into source.
 
 source: [home-path conditions and matching](../gate-checker/predicates.js), [rule application](../gate-checker/index.ts)
 
@@ -452,26 +435,25 @@ at session stop, it combines:
 
 baseline dirt that never changes stays out of the request. a baseline-dirty path returns to the request as soon as its content or existence changes after the request started. tracked deletions and new untracked files are inside the request scope.
 
-an untracked nested repository counts as one opaque path of type `nested_repo`, as git itself treats it, and `audit` reports it as advisory `risk.nested_repo`. a baseline with more than 2,000 dirty paths is not captured: the request stays in git mode and reports `scope_unavailable` at session stop. untracked-file collection, excluding baseline dirt, also fails closed above 2,000 paths or 16 mib total rather than returning a partial scope. background git inspection uses `GIT_OPTIONAL_LOCKS=0`. gitignore generated or scratch trees to keep the scope bounded.
+an untracked nested repository counts as one opaque path of type `nested_repo`, as git itself treats it, and `audit` reports it as advisory `risk.nested_repo`. a baseline with more than 2,000 dirty paths is not captured: the request stays in git mode and reports `repo_state_unreadable` at session stop. a git failure in the working directory other than an absent repository or a missing first commit, such as a timeout or a repository git refuses to open, also keeps git mode and reports `repo_state_unreadable`; the same failure in a directory a later tool call names is written to the omp log and that directory is not bound. untracked-file collection, excluding baseline dirt, also fails closed above 2,000 paths or 16 mib total rather than returning a partial scope. background git inspection uses `GIT_OPTIONAL_LOCKS=0`. gitignore generated or scratch trees to keep the scope bounded.
 
 source: [baseline and diff derivation](../gate-checker/index.ts), [request scope](../gate-checker/scope.js)
 
 ### low: no git
 
-when git is unavailable, the extension:
+when the working directory is outside every git work tree (including a bare repository or a path inside a `.git` directory), the directory or the git binary is missing, or the repository has no commit yet, the extension:
 
 - shows `gate: <policy> · low: no git`.
 - snapshots a file before its first `write` or `edit` call.
 - compares the first-touch snapshot with final content.
 - judges only watched paths.
 - uses a 2 mib snapshot-reader limit and skips non-regular or oversized files before reading.
-- still runs a configured verification command.
-- does not run the commit gate.
+- has no verification command and does not run the commit gate.
 
 before each tool effect, the extension checks an explicit tool working directory,
 an explicit file path, and the current harness working directory. the first
 repository found becomes authoritative for the request. its commit, dirty paths,
-snapshots, root, lease, verification directory, and commit policy apply as if the
+snapshots, root, lease, verification command, and commit policy apply as if the
 request started there. earlier no-git evidence stays in the final scope.
 
 a request never binds to a second repository. when later tool activity points to
@@ -481,7 +463,8 @@ with the authoritative and ignored roots.
 limitations:
 
 - a file changed only through bash or an unobserved external process is not watched unless the tool exposes its repository through `cwd`.
-- a deleted, unreadable, non-regular, or oversized final file cannot produce an added-line comparison.
+- a deleted, non-regular, or oversized final file cannot produce an added-line comparison.
+- an unreadable first-touch snapshot is logged and cannot stand in for an absent file. that error or a failure reading a final snapshot produces `repo_state_unreadable` at session stop. fix file access; if the initial snapshot failed, start a fresh request to capture it before making further edits.
 - line-set comparison can identify newly present text but is less exact than a git hunk.
 - one request has one authoritative repository.
 
@@ -489,54 +472,58 @@ source: [no-git diff and repository binding](../gate-checker/index.ts), [snapsho
 
 ## verification command behavior
 
-when changed files exist and a verification command is configured, the extension runs it in the repository root, or the current working directory in no-git mode.
+the extension selects the verification command when the request binds its repository. when verification is enabled and a command is configured, the extension runs it in the request's repository root if it observes changed files or an assistant or subagent report claims tests passed. setting or clearing a command applies to new requests in the current session, not to an open request that has already selected its command. other sessions load the change when they restart or update a setting.
 
 behavior:
 
-- execution: asynchronous, in a detached shell process group.
+- execution: the configured program starts directly, without a shell, in a detached process group. the program is still trusted to test the request's root; it can change directories or take arguments such as `-C`.
 - timeout: 15 minutes; kills the whole process group and waits for it to close.
 - output capture: the last 64 kib per stream; large successful output does not fail verification.
 - standard input: closed.
-- nonzero exit or timeout produces `verify_failed` with the last 20 output lines.
-- only passing results are cached.
-- the cache key changes with the git tree state, including untracked status, or with watched-file content in no-git mode.
-- failed results always run again after a continuation.
-- a passing configured run counts as evidence for a final “tests passed” claim.
+- `/gates verify` refuses shell syntax before saving. an invalid command set directly in the config file produces `verify_command_failed` with a refusal reason before any process starts. a spawn error, nonzero exit, or timeout produces `verify_command_failed` with error or output details (up to the last 20 lines). a successful exit does not count if the tree fingerprint differs before and after the run.
+- only passing results at an unchanged tree are cached, within the same request.
+- the cache key changes with the git tree state, including untracked status.
+- git fingerprint errors are logged once per request within one session process, and the fingerprint stays unknown. a fresh process that resumes the request can log the error again. a watched-file fingerprint read error produces `repo_state_unreadable` at stop. fix the repository or file access and retry.
+- failures are not cached; the command is checked again after a continuation.
+- only a passing gate-run verification at the current tree backs a “tests passed” claim. a manual test run does not count.
 
-the plugin does not guess a default extension-level test command. when medium or high has changed files and no `verifyCmd`, the extension emits blocking `no_test_run` unless the parent session already observed a passing recognized test runner.
+while the request remains current, each verification attempt records the same receipt in the request journal's `verify` entry and the ledger's `gate_eval` row: `verify_id`, `root`, `tree_key` (the fingerprint before the command), `command`, and `passed`. join the two records by `verify_id`; both report the same `passed` or `failed` outcome. older journal entries with `verify_id`, `outcome`, and `tree_fingerprint` remain readable.
+
+the plugin does not guess a default test command. when med or hi sees changed files and the request has no repository command, it emits `no_verify_command`, graded by the verification family.
 
 source: [verification execution and cache](../gate-checker/index.ts), [level display](../gate-checker/config.js)
 
 ## complexity command behavior
 
-when changed files exist and a complexity command is configured, the extension appends every changed path as a shell-quoted argument and runs the command in the repository root, or the current working directory in no-git mode.
+when changed files exist and a complexity command is configured, the extension appends each changed path verbatim as a separate argument and starts the program directly in the repository root, or the current working directory in no-git mode. shell-syntax restrictions apply only to the configured command, not to the paths. the gate does not insert an option separator; if the program supports `--`, put it at the end of `complexityCmd` to keep paths starting with `-` from being parsed as options.
 
-the command runs asynchronously in a detached shell process group, with the same 15-minute group-killing timeout, last 64 kib captured per stream, and closed standard input as verification. a json array of linter reports in the captured output is reduced to its messages; other output uses the last 20 lines. reported findings, a nonzero exit, a timeout, or an execution error produce warning-only `complexity_failed`. the complexity command never forces a continuation at any engagement level.
+the command runs asynchronously in a detached process group, with the same 15-minute group-killing timeout, last 64 kib captured per stream, and closed standard input as verification. a json array of linter reports in the captured output is reduced to its messages; other output uses the last 20 lines. a refused command, reported findings, a nonzero exit, a timeout, or an execution error produce warning-only `complexity_check_failed`. the complexity command never forces a continuation at any engagement level.
 
 source: [complexity execution and output parsing](../gate-checker/index.ts), [level policy](../gate-checker/config.js)
 
 ## commit routing
 
 the canonical agent directory is `PI_CODING_AGENT_DIR` when set, otherwise
-`~/.omp/agent`. when this script exists:
+`~/.omp/agent`. when the git-commit skill exists:
 
 ```text
-<agent-dir>/skills/git-commit/scripts/smart_commit.sh
+<agent-dir>/skills/git-commit/SKILL.md
 ```
 
-the extension resolves this script path once at module load. while gates are enabled, a bash call that runs a non-amend `git commit` at a shell command boundary is blocked before execution, including forms with `command`, `VAR=value` prefixes, or git global options such as `-C <dir>` and `-c <key>=<value>`. the block reason names the exact replacement:
+the extension checks for this file once at startup. while gates are enabled, a bash call matching a raw `git commit`, including `git commit --amend`, is blocked before execution. routing uses the same predicate as replay; it recognizes forms with `command`, `VAR=value` prefixes, and Git global options such as `-C <dir>` and `-c <key>=<value>`. the block reason names the replacement, the eval `commit` namespace:
 
 ```text
-bash '<agent-dir>/skills/git-commit/scripts/smart_commit.sh' '<type(scope): message>'
+d = await commit.draft()
+await d.commit('<type(scope): message>')
 ```
 
-the agent stages the changes for the commit and reruns with that command. the extension never rewrites the shell command, so operators such as `||` and flags such as `-a` or `-F` cannot silently change meaning. `git commit --amend` and direct `smart_commit.sh` invocations pass through unchanged. the script owns push behavior; the block grants no publication authority.
+the draft selects only the lines the agent and its subagents wrote, and commits them through a private index. the extension never rewrites the shell command, so operators such as `||` and flags such as `-a` or `-F` cannot silently change meaning. the block grants no publication authority; a push still needs niko's express permission.
 
-source: [commit routing implementation](../gate-checker/index.ts)
+source: [commit routing implementation](../gate-checker/index.ts), [raw commit predicate and limits](../gate-checker/predicates.js)
 
 ## subagent contract
 
-before every `task` call, the extension injects instructions that require a changed-file manifest and truthful test and modification claims.
+while gates are enabled, the extension adds instructions to each child agent's system prompt requiring a changed-file manifest and truthful test and modification claims.
 
 ### prose report form
 
@@ -567,7 +554,7 @@ accepted manifest keys are `changed`, `changedFiles`, `changed_files`, and `mani
 
 subagent adjudication starts only when the parent response refers to delegated or reviewed work. if the parent does not rely on a subagent report, parent claims and the actual diff still receive normal checks. each report is judged once per request, including across forced continuations.
 
-the extension reads each subagent report and its structured changed-file manifest from native `task` result details and subagent message events; a text manifest remains the fallback. a finished child's lifecycle event only triggers stale-lease recovery for that child session. the extension does not register or replace `task`.
+the extension collects provenance from native `task` result details and child message events. it can read a text manifest inside an identified child's report, but the outer `task` result text never supplies provenance. if neither native source supplied a record, the four subagent citation rules have no report to check; parent claims and the diff are still checked. use native task evidence or verify the work yourself before relying on a report. a finished child's lifecycle event only triggers stale-lease recovery for that child session. the extension does not register or replace `task`.
 
 source: [subagent injection and citation checks](../gate-checker/index.ts), [manifest parser](../gate-checker/predicates.js)
 
@@ -609,7 +596,7 @@ a project can add, but cannot remove, values in `.omp/gates-frustrations.json`:
 }
 ```
 
-the extension loads this file from the git repository root. without a git root, it resolves it from `ctx.cwd`, the active request working directory.
+the extension loads this file from the git repository root. without a git root, it resolves it from `ctx.cwd`, the active request working directory. an unreadable file or invalid json object fails `record_frustration` validation. `stats` exits with status 2 if it encounters that error while reading stored frustration records. fix the file or remove it to use the fixed taxonomy, then retry.
 
 ### clean self-certification
 
@@ -657,15 +644,17 @@ running the bare commands:
 export PATH="$(bun pm bin -g):$PATH"
 ```
 
-both installations provide `nikos-gates` and `omnipotence`. run them from any
+both installations provide the gate cli and `omnipotence`. release 3.0.0 names
+the gate cli `nikos-gates`; this checkout names it `gate-checker`, so until the
+next release `gate-checker` comes only from `bun link`. run them from any
 directory:
 
 ```sh
-nikos-gates <command>
+gate-checker <command>
 omnipotence --help
 ```
 
-supported `nikos-gates` commands are `audit`, `cutover`, `lease`, and `stats`. an
+supported `gate-checker` commands are `audit`, `cutover`, `lease`, `replay`, and `stats`. an
 unknown command prints the usage summary. terra advisor setup is separate: the `nikos-advisor install`
 command and the `/advisor-install` slash command. see the [advisor role user guide](advisor-role-user-guide.md)
 for what terra does.
@@ -676,7 +665,7 @@ the same interface without a global install or link.
 ### cutover
 
 ```sh
-nikos-gates cutover \
+gate-checker cutover \
   --cwd . \
   --base @~1 \
   --markers .omp/gates-markers.txt
@@ -690,6 +679,8 @@ options:
 | `--base <ref>` | `HEAD~1` | baseline for committed additions |
 | `--markers <file>` | project marker file | explicit extra-marker file |
 
+options that take a value also accept `--key=value`, for example `--base=HEAD~1`. empty values are rejected. flags such as `--json`, `--stale-only`, and `--force` take no value.
+
 cutover scans:
 
 - committed additions between the base and the current commit.
@@ -697,7 +688,7 @@ cutover scans:
 - staged additions.
 - non-ignored untracked files, with their text content read as added lines; oversized text fails scope collection.
 
-cutover resolves the request scope for these paths and uses the same fail-closed untracked-file limits. if the base does not resolve, cutover falls back to the root commit. the explicit marker file still extends the default marker list.
+cutover resolves the request scope for these paths and uses the same fail-closed untracked-file limits. an explicit base must resolve to a commit. only an omitted `--base` with an unavailable `HEAD~1` falls back to the root commit, as in a one-commit repository. for an invalid base, supply a valid commit ref; for another git failure, fix the reported problem before retrying. the explicit marker file still extends the default marker list.
 
 exit codes:
 
@@ -707,28 +698,36 @@ exit codes:
 
 source: [cutover cli](../gate-checker/gate-cli.js)
 
+### replay
+
+Run `gate-checker replay <rule> [--cases <file>]` to compare the current rule with historical transcript cases. The default case file is `cases/<rule>.jsonl` under `OMP_GATE_REPLAY` or `~/.omp/gate-checker/replay`. Exit `0` means all cases matched and the rule's record was published. Exit `1` means a case did not match, could not be evaluated, or the record could not be updated. A failed evaluation removes any existing record for that rule. Exit `2` means invalid usage or an unusable case file.
+
+a successful replay also needs at least one caught case and one allowed case. replay currently supports `raw_commit` and `ncm_admit`; these are tool-call rules, not stop-time families. the CLI does not yet produce records for the stop-time families listed under `blocks only after replay`.
+
+source: [replay predicates and record publication](../gate-checker/replay.js)
+
 ### stats
 
 human-readable report:
 
 ```sh
-nikos-gates stats
+gate-checker stats
 ```
 
 json report:
 
 ```sh
-nikos-gates stats --json
+gate-checker stats --json
 ```
 
 alternate ledger:
 
 ```sh
-nikos-gates stats \
+gate-checker stats \
   --ledger /path/to/ledger.jsonl
 ```
 
-stats cover the current ledger and frustrations files plus each retained `.1` generation, not all-time history. they include record count, continuation chains, resolved chains, cap hits, cap-hit rate, forced retries, inline flags, low: no git runs, counts by rule, `clean_under_errors`, and frustration counts by type and source (`agent`, `auto`, or `legacy`). `--json` returns the ledger path, record count, every ledger summary field, `clean_under_errors`, and a nested `frustrations` object with its record count, `byType`, and `bySource` maps.
+stats cover the current ledger and frustrations files plus each retained `.1` generation, not all-time history. they include valid record count, skipped malformed ledger lines, continuation chains, resolved chains, cap hits, cap-hit rate, forced retries, inline flags, low: no git runs, counts by rule, `clean_under_errors`, and frustration counts by type and source (`agent`, `auto`, or `legacy`). `--json` returns the ledger path, record count, every ledger summary field including `malformedLines`, `clean_under_errors`, and a nested `frustrations` object with its record count, `byType`, and `bySource` maps.
 
 source: [stats cli](../gate-checker/gate-cli.js), [ledger aggregation](../gate-checker/ledger.js), [scratchpad reader](../gate-checker/frustrations.js)
 
@@ -737,7 +736,7 @@ source: [stats cli](../gate-checker/gate-cli.js), [ledger aggregation](../gate-c
 inspect a cooperative worktree operation lease:
 
 ```sh
-nikos-gates lease status [--cwd path] [--json]
+gate-checker lease status [--cwd path] [--json]
 ```
 
 the text result identifies the holder's agent, session, request, tool call and name, target, pid, age, heartbeat age, fence, relation, and a safe status command. an unproven relation is reported as `unknown`.
@@ -745,18 +744,20 @@ the text result identifies the holder's agent, session, request, tool call and n
 recover a lease through the cli rather than deleting lease directories by hand:
 
 ```sh
-nikos-gates lease release [--cwd path] --stale-only
-nikos-gates lease release [--cwd path] --force \
+gate-checker lease release [--cwd path] --stale-only
+gate-checker lease release [--cwd path] --force \
   --owner-id id --tool-call-id id --reason text
 ```
 
-`--stale-only` uses the 30000 ms stale policy and needs no owner or tool-call identity. `--force` requires the exact current owner id, tool-call id, and a reason; it refuses an identity mismatch. an agent must obtain direct user authorization before it uses `--force`. each successful manual release records `lease_manual_release` in the existing ledger.
+`--stale-only` uses the 30000 ms stale policy and needs no owner or tool-call identity. `--force` requires the exact current owner id, tool-call id, and a reason; it refuses an identity mismatch. an agent must obtain direct user authorization before it uses `--force`. each successful manual release records `lease_manual_release` in the existing ledger; if that ledger write fails, the command prints the error to stderr, still reports the release, and exits 0.
 
 the extension lease is enabled at startup by default and applies only while gates are enabled. it uses the canonical git common directory plus the worktree root, so linked worktrees do not share one operation slot. it acquires the lease in the `tool_call` hook for one `write`, `edit`, or destructive `bash` operation. omp emits that hook for every call of a turn when it prepares the arguments, before its approval gate and before queued calls run, and calls of the same turn share the first call's lease. a `bash` call is destructive when `rm`, `rmdir`, `unlink`, or `mv` appears as a word in its command, also after a quote, backslash, or path, which covers `git rm`, `git mv`, `xargs rm`, `find -exec /bin/rm`, and `sh -c 'rm …'`; every other `bash` call, `task`, read-only tools, `xd://` device writes, and targets outside the bound worktree hold no lease. the gate does not re-register the builtin tools: overriding `write` would disable omp's `xd://` offload of rarely-used tool schemas.
 
 the default acquisition wait is 5000 ms. polling uses a 50 ms interval with up to 5 ms jitter. a child that finds a fresh ancestor-session holder proceeds immediately without owning or releasing that lease. failed acquisitions clean up only their own `lease.init` when no lease record was published. lease removal first renames the directory to a unique tombstone, then deletes it. nothing renews a held lease: it becomes stale 30000 ms after acquisition, approval prompts and queued calls included, and the next contender reclaims it. a crashed holder therefore blocks nobody past 30 s, and a turn whose leased calls run longer than that can lose exclusivity. dead maintenance claimants become recoverable after a 2000 ms grace. maintenance uses an atomic winner record, exact identity rereads, and a monotonically increasing fence so a stale owner cannot release a successor.
 
-the last sharing operation's `tool_execution_end` releases the lease. omp emits it for every prepared call: finished, moved to the background, denied at the approval prompt, blocked by another extension, or skipped by an interrupt. an acquisition that finishes after its tool end or a session reset releases the acquired lease immediately. automatic operation release retries once when it loses contention. `/gates-lease status`, `/gates-lease on`, and `/gates-lease off` inspect or change only the current session. `off` refuses while this gate instance tracks an active operation and otherwise releases only its idle lease. external editors and processes that do not use gate-aware native tools remain outside this cooperative guarantee.
+the last sharing operation's `tool_execution_end` releases the lease. omp emits it for every prepared call: finished, moved to the background, denied at the approval prompt, blocked by another extension, or skipped by an interrupt. an acquisition that finishes after its tool end or a session reset releases the acquired lease immediately. automatic operation release retries once when it loses contention; a release that fails with an error records that error on its `lease_released` ledger event. a call whose lease state cannot be inspected is blocked with the inspection error. `/gates lease status`, `/gates lease on`, and `/gates lease off` inspect or change only the current session; an uninspectable lease shows as `current holder: unknown` followed by the error. `off` refuses while this gate instance tracks an active operation and otherwise releases only its idle lease. external editors and processes that do not use gate-aware native tools remain outside this cooperative guarantee.
+
+if a mutation path or a session file used to check an ancestor holder cannot be resolved due to an error other than a missing path, the tool is refused with the cause instead of running without a proven lease or ancestry. repair the path or file access, then retry the tool. `/gates lease status` reports an ancestry read error as `current holder: unknown` with the cause.
 
 source: [lease cli](../gate-checker/gate-cli.js), [lease records and recovery](../gate-checker/lease.js), [tool-call lease integration](../gate-checker/mutation-lease.ts), [ledger](../gate-checker/ledger.js)
 
@@ -774,10 +775,10 @@ every result includes resolved commit identifiers, normalized file states, added
 run an audit without changing the repository:
 
 ```sh
-nikos-gates audit --kind uncommitted [--folder path] [--cwd path] [--json]
-nikos-gates audit --kind request --base <baseline> [--folder path] [--json]
-nikos-gates audit --kind base --base <ref> [--folder path] [--json]
-nikos-gates audit --kind commit --commit <ref> [--folder path] [--json]
+gate-checker audit --kind uncommitted [--folder path] [--cwd path] [--json]
+gate-checker audit --kind request --base <baseline> [--folder path] [--json]
+gate-checker audit --kind base --base <ref> [--folder path] [--json]
+gate-checker audit --kind commit --commit <ref> [--folder path] [--json]
 ```
 
 `uncommitted` is the default kind. `request` and `base` require `--base`; `commit` requires `--commit`. `--folder` limits the immutable scope. audit prints changed files and advisory risks; `--json` returns the complete scope and risk data. audit never fetches, checks out, writes, commits, changes approval, or starts an agent. invalid kinds, missing required references, and scope errors return exit code `2`.
@@ -794,7 +795,9 @@ normal path:
 ~/.omp/gate-checker/ledger.jsonl
 ```
 
-the ledger is best-effort jsonl with append-only records. before an append would exceed 16 mib, the current file rotates to `.1`, replacing the older generation; only those two generations are retained, and a single oversized record may exceed the limit. a write or parse failure does not block the agent.
+the ledger is best-effort jsonl with append-only records. before an append would exceed 16 mib, the current file rotates to `.1`, replacing the older generation; only those two generations are retained, and a single oversized record may exceed the limit. malformed lines, including a torn final record, are skipped and counted rather than treated as read failures. no repair is required for a torn line; use the count when interpreting totals. a failed write does not block the agent; the extension writes the error to the omp log instead. an absent generation counts as empty, but a generation that exists and cannot be read makes `stats` exit with status 2 rather than report partial totals.
+
+every row written by the extension includes `request_id` (the open request's id, or `null` if none is open) and a non-empty `session_id` (the observing session's id, or `unknown` when the host id is unavailable). use those ids to find the row's request and session transcript; `unknown` has no transcript to join. older rows are not rewritten.
 
 record types:
 
@@ -836,33 +839,30 @@ discovery occurs at startup.
 
 source: [declared extension entries](../package.json)
 
-### the nikos-gates command is not found
+### the gate-checker command is not found
 
-install the shell commands with `bun add --global nikos-agent-stack@3.0.0`, or run
-`bun link` from a repository checkout. ensure the directory reported by
-`bun pm bin -g` is on your path. from a checkout, use
+release 3.0.0 installs the gate cli as `nikos-gates`. `gate-checker` comes from
+`bun link` in a repository checkout until the next release. ensure the directory
+reported by `bun pm bin -g` is on your path. from a checkout, use
 `bun run gate-checker/gate-cli.js <command>` as the direct fallback.
 
 source: [declared executable](../package.json), [cli entry point](../gate-checker/gate-cli.js)
 
 ### a level change does not take effect
 
-slash level changes apply live, but they use configuration loaded when the extension started. if you edit the persisted file, restart omp before a slash level change. or set the relevant `OMP_*` environment before the session, subject to persisted-config precedence. a live slash call never reloads disk.
+slash level changes apply live and read the file before saving. if the config is unreadable, the command reports the error and leaves the level unchanged. an environment setting takes effect on startup only when the persisted config does not take precedence.
 
 source: [configuration precedence](../gate-checker/config.js)
 
-### high says verification is off
+### hi reports no verification command
 
-high does not invent a test command. with changed files and no `verifyCmd`, medium and high emit blocking `no_test_run` unless the parent session already observed a passing recognized test runner. set `OMP_VERIFY_CMD` before starting omp when the persisted config has no verifier, or edit `verifyCmd` in the persisted configuration, restart omp, then run:
+hi does not invent a test command. with changed files and no configured repository command, med and hi report `no_verify_command` under the verification family's grade. in the repository, set a command with `/gates verify bun test` or name the program that verifies your project.
 
-```text
-/gates-engage high
-```
 source: [high-level description](../gate-checker/config.js), [no-test-run check](../gate-checker/index.ts)
 
 ### a test-success statement is rejected
 
-run a recognized test runner through the parent `bash` tool, or configure the verification command. a test run reported only by a subagent is not parent-session evidence.
+configure a verification command with `/gates verify` or remove the claim. only the gate's own passing verification for the current tree counts; a manual run or a subagent report is not gate verification.
 
 source: [test evidence checks](../gate-checker/index.ts)
 
@@ -873,7 +873,7 @@ check all of these conditions:
 - the report ends with a complete `<changed-files>` block or uses a supported json key.
 - every listed path exists in the request diff.
 - a read-only report uses an empty manifest.
-- the parent independently runs tests before repeating test-success claims.
+- the parent gate verified the current tree before the parent repeated a test-success claim.
 
 source: [manifest and subagent claim checks](../gate-checker/index.ts), [manifest parser](../gate-checker/predicates.js)
 
@@ -892,23 +892,23 @@ inspect the status and ledger. the plugin releases when:
 
 source: [runaway protection](../gate-checker/index.ts)
 
-### high blocks on a dirty tree
+### hi blocks on a dirty tree
 
-commit all tracked staged and unstaged changes. untracked files do not fail the commit gate. if the request must not create a commit, use medium instead of high.
+commit all tracked staged and unstaged changes. untracked files do not fail the commit gate. if the request must not create a commit, use med instead of hi.
 
 source: [commit policy](../gate-checker/config.js), [clean-tree predicate](../gate-checker/predicates.js)
 
 ### raw git commit is not blocked
 
-confirm that `smart_commit.sh` exists under `PI_CODING_AGENT_DIR` when set, otherwise under `~/.omp/agent/skills/git-commit/scripts/`. routing is disabled when the script is absent, and when the active level is off. amend commits are intentionally never blocked.
+confirm that the git-commit skill exists at `skills/git-commit/SKILL.md` under `PI_CODING_AGENT_DIR` when set, otherwise under `~/.omp/agent/`. routing is disabled when the skill is absent or the active level is off. `--amend` is not exempt.
 
 source: [commit routing activation](../gate-checker/index.ts)
 
 ### the plugin reports low: no git
 
 the current tool context does not identify a git repository. the plugin still
-watches `write` and `edit` paths and runs verification. the first later tool call
-with a repository `cwd` or path binds that repository automatically. until then,
-the plugin cannot prove changes made outside watched hooks or enforce commits.
+watches `write` and `edit` paths. the first later tool call with a repository
+`cwd` or path binds that repository automatically. until then, the plugin cannot
+run verification, enforce commits, or prove changes made outside watched hooks.
 
 source: [baseline and automatic repository binding](../gate-checker/index.ts)

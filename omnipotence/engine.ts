@@ -4,11 +4,13 @@ import {
 	assertprocessid,
 	assertvalid,
 	compareversions,
+	emptyprofile,
 	errormessage,
 	isterminal,
 	jsonvalueof,
 	objectrecord,
 	stablejson,
+	stringfield,
 } from "./contracts.ts";
 import type {
 	effectkind,
@@ -180,47 +182,49 @@ export class orchestrationengine {
 		return `${process.pid}:${randomUUID()}`;
 	}
 
-	/**
-	 * @cc [label:product] engine-lease-release-outcome
-	 * Releasing a lease must not replace the operation's result or error, even if both attempts fail.
-	 */
-	private releaserun(runid: string, owner: string, epoch: number): void {
-		try {
-			this.store.releaserun(runid, owner, epoch);
-		} catch {
-			try {
-				this.store.releaserun(runid, owner, epoch);
-			} catch {}
-		}
+	private claimroot(runid: string): Disposable & { owner: string; epoch: number } {
+		const owner = this.operationowner();
+		const rootrunid = this.store.rootrunid(runid);
+		const epoch = this.store.claimrun(rootrunid, owner);
+		return {
+			owner,
+			epoch,
+			[Symbol.dispose]: () => {
+				if (!this.store.releaserun(rootrunid, owner, epoch)) {
+					throw new Error(`run ${rootrunid} lease ${epoch} could not be released`);
+				}
+			},
+		};
 	}
 
+	/**
+	 * @cc [label:product] engine-lease-release-outcome
+	 * The root lease is released once, after the operation settles; that one release waits out lock
+	 * conflicts through the store's busy timeout. A failed release is thrown: after a successful operation
+	 * it replaces the result, and after a failed one both surface as one SuppressedError whose `error` is
+	 * the release failure and whose `suppressed` is the operation's error.
+	 */
 	private async withrootlease<result>(
 		runid: string,
 		operation: (owner: string, epoch: number) => Promise<result>,
 	): Promise<result> {
-		const owner = this.operationowner();
-		const rootrunid = this.store.rootrunid(runid);
-		const epoch = this.store.claimrun(rootrunid, owner);
-		try {
-			return await operation(owner, epoch);
-		} finally {
-			this.releaserun(rootrunid, owner, epoch);
-		}
+		using lease = this.claimroot(runid);
+		return await operation(lease.owner, lease.epoch);
 	}
 
+	/**
+	 * @cc [label:product] engine-post-release-run-snapshot
+	 * `run` is the stored run read after the root lease is released. It is at least as new as
+	 * the operation's `status` and may be newer. Callers must check `run` before acting on `status`.
+	 */
 	private async withrunsnapshot<result extends { run: runrecord }>(
 		runid: string,
 		operation: () => Promise<result>,
 	): Promise<result> {
-		return this.withrootlease(runid, async () => {
-			const result = await operation();
-			const current = this.store.getrun(runid);
-			if (!current) throw new Error(`run ${runid} does not exist`);
-			return {
-				...result,
-				run: { ...current, leaseowner: null, leaseexpiresat: null },
-			};
-		});
+		const result = await this.withrootlease(runid, operation);
+		const current = this.store.getrun(runid);
+		if (!current) throw new Error(`run ${runid} does not exist`);
+		return { ...result, run: current };
 	}
 	constructor(store: orchestrationstore, hooks = new hookregistry()) {
 		this.store = store;
@@ -255,6 +259,16 @@ export class orchestrationengine {
 		version?: string,
 		blueprint?: processblueprint | null,
 	): Readonly<processdefinition> {
+		const selected = this.findprocess(processid, version, blueprint);
+		if (!selected) throw new Error(`process ${processid}${version ? `@${version}` : ""} is not registered`);
+		return selected;
+	}
+
+	private findprocess(
+		processid: string,
+		version?: string,
+		blueprint?: processblueprint | null,
+	): Readonly<processdefinition> | undefined {
 		assertprocessid(processid);
 		const candidates = [...this.processes.values()]
 			.filter((process) => process.id === processid)
@@ -265,10 +279,8 @@ export class orchestrationengine {
 					: process.active,
 			)
 			.sort((left, right) => compareversions(right.version, left.version));
-		if (candidates.length === 0) {
-			throw new Error(`process ${processid}${version ? `@${version}` : ""} is not registered`);
-		}
 		const selected = candidates[0];
+		if (!selected) return undefined;
 		if (
 			!blueprint &&
 			candidates.length > 1 &&
@@ -403,8 +415,8 @@ export class orchestrationengine {
 		assertvalid(process.input, request.input, "run.input");
 		const profile = profiles.snapshot(
 			request.cwd,
-			process.profiledefaults ?? { schema: 1 },
-			request.profilepatch ?? { schema: 1 },
+			process.profiledefaults ?? emptyprofile(),
+			request.profilepatch ?? emptyprofile(),
 		);
 		return {
 			processid: process.id,
@@ -501,13 +513,9 @@ export class orchestrationengine {
 
 	private async subprocess(run: runrecord, key: string, processid: string, input: jsonvalue): Promise<jsonvalue> {
 		asserteffectkey(key);
-		assertprocessid(processid);
-		let childprocess: Readonly<processdefinition>;
-		try {
-			childprocess = this.resolveprocess(processid, undefined, runblueprint(run));
-		} catch {
-			childprocess = this.resolveprocess(processid);
-		}
+		const blueprint = runblueprint(run);
+		let childprocess = (blueprint ? this.findprocess(processid, undefined, blueprint) : undefined) ??
+			this.resolveprocess(processid);
 		let parent = this.store.geteffectbykey(run.id, key);
 		let childrunid: string;
 		let childversion: string;
@@ -600,25 +608,20 @@ export class orchestrationengine {
 		const existing = this.store.geteffectbykey(run.id, key);
 		let selector: hookselector;
 		if (existing) {
-			const stored = objectrecord(existing.input, `effect ${key} input`);
+			const path = `effect ${key} input`;
+			const stored = objectrecord(existing.input, path);
 			if (stored.hookid !== hookid || stablejson(stored.input) !== stablejson(input)) {
 				throw new Error(`effect ${key} input changed during replay`);
 			}
-			selector = {
-				version: typeof stored.hookversion === "string" ? stored.hookversion : undefined,
-				blueprintname:
-					stored.blueprintname === null
-						? null
-						: typeof stored.blueprintname === "string"
-							? stored.blueprintname
-							: undefined,
-				blueprintversion:
-					stored.blueprintversion === null
-						? null
-						: typeof stored.blueprintversion === "string"
-							? stored.blueprintversion
-							: undefined,
-			};
+			const version = stringfield(stored, "hookversion", path);
+			const { blueprintname, blueprintversion } = stored;
+			if (blueprintname !== null && typeof blueprintname !== "string") {
+				throw new TypeError(`${path}.blueprintname: expected string or null`);
+			}
+			if (blueprintversion !== null && typeof blueprintversion !== "string") {
+				throw new TypeError(`${path}.blueprintversion: expected string or null`);
+			}
+			selector = { version, blueprintname, blueprintversion };
 		} else {
 			const blueprint = runblueprint(run);
 			const selected = this.hooks.resolve(
@@ -709,8 +712,9 @@ export class orchestrationengine {
 
 	/**
 	 * @cc [label:architecture] engine-context-lifetime
-	 * Context calls are valid only while process.run is unsettled. Already-started calls settle under
-	 * the caller's root lease; their rejections stay handled without replacing the process outcome.
+	 * Context calls are valid only while process.run is unsettled. Calls still in flight at settlement
+	 * are drained under the caller's root lease. Rejections other than effectpending or planpending
+	 * fail the run, keeping a real process.run error first when combining errors.
 	 */
 	private async runprocess(
 		process: Readonly<processdefinition>,
@@ -735,12 +739,29 @@ export class orchestrationengine {
 			return promise;
 		};
 		const context = execute ? this.context(run, track) : this.plancontext(run, track);
+		let output: unknown;
+		let failed = false;
+		let failure: unknown;
 		try {
-			return await process.run(context, run.input);
-		} finally {
-			active = false;
-			await Promise.allSettled(pending);
+			output = await process.run(context, run.input);
+		} catch (error) {
+			failed = true;
+			failure = error;
 		}
+		active = false;
+		const hasprimary = failed && !(failure instanceof effectpending || failure instanceof planpending);
+		let errors: unknown[] | undefined;
+		for (const result of await Promise.allSettled(pending)) {
+			if (result.status !== "rejected") continue;
+			const reason: unknown = result.reason;
+			if (reason instanceof effectpending || reason instanceof planpending) continue;
+			if (hasprimary && Object.is(reason, failure)) continue;
+			errors ??= hasprimary ? [failure] : [];
+			errors.push(reason);
+		}
+		if (errors) throw new AggregateError(errors, `run ${run.id} context calls failed after the process settled`);
+		if (failed) throw failure;
+		return output;
 	}
 
 	private async block(runid: string, reason: string): Promise<advanceresult> {

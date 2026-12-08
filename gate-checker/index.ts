@@ -12,7 +12,6 @@ import {
   checkAddedLines,
   contentToAdded,
   diffByLineSet,
-  extractManifest,
   hashContent,
   homePathConditions,
   loadForbiddenMarkers,
@@ -20,16 +19,20 @@ import {
   isInside,
   normalizePath,
   parseDiffAdditions,
-  shellQuote,
+  rawCommitIn,
   readSnapshot,
 } from "./predicates.js";
 import * as ledger from "./ledger.js";
-import { CONFIG_PATH, LEVELS, RULE_FAMILY, describeLevel, loadConfig, policyFor, saveConfig } from "./config.js";
-import { capturebaseline, getbaselineblob, putbaselineblob, reporoot, resolvescope } from "./scope.js";
+import { LEVELS, RULE_FAMILY, configPath, describeLevel, environmentConfig, loadConfig, policyFor, saveConfig, setVerifyFor, verifyFor } from "./config.js";
+import type { Finding, GateConfig, LedgerEnvelope, ReplayRecord, VerifyReceipt } from "./contract.ts";
+import { capturebaseline, getbaselineblob, putbaselineblob, removebaselineblobs, reporoot, resolvescope } from "./scope.js";
 import { mergeprovenance, provenancefromdetails, provenancefromevent } from "./provenance.js";
 import { journal_type, journal_version, journalfrombranch } from "./journal.js";
+import { identity } from "./lease.js";
 import { auditscope } from "./risks.js";
 import { createMutationLease } from "./mutation-lease.ts";
+import { readRecords, ruleHashes } from "./replay.js";
+import { release, settle, statusText, unproven } from "./settlement.ts";
 import {
   appendRecord as appendFrustration,
   FIXED_SEVERITIES,
@@ -67,43 +70,35 @@ type StructuredManifest = {
 type AgentResult = { id: string; output?: string; structuredOutput?: { data?: StructuredManifest } };
 export type ToolDetails = {
   diff?: string;
-  async?: object;
   results?: AgentResult[];
 };
-type InterrogationAnswers = { unnecessary: string; deleted: string; simplified: string };
 type SubagentEvidence = { id: string; report: string; manifest: string[] | null };
-type GateFailure = {
-  gate: "citation" | "completion" | "verify" | "commit" | "journal" | "risk";
-  rule: string;
-  detail: string;
-  severity?: "block" | "warn";
-};
 type TurnEvidence = {
   askedUser: boolean;
   wroteFiles: boolean;
   snapshotTags: Set<string>;
-  passedTestRunner: boolean;
   subagents: SubagentEvidence[];
   baselineSha: string | null;
   baselineDirty: Set<string>;
   baselineSnapshots: object;
   baselineError: string | null;
   repoRoot: string | null;
-  preTouch: Map<string, string | null>;
+  verifyCommand: string | null;
+  verifyError: string | null;
+  preTouch: Map<string, string | null | { error: string }>;
   warnedRepoRoots: Set<string>;
   judgedSubagents: Set<string>;
   verifyPassed: boolean;
-  ttsrHits: Set<string>;
   flaggedInline: Set<string>;
   hadtoolerror: boolean;
-  interrogations: Map<string, InterrogationAnswers>;
   hadblockingfailure: boolean;
+  fingerprintFailureLogged: boolean;
 };
 // omp's zod validates each untrusted host event before a handler reads it.
 type Schema<T> = { safeParse(value: unknown): { success: true; data: T } | { success: false } };
 type Continuation = { continue: true; additionalContext: string };
 type DiffEvidence = { changed: Set<string>; added: AddedMap };
-type JournalFields = {
+type JournalFields = Partial<VerifyReceipt> & {
   outcome?: string;
   release_reason?: string;
   repo_root?: string | null;
@@ -111,13 +106,11 @@ type JournalFields = {
   baseline_dirty?: string[];
   baseline_snapshots_hash?: string | null;
   policy_fingerprint?: string;
-  verify_id?: string;
   tree_fingerprint?: string;
   failure_hash?: string | null;
   continuation?: number;
-  unnecessary?: string;
-  deleted?: string;
-  simplified?: string;
+  path?: string;
+  error?: string;
 };
 type TerminalFields = { release_reason?: string };
 type RequestState = {
@@ -130,30 +123,17 @@ type RequestState = {
   changedFiles: Set<string>;
   added: AddedMap;
   watched: Set<string> | null;
-  dayOneTrigger: boolean;
   canAdjudicate: boolean;
   changedCount: number;
 };
 
-const COMMIT_SCRIPT_PATH = resolvePath(
-  process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"),
-  "skills/git-commit/scripts/smart_commit.sh",
-);
-const commitRoutingEnabled = existsSync(COMMIT_SCRIPT_PATH);
 const SNAPSHOT_TAG_RE = /\[([^\]]+?)#([0-9A-Fa-f]{4})\]/g;
 const TEST_PASS_RE = /\b(?:tests?|specs?|suite)\s+(?:pass(?:ed|es)?|succeed(?:ed|s)?|are\s+(?:green|passing))\b/i;
 const ALL_PASS_RE = /\b(?:all|every)\s+(?:tests?|specs?)\s+pass\b/i;
-// ponytail: the runner must start a shell command (after optional VAR=value assignments); wrappers such as
-// `timeout 60 bun test` are not recognized, add them when they show up.
-const TEST_RUNNER_RE =
-  /(?:^|[;&|(])\s*(?:\w+=\S*\s+)*(?:npm\s+(?:test|run\s+test)|npx\s+(?:jest|vitest|mocha|playwright)|yarn\s+test|pnpm\s+(?:test|run\s+test)|pytest|python\s+-m\s+(?:pytest|unittest)|cargo\s+test|go\s+test|bun\s+(?:test|run\s+test)|bunx\s+(?:playwright|vitest)|node\s+--test|tsx\s+--test|jest|vitest|mocha|rspec|bundle\s+exec\s+(?:rspec|minitest)|deno\s+test|gradle\s+test|mvn\s+test)\b/i;
 const MOD_CLAIM_RE =
   /(?:modif(?:ied|y)|updated?|changed?|edited?|added?\s+to|fixed?\s+in|refactored?|rewrote?|replaced?|removed?\s+(?:from|in)|deleted?\s+(?:from|in))\s+`([a-zA-Z0-9_./~-]+[/][a-zA-Z0-9_./~-]+\.[a-zA-Z]{1,8})`/gi;
 const SUBAGENT_REFERENCE_RE =
   /\b(sub-?agents?|reviewers?|review(?:ed|s)?\s+(?:by|agent)|delegat(?:e|ed|ion)|spawned\s+agents?|per\s+the\s+review|according\s+to\s+the\s+(?:review|agent)|the\s+agent\s+(?:reported|found|said|confirmed)|its?\s+report)\b/i;
-// a `git commit` that starts a shell command, after optional `command`, VAR=value, and git global options (-C dir, -c k=v).
-const COMMIT_BOUNDARY_RE =
-  /(?:^|[;&|(])\s*(?:command\s+|\w+=\S*\s+)*git(?:\s+(?:-[Cc]\s+(?:'[^']*'|"[^"]*"|\S+)|--?[\w-]+(?:=(?:'[^']*'|"[^"]*"|\S+))?))*\s+commit\b(?![-_])/;
 const MAX_CONTINUATIONS = 3;
 
 function freshEvidence(): TurnEvidence {
@@ -161,22 +141,22 @@ function freshEvidence(): TurnEvidence {
     askedUser: false,
     wroteFiles: false,
     snapshotTags: new Set(),
-    passedTestRunner: false,
     subagents: [],
     baselineSha: null,
     baselineDirty: new Set(),
     baselineSnapshots: {},
     baselineError: null,
     repoRoot: null,
+    verifyCommand: null,
+    verifyError: null,
     preTouch: new Map(),
     warnedRepoRoots: new Set(),
     judgedSubagents: new Set(),
     verifyPassed: false,
-    ttsrHits: new Set(),
     flaggedInline: new Set(),
     hadtoolerror: false,
-    interrogations: new Map(),
     hadblockingfailure: false,
+    fingerprintFailureLogged: false,
   };
 }
 function parseEvent<T>(schema: Schema<T>, value: unknown): T | null {
@@ -206,32 +186,27 @@ function extractModClaims(text: string): string[] {
 function claimsTestSuccess(text: string): boolean {
   return TEST_PASS_RE.test(text) || ALL_PASS_RE.test(text);
 }
-function ranTestRunner(ev: TurnEvidence): boolean {
-  return ev.verifyPassed || ev.passedTestRunner;
-}
 function reliesOnSubagents(text: string): boolean {
   return SUBAGENT_REFERENCE_RE.test(text);
 }
-function checkCitations(state: RequestState, ev: TurnEvidence): GateFailure[] {
+function checkCitations(state: RequestState, ev: TurnEvidence): Finding[] {
   const { assistantText, watched } = state;
   const subagents = ev.subagents;
-  const failures: GateFailure[] = [];
+  const failures: Finding[] = [];
   const isChanged = makeClaimMatcher(state.changedFiles, ev.repoRoot, state.cwd);
   // git mode judges every claim; no-git mode judges only the files it watched.
   const canJudge = (claim: string): boolean => watched === null || watched.has(normalizePath(claim));
   for (const claimed of extractModClaims(assistantText))
     if (canJudge(claimed) && !isChanged(claimed))
       failures.push({
-        gate: "citation",
-        rule: "fabricated_modification",
+        rule: "claimed_edit_not_in_diff",
         detail: `assistant text claims modification of \`${claimed}\` but git diff does not include this file. either make the change or remove the claim.`,
       });
-  if (claimsTestSuccess(assistantText) && !ranTestRunner(ev))
+  if (claimsTestSuccess(assistantText) && !ev.verifyPassed)
     failures.push({
-      gate: "citation",
-      rule: "fabricated_test_result",
+      rule: "test_claim_unverified",
       detail:
-        "assistant text claims tests passed but no test-runner command was executed this turn. run the tests or remove the claim.",
+        "assistant text claims tests passed, but the gate did not verify that claim. only the gate's own run of the configured verify command counts. configure it with /gates verify, or remove the claim.",
     });
   if (reliesOnSubagents(assistantText))
     for (let index = 0; index < subagents.length; index++) {
@@ -240,12 +215,11 @@ function checkCitations(state: RequestState, ev: TurnEvidence): GateFailure[] {
       const seen = hashContent(`${subagent.id}\n${subagent.report}`);
       if (ev.judgedSubagents.has(seen)) continue;
       ev.judgedSubagents.add(seen);
-      const manifest = subagent.manifest ?? extractManifest(subagent.report);
+      const manifest = subagent.manifest;
       const contradicts = extractModClaims(subagent.report).some((claim) => canJudge(claim) && !isChanged(claim));
       if (manifest === null)
         failures.push({
-          gate: "citation",
-          rule: "subagent_missing_manifest",
+          rule: "subagent_no_changed_files_list",
           severity: contradicts ? "block" : "warn",
           detail: `subagent #${index + 1} returned no manifest. it must report the files it changed — either the ${MANIFEST_OPEN}…${MANIFEST_CLOSE} block, or a JSON \`${MANIFEST_JSON_KEYS.join("`/`")}\` field (empty if it changed none). verify its work yourself before repeating its claims.`,
         });
@@ -253,37 +227,35 @@ function checkCitations(state: RequestState, ev: TurnEvidence): GateFailure[] {
         for (const claimed of manifest)
           if (canJudge(claimed) && !isChanged(claimed))
             failures.push({
-              gate: "citation",
-              rule: "subagent_manifest_mismatch",
+              rule: "subagent_listed_file_not_in_diff",
               detail: `subagent #${index + 1} listed \`${claimed}\` in its manifest but the diff does not include that file.`,
             });
       for (const claimed of extractModClaims(subagent.report))
         if (canJudge(claimed) && !isChanged(claimed))
           failures.push({
-            gate: "citation",
-            rule: "subagent_fabricated_modification",
+            rule: "subagent_claimed_edit_not_in_diff",
             detail: `subagent #${index + 1} claimed modification of \`${claimed}\` but the diff does not include this file.`,
           });
-      if (claimsTestSuccess(subagent.report) && !ranTestRunner(ev))
+      if (claimsTestSuccess(subagent.report) && !ev.verifyPassed)
         failures.push({
-          gate: "citation",
-          rule: "subagent_unverified_test",
-          detail: `subagent #${index + 1} claimed tests passed but no test-runner command was verified in the parent session. run the tests independently before accepting this claim.`,
+          rule: "subagent_test_claim_unverified",
+          detail: `subagent #${index + 1} claims tests passed, but the gate did not verify that claim. only the parent gate's own run of the configured verify command counts. configure it with /gates verify, or do not repeat the claim.`,
         });
     }
   for (const ref of extractSnapshotRefs(assistantText))
     if (!ev.snapshotTags.has(ref.tag))
       failures.push({
-        gate: "citation",
-        rule: "ungrounded_snapshot_tag",
+        rule: "unknown_snapshot_tag",
         detail: `assistant text references snapshot tag [${ref.path}#${ref.tag}] but this tag was not returned by any read/edit tool call this turn.`,
       });
   return failures;
 }
-function noGitDiff(snapshots: Map<string, string | null>, cwd: string): DiffEvidence {
+function noGitDiff(snapshots: TurnEvidence["preTouch"], cwd: string): DiffEvidence {
   const changed = new Set<string>();
   const added: AddedMap = new Map();
   for (const [path, before] of snapshots) {
+    if (before !== null && typeof before !== "string")
+      throw new Error(`first-touch snapshot for ${path} was unreadable: ${String(before.error)}`);
     const abs = isAbsolute(path) ? path : resolvePath(cwd, path);
     const after = readSnapshot(abs);
     if (after === null) continue;
@@ -349,69 +321,40 @@ function getLastAssistantText(ctx: ExtensionContext): string | null {
 function canSkipUserQuestion(askedUser: boolean, changedCount: number, journalRecovery: string | null): boolean {
   return askedUser && changedCount === 0 && !journalRecovery;
 }
-function applyPolicy(failures: GateFailure[], policy: Policy): GateFailure[] {
-  const output: GateFailure[] = [];
-  for (const failure of failures) {
-    const family = RULE_FAMILY[failure.rule];
-    const mode = family ? policy[family] : "auto";
-    if (mode === "off") continue;
-    output.push(mode === "auto" ? failure : { ...failure, severity: mode });
-  }
-  return output;
-}
 let unknownStateSequence = 0;
 function unknownState(): string {
   return `unknown:${Date.now()}:${unknownStateSequence++}`;
-}
-function treeStateKey(cwd: string, baselineSha: string | null, touched: Map<string, string | null>): string {
-  if (baselineSha) {
-    // hash the current content of every path changed since the baseline, so committing the work keeps the same key.
-    try {
-      const git = (args: string[], input?: string): string =>
-        execFileSync("git", args, {
-          cwd,
-          input,
-          env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-          encoding: "utf-8",
-          timeout: 5000,
-          maxBuffer: 8 * 1024 * 1024,
-          stdio: ["pipe", "pipe", "ignore"],
-        });
-      const list = (args: string[]): string[] => git(args).split("\0").filter(Boolean);
-      const paths = [
-        ...new Set([
-          ...list(["diff", "--name-only", "-z", baselineSha]),
-          ...list(["ls-files", "-o", "--exclude-standard", "-z"]),
-        ]),
-      ].sort();
-      const files = paths.filter((path) => statSync(resolvePath(cwd, path), { throwIfNoEntry: false })?.isFile());
-      const hashes = files.length ? git(["hash-object", "--stdin-paths"], files.join("\n")).trim().split("\n") : [];
-      const hashOf = new Map(files.map((path, index) => [path, hashes[index]]));
-      return hashContent(paths.map((path) => `${path}:${hashOf.get(path) ?? "absent"}`).join("\n"));
-    } catch {
-      return unknownState();
-    }
-  }
-  const parts = [...touched.keys()]
-    .sort()
-    .map((path) => `${path}:${hashContent(readSnapshot(isAbsolute(path) ? path : resolvePath(cwd, path)) ?? "")}`);
-  return parts.length ? hashContent(parts.join("\n")) : unknownState();
 }
 const COMMAND_OUTPUT_LIMIT = 64 * 1024;
 function appendCommandTail(previous: Buffer, chunk: Buffer): Buffer {
   if (chunk.length >= COMMAND_OUTPUT_LIMIT) return Buffer.from(chunk.subarray(-COMMAND_OUTPUT_LIMIT));
   return Buffer.concat([previous.subarray(Math.max(0, previous.length + chunk.length - COMMAND_OUTPUT_LIMIT)), chunk]);
 }
+function parseGateCommand(command: string): { argv: string[] } | { refusal: string } {
+  const text = command.trim();
+  if (!text)
+    return { refusal: "gate commands run without a shell as one program with plain arguments; name a program, script, or package script." };
+
+  const argv = text.split(/\s+/);
+  const program = argv[0];
+  const token = program.slice(program.lastIndexOf("/") + 1) === "cd"
+    ? program
+    : argv.find((arg) => /[|&;<>()$`\\"'*~]/.test(arg));
+  const syntax = token ? JSON.stringify(token) : /[\r\n\u2028\u2029]/.test(text) ? "a line break" : null;
+  if (syntax)
+    return { refusal: `gate commands run without a shell as one program with plain arguments; ${syntax} needs a shell, so put those steps in a script or a package script and name it here.` };
+  return { argv };
+}
 /**
  * @cc [label:architecture] gate.command-process-boundary
- * Gate commands run in POSIX shell process groups; a timed-out group is killed and reaped before a decision returns.
+ * Gate commands run in detached POSIX process groups; a timed-out group is killed and reaped before a decision returns.
  * Output capture is capped at 64 KiB per stream, so verbosity cannot turn a successful exit into failure.
  */
-function runGateCommand(cwd: string, command: string): Promise<{ passed: boolean; stdout: string; output: string }> {
+function runGateCommand(cwd: string, argv: string[]): Promise<{ passed: boolean; stdout: string; output: string }> {
   const { promise, resolve } = Promise.withResolvers<{ passed: boolean; stdout: string; output: string }>();
   let child;
   try {
-    child = spawn(command, { cwd, shell: true, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    child = spawn(argv[0], argv.slice(1), { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
     resolve({ passed: false, stdout: "", output: String(error) });
     return promise;
@@ -439,12 +382,23 @@ function runGateCommand(cwd: string, command: string): Promise<{ passed: boolean
   });
   return promise;
 }
-async function runVerifyGate(cwd: string, command: string): Promise<GateFailure | null> {
-  const result = await runGateCommand(cwd, command);
+/**
+ * @cc [label:security] gate.verify-request-root
+ * The verifier is selected for the request's Git common directory when its root is bound.
+ * It starts directly in that root; no shell operator can redirect it or mask its exit status.
+ * It is still trusted to test that root, since it can change directories or take flags such as -C.
+ */
+async function runVerifyGate(cwd: string, command: string): Promise<Finding | null> {
+  const parsed = parseGateCommand(command);
+  if ("refusal" in parsed)
+    return {
+      rule: "verify_command_failed",
+      detail: `configured verify command ${JSON.stringify(command)}: ${parsed.refusal}`,
+    };
+  const result = await runGateCommand(cwd, parsed.argv);
   if (result.passed) return null;
   return {
-    gate: "verify",
-    rule: "verify_failed",
+    rule: "verify_command_failed",
     detail: `\`${command}\` exited non-zero. the change is not verified. fix the failure, do not weaken the test.\n   last output:\n   ${result.output.split("\n").slice(-20).join("\n   ")}`,
   };
 }
@@ -470,49 +424,59 @@ function complexityOutput(output: string): string | null {
   }
   return text.split("\n").slice(-20).join("\n");
 }
-async function runComplexityGate(cwd: string, command: string, changedFiles: Set<string>): Promise<GateFailure | null> {
-  const paths = [...changedFiles].sort();
-  if (!paths.length) return null;
-  const result = await runGateCommand(cwd, `${command} ${paths.map(shellQuote).join(" ")}`);
+async function runComplexityGate(cwd: string, command: string, changedFiles: Set<string>): Promise<Finding | null> {
+  if (!changedFiles.size) return null;
+  const parsed = parseGateCommand(command);
+  if ("refusal" in parsed)
+    return {
+      rule: "complexity_check_failed",
+      severity: "warn",
+      detail: `configured complexity command ${JSON.stringify(command)}: ${parsed.refusal}`,
+    };
+  for (const path of [...changedFiles].sort()) parsed.argv.push(path);
+  const result = await runGateCommand(cwd, parsed.argv);
   const detail = complexityOutput(result.passed ? result.stdout : result.output);
   if (!result.passed)
     return {
-      gate: "risk",
-      rule: "complexity_failed",
+      rule: "complexity_check_failed",
       severity: "warn",
       detail: `complexity linter could not complete for changed files:\n   ${(detail ?? "linter failed without output").replace(/\n/g, "\n   ")}`,
     };
   return detail
     ? {
-      gate: "risk",
-      rule: "complexity_failed",
+      rule: "complexity_check_failed",
       severity: "warn",
       detail: `complexity linter reported findings for changed files:\n   ${detail.replace(/\n/g, "\n   ")}`,
     }
     : null;
 }
-function runCommitGate(cwd: string): GateFailure | null {
+function runCommitGate(cwd: string): Finding | null {
+  let dirty: string;
   try {
-    const dirty = execSync(`${COMMIT_CLEAN_CMD} 2>/dev/null`, {
+    dirty = execSync(COMMIT_CLEAN_CMD, {
       cwd,
       env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
       encoding: "utf-8",
       timeout: 5000,
       maxBuffer: 8 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
     }).trim();
-    return dirty
-      ? {
-        gate: "commit",
-        rule: "uncommitted_changes",
-        detail: `the working tree still carries uncommitted changes to tracked files. commit this unit of work before yielding (one logical change = one commit).\n   ${dirty.split("\n").slice(0, 20).join("\n   ")}`,
-      }
-      : null;
-  } catch {
-    return null;
+  } catch (error) {
+    return {
+      rule: "repo_state_unreadable",
+      detail: `the working tree's commit state could not be read: ${String(error)}`,
+    };
   }
+  return dirty
+    ? {
+      rule: "uncommitted_changes",
+      detail: `the working tree still carries uncommitted changes to tracked files. commit this unit of work before yielding (one logical change = one commit).\n   ${dirty.split("\n").slice(0, 20).join("\n   ")}`,
+    }
+    : null;
 }
-function formatFailures(failures: GateFailure[]): string {
-  return `[GATE CHECKER — deterministic post-turn gate]\n\nthe following machine-checked gates failed:\n\n${failures.map((failure, index) => `${index + 1}. ${failure.gate}/${failure.rule}\n   ${failure.detail}`).join("\n\n")}\n\nthese are deterministic checks, not model judgment. fix each failure before yielding. do not repeat the same response.`;
+function formatFailures(failures: Finding[]): string {
+  const name = (rule: string) => (Object.hasOwn(RULE_FAMILY, rule) ? `${RULE_FAMILY[rule]}/${rule}` : rule);
+  return `[GATE CHECKER — deterministic post-turn gate]\n\nthe following machine-checked gates failed:\n\n${failures.map((failure, index) => `${index + 1}. ${name(failure.rule)}\n   ${failure.detail}`).join("\n\n")}\n\nthese are deterministic checks, not model judgment. fix each failure before yielding. do not repeat the same response.`;
 }
 const GATE_NUDGE = [
   "[GATE CHECKER] your report MUST end with this exact block, listing every file you changed, one path per line:",
@@ -535,18 +499,130 @@ const GATE_NUDGE = [
  * Gate subprocess results from superseded requests cannot settle or journal a later request.
  */
 export default function gateChecker(pi: ExtensionAPI): void {
+  // ui, ledger, config and diagnostic-entry failures go to the omp log: they never interrupt a gate transition.
+  const logFailure = (what: string, error: unknown): void => pi.logger.warn(`gate-checker: ${what}`, { error: String(error) });
   let evidence = freshEvidence();
+  const treeStateKey = (cwd: string): string => {
+    const { baselineSha, preTouch } = evidence;
+    if (baselineSha) {
+      // hash the current content of every path changed since the baseline, so committing the work keeps the same key.
+      try {
+        const git = (args: string[], input?: string): string =>
+          execFileSync("git", args, {
+            cwd,
+            input,
+            env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+            encoding: "utf-8",
+            timeout: 5000,
+            maxBuffer: 8 * 1024 * 1024,
+            stdio: ["pipe", "pipe", "pipe"],
+          });
+        const list = (args: string[]): string[] => git(args).split("\0").filter(Boolean);
+        const paths = [
+          ...new Set([
+            ...list(["diff", "--name-only", "-z", baselineSha]),
+            ...list(["ls-files", "-o", "--exclude-standard", "-z"]),
+          ]),
+        ].sort();
+        const files = paths.filter((path) => statSync(resolvePath(cwd, path), { throwIfNoEntry: false })?.isFile());
+        const hashes = files.length ? git(["hash-object", "--stdin-paths"], files.join("\n")).trim().split("\n") : [];
+        const hashOf = new Map(files.map((path, index) => [path, hashes[index]]));
+        return hashContent(paths.map((path) => `${path}:${hashOf.get(path) ?? "absent"}`).join("\n"));
+      } catch (error) {
+        if (!evidence.fingerprintFailureLogged) {
+          evidence.fingerprintFailureLogged = true;
+          logFailure(`git tree could not be fingerprinted in ${cwd}`, error);
+        }
+        return unknownState();
+      }
+    }
+    const parts = [...preTouch.keys()]
+      .sort()
+      .map((path) => `${path}:${hashContent(readSnapshot(isAbsolute(path) ? path : resolvePath(cwd, path)) ?? "")}`);
+    return parts.length ? hashContent(parts.join("\n")) : unknownState();
+  };
   let continuationCount = 0;
-  let config = loadConfig();
+  // an unreadable config file keeps the gate armed on the environment or default level and shows in the status.
+  let configUnreadable = false;
+  let config: GateConfig;
+  try {
+    config = loadConfig();
+  } catch (error) {
+    configUnreadable = true;
+    logFailure(`config ${configPath()} could not be read; using the environment or default level`, error);
+    config = environmentConfig();
+  }
+  let records: ReplayRecord[] = [];
+  try {
+    records = readRecords();
+  } catch (error) {
+    logFailure("replay records could not be read; families graded block will warn", error);
+  }
+  let currentRuleHashes = new Map<string, string>();
+  try {
+    currentRuleHashes = ruleHashes();
+  } catch (error) {
+    records = [];
+    logFailure("replay rule hashes could not be read; families graded block will warn", error);
+  }
   let policy: Policy = policyFor(config.level);
+  let unprovenFamilies = unproven(policy, records, currentRuleHashes);
   let verifyCache: { key: string } | null = null;
   let lastBlockingKey: string | null = null;
   let requestId: string | null = null;
+  let sessionId: string | null = null;
+  const rememberSessionId = (context: ExtensionContext): string | null => {
+    try {
+      const current = context.sessionManager.getSessionId();
+      sessionId = current.trim() ? current : null;
+    } catch (error) {
+      sessionId = null;
+      logFailure("session id could not be read", error);
+    }
+    return sessionId;
+  };
   let journalRecovery: string | null = null;
-  const mutationLease = createMutationLease(pi, {
+  const commitRoutingEnabled = existsSync(
+    resolvePath(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"), "skills/git-commit/SKILL.md"),
+  );
+  /**
+   * @cc [label:product] gate.ledger-envelope
+   * Attribute every extension row to the observing session and its open request; payload identities are retained
+   * as holder_request_id and holder_session_id. "unknown" means there was no host session id to join.
+   */
+  const record = (event: string, fields: Record<string, unknown>): void => {
+    try {
+      const row: Record<string, unknown> & LedgerEnvelope = {
+        ...fields,
+        ...(Object.hasOwn(fields, "request_id") ? { holder_request_id: fields.request_id } : {}),
+        ...(Object.hasOwn(fields, "session_id") ? { holder_session_id: fields.session_id } : {}),
+        request_id: requestId,
+        session_id: sessionId ?? "unknown",
+      };
+      ledger.append(event, row);
+    } catch (error) {
+      logFailure(`ledger append failed for ${event}`, error);
+    }
+  };
+  const setStatus = (context: ExtensionContext, text: string): void => {
+    try {
+      context.ui.setStatus("gate", text);
+    } catch (error) {
+      logFailure("status update failed", error);
+    }
+  };
+  const notify = (context: ExtensionContext, message: string, level: "info" | "warning" | "error"): void => {
+    try {
+      context.ui.notify(message, level);
+    } catch (error) {
+      logFailure("notification failed", error);
+    }
+  };
+  const mutationLease = createMutationLease({
     enabled: () => policy.enabled,
     requestId: () => requestId,
     repoRoot: () => evidence.repoRoot,
+    record,
   });
   const taskItemSchema = pi.zod.object({
     task: pi.zod.string().optional(),
@@ -590,7 +666,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
   });
   const detailsSchema = pi.zod.object({
     diff: pi.zod.string().optional(),
-    async: pi.zod.object({}).optional(),
     results: pi.zod.array(resultItemSchema).optional(),
   });
   const toolResultSchema = pi.zod.object({
@@ -602,9 +677,6 @@ export default function gateChecker(pi: ExtensionAPI): void {
     isError: booleanSchema,
   });
   const toolEndSchema = pi.zod.object({ toolCallId: pi.zod.string(), isError: booleanSchema });
-  const ttsrSchema = pi.zod.object({
-    rules: pi.zod.array(pi.zod.object({ name: pi.zod.string() })).optional(),
-  });
   const lifecycleSchema = pi.zod.object({
     id: pi.zod.string(),
     status: pi.zod.string().optional(),
@@ -623,8 +695,17 @@ export default function gateChecker(pi: ExtensionAPI): void {
     text: pi.zod.string(),
     source: pi.zod.union([pi.zod.literal("interactive"), pi.zod.literal("rpc")]),
   });
-  const policyFingerprint = (): string =>
-    hashContent(`${config.level}\n${config.verifyCmd ?? ""}\n${config.complexityCmd ?? ""}`);
+  const verifyForRoot = (root: string | null): { command: string | null; error: string | null } => {
+    if (root === null) return { command: null, error: null };
+    try {
+      return { command: verifyFor(config, identity(root).common_dir), error: null };
+    } catch (error) {
+      logFailure(`verify command could not be resolved for ${root}`, error);
+      return { command: null, error: String(error) };
+    }
+  };
+  const policyFingerprint = (verifyCommand: string | null, verifyError: string | null): string =>
+    hashContent(`${config.level}\n${verifyError === null ? (verifyCommand ?? "") : "\0unresolved"}\n${config.complexityCmd ?? ""}`);
   const appendJournal = (kind: string, fields: JournalFields = {}): void => {
     if (!requestId) return;
     try {
@@ -635,43 +716,56 @@ export default function gateChecker(pi: ExtensionAPI): void {
         ...fields,
         ts: Date.now(),
       });
-    } catch { }
+    } catch (error) {
+      journalRecovery = `gate journal could not record ${kind}: ${String(error)}`;
+    }
   };
   const baselineSnapshotHash = (): string | null => {
-    if (!evidence.repoRoot) return null;
+    if (!requestId || !evidence.repoRoot || evidence.baselineSha === null) return null;
     try {
-      return putbaselineblob(evidence.repoRoot, evidence.baselineSnapshots);
+      return putbaselineblob(evidence.repoRoot, requestId, evidence.baselineSnapshots);
     } catch (error) {
       evidence.baselineError ??= String(error);
       return null;
     }
   };
   const bindRepository = (input: ToolInput, context: ExtensionContext): void => {
-    if (!requestId || evidence.baselineSha !== null) return;
+    if (!requestId || evidence.baselineSha !== null || evidence.baselineError !== null) return;
     for (const candidate of repositoryCandidates(input, context.cwd)) {
-      const baseline = capturebaseline(candidate);
-      if (baseline.sha === null || baseline.repo_root === null) continue;
+      const baseline = capturebaseline(candidate, requestId);
+      if (baseline.sha === null || baseline.repo_root === null) {
+        if (baseline.error) logFailure(`repository binding skipped ${candidate}`, baseline.error);
+        continue;
+      }
       evidence.baselineSha = baseline.sha;
       evidence.baselineDirty = baseline.dirty;
       evidence.baselineSnapshots = baseline.snapshots;
       evidence.baselineError = baseline.error;
       evidence.repoRoot = baseline.repo_root;
+      const verify = verifyForRoot(baseline.repo_root);
+      evidence.verifyCommand = verify.command;
+      evidence.verifyError = verify.error;
       appendJournal("repository_bound", {
         repo_root: baseline.repo_root,
         baseline_sha: baseline.sha,
         baseline_dirty: [...baseline.dirty].sort(),
         baseline_snapshots_hash: baselineSnapshotHash(),
+        policy_fingerprint: policyFingerprint(evidence.verifyCommand, evidence.verifyError),
       });
-      try {
-        context.ui.setStatus("gate", armingStatus());
-      } catch { }
+      setStatus(context, armingStatus());
       return;
     }
   };
   const reportRepositoryLimit = (input: ToolInput, context: ExtensionContext): void => {
     if (!evidence.repoRoot || (!input.cwd && !input.path && !input.paths)) return;
     for (const candidate of repositoryCandidates(input, context.cwd)) {
-      const root = reporoot(candidate);
+      let root: string | null;
+      try {
+        root = reporoot(candidate);
+      } catch (error) {
+        logFailure(`repository limit check failed for ${candidate}`, error);
+        continue;
+      }
       if (!root || root === evidence.repoRoot || evidence.warnedRepoRoots.has(root)) continue;
       evidence.warnedRepoRoots.add(root);
       try {
@@ -680,132 +774,243 @@ export default function gateChecker(pi: ExtensionAPI): void {
           ignored_root: root,
           ts: Date.now(),
         });
-      } catch { }
+      } catch (error) {
+        logFailure("repository limit entry failed", error);
+      }
     }
   };
-  const restoreJournal = (context: ExtensionContext): void => {
+  const removeRequestBlobs = (root: string | null, id: string | null): void => {
+    if (!root || !id) return;
+    try {
+      removebaselineblobs(root, id);
+    } catch (error) {
+      logFailure(`baseline blob cleanup failed for request ${id}`, error);
+    }
+  };
+  const restoreJournal = (context: ExtensionContext): string | null | undefined => {
     mutationLease.releaseAll("journal_restore");
-    const cwdRoot = reporoot(context.cwd);
-    mutationLease.releaseStaleSession(
-      evidence.repoRoot ?? cwdRoot,
-      context.sessionManager.getSessionFile(),
-      "journal_restore_stale",
-    );
+    const priorSessionId = sessionId;
+    const priorRoot = evidence.repoRoot;
+    rememberSessionId(context);
+    let cwdRoot: string | null | undefined;
+    let unrestorable: string | null = null;
+    try {
+      cwdRoot = reporoot(context.cwd);
+    } catch (error) {
+      unrestorable = `the session repository could not be resolved: ${String(error)}`;
+      logFailure("the session repository could not be resolved", error);
+    }
+    const finishRestore = (): string | null | undefined => {
+      mutationLease.releaseStaleSession(priorRoot ?? cwdRoot ?? null, context.sessionManager.getSessionFile(), "journal_restore_stale");
+      return cwdRoot;
+    };
     const state = journalfrombranch(context.sessionManager.getBranch());
     if (state.status !== "active") {
+      if (state.status === "recovery_required" && state.baseline_sha !== null)
+        removeRequestBlobs(state.repo_root, state.request_id);
       forgetRequest(state.status === "recovery_required" ? (state.reason ?? "gate journal recovery required") : null);
-      if (journalRecovery)
-        try {
-          context.ui.setStatus("gate", "⚠ gate journal recovery required");
-        } catch { }
-      return;
+      if (journalRecovery) setStatus(context, "⚠ gate journal recovery required");
+      return finishRestore();
     }
-    const snapshots: unknown = state.repo_root ? getbaselineblob(state.repo_root, state.baseline_snapshots_hash) : null;
+    let snapshots: unknown = null;
+    if (state.repo_root && state.request_id && !unrestorable)
+      try {
+        snapshots = getbaselineblob(state.repo_root, state.request_id, state.baseline_snapshots_hash);
+      } catch (error) {
+        unrestorable = `the restored request baseline could not be read: ${String(error)}`;
+      }
+    const sameRequest = priorSessionId === sessionId && requestId === state.request_id && evidence.repoRoot === state.repo_root;
+    // A resumed request may have bound a repository other than the session cwd.
+    const verify = sameRequest
+      ? { command: evidence.verifyCommand, error: evidence.verifyError }
+      : verifyForRoot(state.repo_root);
     if (
-      state.policy_fingerprint !== policyFingerprint() ||
+      unrestorable ||
       (cwdRoot && cwdRoot !== state.repo_root) ||
       state.baseline_sha === null ||
-      snapshots === null || typeof snapshots !== "object" || Array.isArray(snapshots)
+      snapshots === null || typeof snapshots !== "object" || Array.isArray(snapshots) ||
+      state.policy_fingerprint !== policyFingerprint(verify.command, verify.error)
     ) {
-      forgetRequest("the restored request lacks complete adjudication evidence; start a fresh request");
-      try {
-        context.ui.setStatus("gate", "⚠ stale gate journal closed");
-      } catch { }
-      return;
+      if (state.baseline_sha !== null) removeRequestBlobs(state.repo_root, state.request_id);
+      forgetRequest(unrestorable ?? "the restored request lacks complete adjudication evidence; start a fresh request");
+      setStatus(context, "⚠ stale gate journal closed");
+      return finishRestore();
     }
+    if (!sameRequest) verifyCache = null;
     requestId = state.request_id;
     continuationCount = state.continuation;
     lastBlockingKey = state.failure_hash;
-    const prior = evidence.interrogations;
-    evidence = freshEvidence();
-    for (const [key, answers] of prior) evidence.interrogations.set(key, answers);
+    if (!sameRequest) evidence = freshEvidence();
+    for (const { path, error } of state.unreadable_snapshots) evidence.preTouch.set(path, { error });
+    evidence.wroteFiles ||= evidence.preTouch.size > 0;
     evidence.baselineSha = state.baseline_sha;
     evidence.baselineSnapshots = snapshots;
     evidence.baselineDirty = new Set(state.baseline_dirty);
     evidence.repoRoot = state.repo_root;
+    evidence.verifyCommand = verify.command;
+    evidence.verifyError = verify.error;
+    return finishRestore();
   };
   // the one place request state resets; a closed request never leaves a chain count or blocking key behind.
   const forgetRequest = (recovery: string | null): void => {
+    evidence = freshEvidence();
     requestId = null;
+    verifyCache = null;
     continuationCount = 0;
     lastBlockingKey = null;
     journalRecovery = recovery;
   };
   const terminalJournal = (outcome: string, fields: TerminalFields = {}): void => {
+    // only a failed terminal write leaves a recovery behind for the next request.
+    journalRecovery = null;
     appendJournal("terminal", { outcome, ...fields });
+    if (!journalRecovery) removeRequestBlobs(evidence.repoRoot, requestId);
     mutationLease.releaseAll("terminal_journal");
-    forgetRequest(null);
+    forgetRequest(journalRecovery);
   };
   const recordProvenance = (record: SubagentEvidence | null): void => {
     if (record) evidence.subagents = mergeprovenance(evidence.subagents, record);
   };
-  const armingStatus = (): string => {
-    if (!policy.enabled) return "gate: off";
-    const bits = [`gate: ${config.level}`];
-    if (policy.verify !== "off" && config.verifyCmd) bits.push(`verify: ${config.verifyCmd}`);
+  const armingStatus = (verifyCommand = requestId ? evidence.verifyCommand : null): string => {
+    const bits = [policy.enabled ? `gate: ${config.level}` : "gate: off"];
+    if (configUnreadable) bits.push("⚠ config unreadable");
+    if (!policy.enabled) return bits.join(" · ");
+    if (policy.verify !== "off" && verifyCommand) bits.push(`verify: ${verifyCommand}`);
     if (policy.complexity !== "off" && config.complexityCmd) bits.push(`complexity: ${config.complexityCmd}`);
-    if (policy.commit === "block") bits.push("commit required");
+    if (policy.commit === "block" && !unprovenFamilies.has("commit")) bits.push("commit required");
     return bits.join(" · ");
   };
-  const applyLevel = (level: string, context: ExtensionContext): void => {
-    if (!LEVELS.includes(level)) {
-      context.ui.notify(`unknown level "${level}". use low, medium, or high.`, "error");
+  const sessionVerify = (cwd: string): string | null => {
+    if (!policy.enabled) return null;
+    try {
+      return verifyForRoot(reporoot(cwd)).command;
+    } catch (error) {
+      logFailure("the session repository could not be resolved", error);
+      return null;
+    }
+  };
+  const levelDescription = (verifyCommand: string | null): string => {
+    const pending = unprovenFamilies.size ? `\n  blocks only after replay: ${[...unprovenFamilies].join(", ")}` : "";
+    return `${describeLevel(config.level, verifyCommand, config.complexityCmd)}${pending}\nsource: ${configPath()}`;
+  };
+  const applyLevel = (level: GateConfig["level"], context: ExtensionContext): void => {
+    try {
+      config = { ...loadConfig(), level };
+      configUnreadable = false;
+    } catch (error) {
+      configUnreadable = true;
+      logFailure(`config ${configPath()} could not be read`, error);
+      notify(context, `could not change gate level: ${String(error)}`, "error");
+      setStatus(context, armingStatus());
       return;
     }
-    config = { ...config, level };
     policy = policyFor(level);
+    unprovenFamilies = unproven(policy, records, currentRuleHashes);
     verifyCache = null;
     lastBlockingKey = null;
     try {
-      const saved = saveConfig(level, config.verifyCmd, config.complexityCmd);
-      if (!saved.ok) context.ui.notify(`could not save gate config: ${saved.error}`, "error");
+      const saved = saveConfig(config);
+      if (saved.ok) config.source = "config";
+      else notify(context, `could not save gate config: ${saved.error}`, "error");
     } catch (error) {
-      context.ui.notify(`could not save gate config: ${String(error)}`, "error");
+      notify(context, `could not save gate config: ${String(error)}`, "error");
     }
-    context.ui.notify(
-      `${describeLevel(level, config.verifyCmd, config.complexityCmd)}\nsource: ${CONFIG_PATH}`,
-      "info",
-    );
-    context.ui.setStatus("gate", armingStatus());
+    const verifyCommand = sessionVerify(context.cwd);
+    notify(context, levelDescription(verifyCommand), "info");
+    setStatus(context, armingStatus(requestId ? evidence.verifyCommand : verifyCommand));
   };
 
-  pi.registerCommand("gates-engage", {
-    description: "show or change the gate engagement level: low, medium, or high",
-    getArgumentCompletions: (prefix: string) =>
-      LEVELS.filter((level) => level !== "off" && level.startsWith(prefix.trim().toLowerCase())).map((level) => ({
-        value: level,
-        label: level,
-      })),
-    handler: async (args, context) => {
-      const parts = args.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      if (!parts.length) {
-        context.ui.notify(
-          `${describeLevel(config.level, config.verifyCmd, config.complexityCmd)}\nsource: ${CONFIG_PATH}`,
-          "info",
-        );
+  const verifyDescription = (command: string | null): string =>
+    `verify: ${command ?? "no command set for this repository"}\nsource: ${configPath()}`;
+  const applyVerify = (command: string, context: ExtensionContext): void => {
+    try {
+      const root = reporoot(context.cwd);
+      if (root === null) {
+        notify(context, "/gates verify requires a Git work tree", "error");
         return;
       }
-      if (parts.length > 1) {
-        context.ui.notify(
-          "trailing text cannot set a verification command; use OMP_VERIFY_CMD or the persisted config",
-          "error",
-        );
+      const commonDir = identity(root).common_dir;
+      if (!command) {
+        notify(context, verifyDescription(verifyFor(loadConfig(), commonDir)), "info");
         return;
       }
-      const level = parts[0];
-      if (level === "off" || !LEVELS.includes(level)) {
-        context.ui.notify(
-          `unknown level "${level}". use low, medium, or high. to turn the gates off entirely use /gates-disable.`,
-          "error",
-        );
+      if (command !== "off") {
+        const parsed = parseGateCommand(command);
+        if ("refusal" in parsed) {
+          notify(context, parsed.refusal, "error");
+          return;
+        }
+      }
+      const selected = command === "off" ? null : command;
+      const saved = setVerifyFor(commonDir, selected);
+      if (!saved.ok) {
+        notify(context, `could not save gate config: ${saved.error}`, "error");
         return;
       }
-      applyLevel(level, context);
+      config.verify = saved.config.verify;
+      configUnreadable = false;
+      notify(context, verifyDescription(selected), "info");
+      setStatus(context, armingStatus(requestId ? evidence.verifyCommand : selected));
+    } catch (error) {
+      logFailure("/gates verify could not read or update the repository's verify command", error);
+      notify(context, `/gates verify could not read or update the repository's verify command: ${String(error)}`, "error");
+    }
+  };
+  const gatesUsage = "usage: /gates [status] | enable lo|med|hi | disable | verify [<command>|off] | lease [status|on|off]";
+  const gatesSubcommands: Record<string, string> = {
+    status: "show the active level",
+    enable: "set the level: lo, med, or hi",
+    disable: "turn every gate off",
+    verify: "show, set, or clear (off) this repository's verify command",
+    lease: "show or change this session's mutation lease",
+  };
+  pi.registerCommand("gates", {
+    description: "show the gate level, or: enable lo|med|hi, disable, verify [<command>|off], lease [status|on|off]",
+    getArgumentCompletions: (prefix: string) => {
+      const space = prefix.indexOf(" ");
+      if (space === -1) {
+        const matches = Object.entries(gatesSubcommands)
+          .filter(([name]) => name.startsWith(prefix.toLowerCase()))
+          .map(([name, description]) => ({ value: `${name} `, label: name, description }));
+        return matches.length ? matches : null;
+      }
+      const subcommand = prefix.slice(0, space).toLowerCase();
+      const options = subcommand === "enable" ? LEVELS.filter((level) => level !== "off")
+        : subcommand === "lease" ? ["status", "on", "off"] : [];
+      const typed = prefix.slice(space + 1).trim().toLowerCase();
+      const matches = options.filter((option) => option.startsWith(typed))
+        .map((option) => ({ value: `${subcommand} ${option}`, label: option }));
+      return matches.length ? matches : null;
     },
-  });
-  pi.registerCommand("gates-disable", {
-    description: "turn every gate off",
-    handler: async (_args, context) => applyLevel("off", context),
+    handler: async (args, context) => {
+      const trimmed = args.trim();
+      const subcommand = trimmed.split(/\s+/, 1)[0].toLowerCase();
+      const rest = trimmed.slice(subcommand.length).trim();
+      switch (subcommand) {
+        case "":
+        case "status":
+          if (rest) break;
+          notify(context, levelDescription(sessionVerify(context.cwd)), "info");
+          return;
+        case "enable": {
+          const level = rest.toLowerCase();
+          if (level === "lo" || level === "med" || level === "hi") applyLevel(level, context);
+          else notify(context, "usage: /gates enable lo|med|hi", "error");
+          return;
+        }
+        case "disable":
+          if (rest) break;
+          applyLevel("off", context);
+          return;
+        case "verify":
+          applyVerify(rest, context);
+          return;
+        case "lease":
+          await mutationLease.command(rest, context);
+          return;
+      }
+      notify(context, gatesUsage, "error");
+    },
   });
   const frustrationSchema = pi.zod.object({
     agent_id: pi.zod.string().describe('your assigned id (e.g. "main" or the subagent id)'),
@@ -847,67 +1052,37 @@ export default function gateChecker(pi: ExtensionAPI): void {
         requestId: requestId ?? undefined,
         cwd: context.cwd,
         sessionFile: context.sessionManager.getSessionFile(),
-        sessionId: context.sessionManager.getSessionId(),
+        sessionId: rememberSessionId(context),
       });
       if (!result.ok) return { isError: true, content: [{ type: "text", text: `validation error: ${result.error}` }] };
       const appended = appendFrustration(result.record, undefined, { repoRoot: taxonomyRoot });
       if (!appended.ok) return { isError: true, content: [{ type: "text", text: `append error: ${appended.error}` }] };
       if (params.type === "none" && (evidence.hadtoolerror || evidence.hadblockingfailure))
-        ledger.append("clean_under_errors", { agent_id: params.agent_id, request_id: requestId });
+        record("clean_under_errors", { agent_id: params.agent_id });
       return { content: [{ type: "text", text: `recorded frustration for ${params.agent_id}: ${params.complaint}` }] };
-    },
-  });
-  const interrogationSchema = pi.zod.object({
-    unnecessary: pi.zod.string().describe("what here is unnecessary, overly complicated, or based on weak assumptions"),
-    deleted: pi.zod.string().describe("what you deleted entirely. be aggressive"),
-    simplified: pi.zod.string().describe("what you simplified once the unnecessary pieces were gone"),
-  });
-  pi.registerTool({
-    name: "interrogate",
-    label: "interrogate the build",
-    description:
-      "answer the three first-principles questions against what you just built. required once per changed generation when the gate reports a trigger.",
-    approval: "write",
-    parameters: interrogationSchema,
-    execute: async (_toolCallId, params, _signal, _onUpdate, context) => {
-      const generationHash = treeStateKey(evidence.repoRoot ?? context.cwd, evidence.baselineSha, evidence.preTouch);
-      evidence.interrogations.set(generationHash, params);
-      ledger.append("gate_eval", {
-        rules: ["interrogate"],
-        tree_fingerprint: generationHash,
-        ...params,
-        request_id: requestId,
-      });
-      appendJournal("verify", {
-        verify_id: `interrogate:${generationHash}`,
-        outcome: "interrogated",
-        tree_fingerprint: generationHash,
-        ...params,
-      });
-      return { content: [{ type: "text", text: `interrogation recorded for generation ${generationHash}` }] };
     },
   });
 
   const deriveRequestState = (
     context: ExtensionContext,
     assistantText: string,
-    failures: GateFailure[],
+    failures: Finding[],
   ): RequestState => {
     const cwd = context.cwd;
     const taxonomyRoot = evidence.repoRoot ?? cwd;
-    const hasGit = evidence.baselineSha !== null;
+    const hasGit = evidence.baselineSha !== null || evidence.baselineError !== null;
     const gitCwd = evidence.repoRoot ?? cwd;
     let changedFiles = new Set<string>();
     let added: AddedMap = new Map();
     let watched: Set<string> | null = null;
-    let dayOneTrigger = false;
     let canAdjudicate = true;
 
-    if (hasGit) {
-      try {
+    try {
+      if (hasGit) {
         if (evidence.baselineError) throw new Error(evidence.baselineError);
         const scope = resolvescope({
           kind: "request",
+          request_id: requestId,
           cwd: gitCwd,
           baseline_sha: evidence.baselineSha,
           baseline_dirty: evidence.baselineDirty,
@@ -919,42 +1094,35 @@ export default function gateChecker(pi: ExtensionAPI): void {
         for (const path of external.changed) changedFiles.add(path);
         for (const [path, lines] of external.added) added.set(path, lines);
         const risk = auditscope(scope);
-        dayOneTrigger =
-          scope.files.some((file) => ["added", "renamed", "untracked"].includes(file.type)) ||
-          [...external.changed].some((path) => evidence.preTouch.get(path) === null) ||
-          risk.findings.some((finding) => finding.id === "risk.dependencies");
         for (const finding of risk.findings) {
           const line = finding.evidence.line ? `:${finding.evidence.line}` : "";
           failures.push({
-            gate: "risk",
             rule: finding.id,
             severity: "warn",
             detail: `${finding.evidence.path}${line}: ${finding.evidence.detail} (scope ${scope.digest.slice(0, 12)})`,
           });
         }
-      } catch (error) {
-        canAdjudicate = false;
-        failures.push({
-          gate: "journal",
-          rule: "scope_unavailable",
-          detail: `repository scope could not be resolved: ${String(error)}`,
-        });
+      } else {
+        const scope = noGitDiff(evidence.preTouch, cwd);
+        changedFiles = scope.changed;
+        added = scope.added;
+        watched = new Set([...evidence.preTouch.keys()].map(normalizePath));
       }
-    } else {
-      const scope = noGitDiff(evidence.preTouch, cwd);
-      changedFiles = scope.changed;
-      added = scope.added;
-      const risk = auditscope({
-        files: [...changedFiles].map((path) => ({
-          path,
-          type: evidence.preTouch.get(path) === null ? "added" : "modified",
-        })),
-        added: Object.fromEntries(added),
+    } catch (error) {
+      canAdjudicate = false;
+      failures.push({
+        rule: "repo_state_unreadable",
+        detail: `repository scope could not be resolved: ${String(error)}`,
       });
-      dayOneTrigger =
-        [...changedFiles].some((path) => evidence.preTouch.get(path) === null) ||
-        risk.findings.some((finding) => finding.id === "risk.dependencies");
-      watched = new Set([...evidence.preTouch.keys()].map(normalizePath));
+    }
+    let markers: string[] = [];
+    try {
+      markers = loadForbiddenMarkers(taxonomyRoot);
+    } catch (error) {
+      failures.push({
+        rule: "unfinished_code_marker",
+        detail: `forbidden markers could not be loaded: ${String(error)}`,
+      });
     }
 
     return {
@@ -963,85 +1131,96 @@ export default function gateChecker(pi: ExtensionAPI): void {
       taxonomyRoot,
       hasGit,
       gitCwd,
-      markers: loadForbiddenMarkers(taxonomyRoot),
+      markers,
       changedFiles,
       added,
       watched,
-      dayOneTrigger,
       canAdjudicate,
       changedCount: canAdjudicate ? changedFiles.size : 0,
     };
   };
 
-  const collectDeliveryFailures = async (context: ExtensionContext, state: RequestState, failures: GateFailure[]): Promise<void> => {
+  const collectDeliveryFailures = async (context: ExtensionContext, state: RequestState, failures: Finding[]): Promise<void> => {
     const evaluatedRequestId = requestId;
-    if (evidence.ttsrHits.has("no-absolute-home-path")) {
-      for (const [path, lines] of state.added) {
-        for (const line of lines) {
-          for (const condition of homePathConditions()) {
-            condition.lastIndex = 0;
-            if (condition.test(line.text)) {
-              failures.push({
-                gate: "completion",
-                rule: "no-absolute-home-path",
-                detail: `${path} line ${line.line}: interrupted once, rewritten with the path still present`,
-              });
-            }
+    evidence.verifyPassed = false;
+    let conditions: RegExp[] | undefined;
+    for (const [path, lines] of state.added) {
+      if (!lines.length) continue;
+      if (conditions === undefined) {
+        try {
+          conditions = homePathConditions();
+        } catch (error) {
+          failures.push({
+            rule: "hardcoded_home_path",
+            detail: `home-path conditions could not be loaded: ${String(error)}`,
+          });
+          break;
+        }
+      }
+      for (const line of lines) {
+        for (const condition of conditions) {
+          if (condition.test(line.text)) {
+            failures.push({
+              rule: "hardcoded_home_path",
+              detail: `${path} line ${line.line}: added line contains an absolute home path; use a relative path, environment variable or configuration`,
+            });
           }
         }
       }
     }
 
-    if (state.canAdjudicate && state.changedCount > 0 && state.dayOneTrigger) {
-      const generationHash = treeStateKey(state.gitCwd, evidence.baselineSha, evidence.preTouch);
-      if (!evidence.interrogations.has(generationHash)) {
-        failures.push({
-          gate: "completion",
-          rule: "missing_interrogation",
-          detail: `changed generation ${generationHash} requires one interrogate call (write the three answers as JSON to xd://interrogate); answer all three first-principles questions before yielding.`,
-        });
+    if (!state.canAdjudicate) return;
+    const hasChanges = state.changedCount > 0;
+
+    const { verifyCommand, verifyError } = evidence;
+    const verifyDue = hasChanges || claimsTestSuccess(state.assistantText) ||
+      evidence.subagents.some(({ report }) => claimsTestSuccess(report));
+    if (evaluatedRequestId && policy.verify !== "off" && verifyDue && verifyError !== null) {
+      failures.push({
+        rule: "verify_command_failed",
+        detail: `verify command could not be resolved: ${verifyError}`,
+      });
+    } else if (evaluatedRequestId && policy.verify !== "off" && verifyCommand && verifyDue) {
+      const key = treeStateKey(state.gitCwd);
+      if (!verifyCache || verifyCache.key !== key) {
+        setStatus(context, `running verify: ${verifyCommand}`);
+        let failure = await runVerifyGate(state.gitCwd, verifyCommand);
+        if (requestId !== evaluatedRequestId) return;
+        if (!failure && treeStateKey(state.gitCwd) !== key)
+          failure = {
+            rule: "verify_command_failed",
+            detail: `\`${verifyCommand}\` did not verify an unchanged tree. make sure the verify command leaves files unchanged and the tree can be fingerprinted.`,
+          };
+        const receipt: VerifyReceipt = {
+          verify_id: randomUUID(),
+          root: state.gitCwd,
+          tree_key: key,
+          command: verifyCommand,
+          passed: failure === null,
+        };
+        verifyCache = receipt.passed ? { key } : null;
+        evidence.verifyPassed = receipt.passed;
+        if (failure) failures.push(failure);
+        const outcome = receipt.passed ? "passed" : "failed";
+        appendJournal("verify", { ...receipt, outcome });
+        record("gate_eval", { ...receipt, outcome, rules: [receipt.passed ? "verify_command_passed" : "verify_command_failed"] });
+      } else {
+        evidence.verifyPassed = true;
       }
+    } else if (hasChanges && policy.verify === "block" && !verifyCommand) {
+      failures.push({
+        rule: "no_verify_command",
+        detail: `changed ${state.changedCount} files, but this level requires a configured verify command. configure the repository with /gates verify.`,
+      });
     }
 
-    if (state.canAdjudicate && state.changedCount > 0) {
-      if (policy.verify !== "off" && config.verifyCmd) {
-        const key = treeStateKey(state.gitCwd, evidence.baselineSha, evidence.preTouch);
-        if (!verifyCache || verifyCache.key !== key) {
-          try {
-            context.ui.setStatus("gate", `running verify: ${config.verifyCmd}`);
-          } catch { }
-          const failure = await runVerifyGate(state.hasGit ? state.gitCwd : state.cwd, config.verifyCmd);
-          if (requestId !== evaluatedRequestId) return;
-          verifyCache = failure ? null : { key };
-          evidence.verifyPassed = !failure;
-          if (failure) failures.push(failure);
-          appendJournal("verify", {
-            verify_id: randomUUID(),
-            outcome: failure ? "failed" : "passed",
-            tree_fingerprint: key,
-          });
-          ledger.append("gate_eval", {
-            rules: [failure ? "verify_failed" : "verify_passed"],
-            cmd: config.verifyCmd,
-            cwd: state.gitCwd,
-          });
-        } else {
-          evidence.verifyPassed = true;
-        }
-      } else if (policy.verify === "block" && !config.verifyCmd && !ranTestRunner(evidence)) {
-        failures.push({
-          gate: "verify",
-          rule: "no_test_run",
-          detail: `changed ${state.changedCount} files, ran no passing test command. run the project's test command, or set gates verifyCmd <cmd>.`,
-        });
-      }
-
+    if (hasChanges) {
       if (policy.complexity !== "off" && config.complexityCmd) {
-        try {
-          context.ui.setStatus("gate", `running complexity: ${config.complexityCmd}`);
-        } catch { }
+        setStatus(context, `running complexity: ${config.complexityCmd}`);
         const failure = await runComplexityGate(state.gitCwd, config.complexityCmd, state.changedFiles);
         if (requestId !== evaluatedRequestId) return;
+        if (evidence.verifyPassed)
+          evidence.verifyPassed = verifyCache?.key === treeStateKey(state.gitCwd);
         if (failure) failures.push(failure);
       }
       if (policy.commit !== "off" && state.hasGit) {
@@ -1050,22 +1229,20 @@ export default function gateChecker(pi: ExtensionAPI): void {
       }
     }
 
-    if (state.canAdjudicate) {
-      failures.push(...checkCitations(state, evidence), ...checkAddedLines(state.added, state.markers));
-    }
+    failures.push(...checkCitations(state, evidence), ...checkAddedLines(state.added, state.markers));
   };
 
   const settleRequest = (
     context: ExtensionContext,
     state: RequestState,
-    failures: GateFailure[],
+    failures: Finding[],
   ): Continuation | void => {
-    const graded = applyPolicy(failures, policy);
-    const blocking = graded.filter((failure) => (failure.severity ?? "block") === "block");
-    const warnings = graded.filter((failure) => failure.severity === "warn");
+    const settlement = settle(failures, policy, records, currentRuleHashes);
+    const { blocking, unsettled: warnings } = settlement;
+    const options = { hasGit: state.hasGit, continuationCount, maxContinuations: MAX_CONTINUATIONS };
 
     if (warnings.length) {
-      ledger.append("gate_eval", {
+      record("gate_eval", {
         rules: warnings.map((failure) => failure.rule),
         failures: warnings.map((failure) => ({ rule: failure.rule, detail: failure.detail })),
         severity: "warn",
@@ -1073,12 +1250,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
         hasGit: state.hasGit,
         cwd: state.cwd,
       });
-      try {
-        context.ui.notify(
-          `gate checker: ${warnings.length} warning(s) — ${warnings.map((failure) => failure.rule).join(", ")}`,
-          "info",
-        );
-      } catch { }
+      notify(context, `gate checker: ${warnings.length} warning(s) — ${warnings.map((failure) => failure.rule).join(", ")}`, "info");
     }
 
     const blockingKey = blocking.length
@@ -1090,15 +1262,10 @@ export default function gateChecker(pi: ExtensionAPI): void {
       )
       : null;
     if (blockingKey && continuationCount > 0 && blockingKey === lastBlockingKey) {
-      try {
-        const rules = [...new Set(blocking.map((failure) => failure.rule))].join(", ");
-        context.ui.notify(
-          `gate checker: ${blocking.length} failure(s) unchanged after a retry — releasing. rules: ${rules}`,
-          "warning",
-        );
-        context.ui.setStatus("gate", `⚠ ${blocking.length} failure(s) — released with failures (stalemate)`);
-      } catch { }
-      ledger.append("chain_end", {
+      const rules = [...new Set(blocking.map((failure) => failure.rule))].join(", ");
+      notify(context, `gate checker: ${blocking.length} failure(s) unchanged after a retry — releasing. rules: ${rules}`, "warning");
+      setStatus(context, statusText(release(settlement), { ...options, releaseReason: "stalemate" }));
+      record("chain_end", {
         outcome: "released_with_failures",
         release_reason: "stalemate",
         continuations: continuationCount,
@@ -1112,26 +1279,24 @@ export default function gateChecker(pi: ExtensionAPI): void {
     }
     lastBlockingKey = blockingKey;
 
-    if (!blocking.length) {
-      try {
-        context.ui.setStatus("gate", state.hasGit ? "✓ gates passed" : "✓ gates passed · low: no git");
-      } catch { }
+    if (settlement.state !== "contradicted") {
+      setStatus(context, statusText(settlement, options));
       if (continuationCount > 0) {
-        ledger.append("chain_end", {
+        record("chain_end", {
           outcome: "resolved",
           continuations: continuationCount,
           hasGit: state.hasGit,
           cwd: state.cwd,
         });
       }
-      terminalJournal(warnings.length ? "passed_with_warnings" : "passed");
+      terminalJournal(settlement.state === "unknown" ? "passed_with_warnings" : "passed");
       return;
     }
 
     evidence.hadblockingfailure = true;
     const rules = blocking.map((failure) => failure.rule);
     continuationCount++;
-    ledger.append("gate_eval", {
+    record("gate_eval", {
       rules,
       failures: blocking.map((failure) => ({ rule: failure.rule, detail: failure.detail })),
       continuationCount,
@@ -1143,14 +1308,13 @@ export default function gateChecker(pi: ExtensionAPI): void {
     appendJournal("continuation", { continuation: continuationCount, failure_hash: blockingKey });
 
     if (continuationCount > MAX_CONTINUATIONS) {
-      try {
-        context.ui.notify(
-          `gate checker: ${blocking.length} unresolved failure(s) after ${continuationCount} continuations — review manually`,
-          "warning",
-        );
-        context.ui.setStatus("gate", `⚠ ${blocking.length} failures — released with failures (continuation cap)`);
-      } catch { }
-      ledger.append("chain_end", {
+      notify(
+        context,
+        `gate checker: ${blocking.length} unresolved failure(s) after ${continuationCount} continuations — review manually`,
+        "warning",
+      );
+      setStatus(context, statusText(release(settlement), { ...options, continuationCount, releaseReason: "continuation_cap" }));
+      record("chain_end", {
         outcome: "released_with_failures",
         release_reason: "continuation_cap",
         continuations: continuationCount,
@@ -1163,12 +1327,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
       return;
     }
 
-    try {
-      context.ui.setStatus(
-        "gate",
-        `⚠ ${blocking.length} gate failure(s) — forcing continuation (${continuationCount}/${MAX_CONTINUATIONS})`,
-      );
-    } catch { }
+    setStatus(context, statusText(settlement, { ...options, continuationCount }));
     return { continue: true, additionalContext: formatFailures(blocking) };
   };
 
@@ -1185,14 +1344,26 @@ export default function gateChecker(pi: ExtensionAPI): void {
       return;
     }
 
-    const failures: GateFailure[] = [];
+    const failures: Finding[] = [];
     if (journalRecovery) {
-      failures.push({ gate: "journal", rule: "recovery_required", detail: journalRecovery });
+      failures.push({ rule: "gate_state_unrecoverable", detail: journalRecovery });
     }
     const state = deriveRequestState(context, assistantText, failures);
-    await collectDeliveryFailures(context, state, failures);
+    try {
+      await collectDeliveryFailures(context, state, failures);
+    } catch (error) {
+      state.canAdjudicate = false;
+      failures.push({
+        rule: "repo_state_unreadable",
+        detail: `delivery evidence could not be read: ${String(error)}`,
+      });
+    }
     if (requestId !== evaluatedRequestId) return;
-    if (canSkipUserQuestion(evidence.askedUser, state.changedCount, journalRecovery)) {
+    if (
+      state.canAdjudicate &&
+      canSkipUserQuestion(evidence.askedUser, state.changedCount, journalRecovery) &&
+      !failures.some(({ rule }) => rule === "hardcoded_home_path")
+    ) {
       terminalJournal("skipped_user_question");
       return;
     }
@@ -1215,15 +1386,12 @@ export default function gateChecker(pi: ExtensionAPI): void {
   });
   pi.on("session_start", (event, context) => {
     if (!parseEvent(eventSchema, event)) return;
-    restoreJournal(context);
-    const status = requestId
-      ? `${armingStatus()} · resumed`
-      : policy.enabled && reporoot(context.cwd) === null
-        ? `${armingStatus()} · low: no git`
-        : armingStatus();
-    try {
-      context.ui.setStatus("gate", status);
-    } catch { }
+    const cwdRoot = restoreJournal(context);
+    const verifyCommand = requestId ? evidence.verifyCommand : policy.enabled ? verifyForRoot(cwdRoot ?? null).command : null;
+    let status = armingStatus(verifyCommand);
+    if (requestId) status = `${status} · resumed`;
+    else if (policy.enabled && cwdRoot === null) status = `${status} · low: no git`;
+    setStatus(context, status);
   });
   pi.on("session_branch", (event, context) => {
     if (parseEvent(eventSchema, event)) restoreJournal(context);
@@ -1231,15 +1399,25 @@ export default function gateChecker(pi: ExtensionAPI): void {
   pi.on("session_tree", (event, context) => {
     if (parseEvent(eventSchema, event)) restoreJournal(context);
   });
+  pi.on("session_switch", (event, context) => {
+    if (!parseEvent(eventSchema, event)) return;
+    try {
+      restoreJournal(context);
+    } catch (error) {
+      forgetRequest("gate journal could not be restored after a session switch");
+      rememberSessionId(context);
+      logFailure("session switch journal restore failed", error);
+    }
+  });
   pi.on("session_shutdown", (event) => {
     if (parseEvent(eventSchema, event)) mutationLease.releaseAll("session_shutdown");
   });
-  pi.on("ttsr_triggered", (event) => {
-    const parsed = parseEvent(ttsrSchema, event);
-    if (parsed?.rules) for (const rule of parsed.rules) evidence.ttsrHits.add(rule.name);
-  });
-  // a new prompt typed while idle replaces a forced-continuation chain omp dropped; steering
-  // messages during a run and slash commands leave the active request alone.
+  /**
+   * @cc [label:ceiling] gate.continuation-abandon-inference
+   * omp drops a forced-continuation chain without saying so, so a new non-slash prompt typed while idle closes the
+   * open chain as superseded; steering messages during a run and slash commands leave the active request alone.
+   * until: omp emits an event when a continuation is abandoned.
+   */
   pi.on("input", (event, context) => {
     const parsed = parseEvent(inputSchema, event);
     if (!parsed || !requestId || continuationCount === 0 || !context.isIdle() || parsed.text.trimStart().startsWith("/")) return;
@@ -1247,35 +1425,41 @@ export default function gateChecker(pi: ExtensionAPI): void {
   });
   pi.on("agent_start", (event, context) => {
     if (!parseEvent(eventSchema, event)) return;
+    rememberSessionId(context);
     if (continuationCount > 0) return;
-    mutationLease.releaseAll("agent_start");
+    // a request still open here never reached a terminal decision; it ends as superseded before the next starts.
+    if (requestId) terminalJournal("superseded");
+    else mutationLease.releaseAll("agent_start");
     evidence = freshEvidence();
-    const baseline = capturebaseline(context.cwd);
+    requestId = randomUUID();
+    const baseline = capturebaseline(context.cwd, requestId);
     evidence.baselineSha = baseline.sha;
     evidence.baselineDirty = baseline.dirty;
     evidence.repoRoot = baseline.repo_root;
+    const verify = verifyForRoot(baseline.repo_root);
+    evidence.verifyCommand = verify.command;
+    evidence.verifyError = verify.error;
     evidence.baselineSnapshots = baseline.snapshots;
     evidence.baselineError = baseline.error;
-    requestId = randomUUID();
     appendJournal("request_start", {
       repo_root: baseline.repo_root ?? context.cwd,
       baseline_sha: baseline.sha,
       baseline_dirty: [...baseline.dirty].sort(),
       baseline_snapshots_hash: baselineSnapshotHash(),
-      policy_fingerprint: policyFingerprint(),
+      policy_fingerprint: policyFingerprint(evidence.verifyCommand, evidence.verifyError),
     });
-    if (baseline.sha === null) {
-      try {
-        context.ui.setStatus("gate", `${armingStatus()} · low: no git`);
-      } catch { }
-      ledger.append("no_git", { reason: "no-git-repo", cwd: context.cwd });
-    } else
-      try {
-        context.ui.setStatus("gate", armingStatus());
-      } catch { }
+    if (baseline.sha === null && baseline.error === null) {
+      setStatus(context, `${armingStatus()} · low: no git`);
+      record("no_git", { reason: "no-git-repo", cwd: context.cwd });
+    } else setStatus(context, armingStatus());
   });
-  // the contract rides the child's system prompt, not the parent's task arguments: a rewritten
-  // argument persists in parent history, the model copies it into later spawns, and it compounds.
+  /**
+   * @cc [label:ceiling] gate.child-contract-system-prompt
+   * Every sub agent's system prompt carries GATE_NUDGE while the gate is enabled, whatever its task. The contract
+   * rides the child's system prompt, not the parent's task arguments: a rewritten argument persists in parent
+   * history, the model copies it into later spawns, and it compounds.
+   * until: omp can send instructions to child agents only.
+   */
   pi.on("before_agent_start", ({ systemPrompt }, context) => {
     if (policy.enabled && context.agent?.kind === "sub") return { systemPrompt: [...systemPrompt, GATE_NUDGE] };
   });
@@ -1283,6 +1467,7 @@ export default function gateChecker(pi: ExtensionAPI): void {
     const parsed = parseEvent(toolCallSchema, event);
     if (!parsed) return;
     if (!policy.enabled) return;
+    if (sessionId === null) rememberSessionId(context);
     bindRepository(parsed.input, context);
     reportRepositoryLimit(parsed.input, context);
     if (parsed.toolName === "ask") evidence.askedUser = true;
@@ -1291,21 +1476,23 @@ export default function gateChecker(pi: ExtensionAPI): void {
       const abs = isAbsolute(parsed.input.path) ? parsed.input.path : resolvePath(declaredCwd, parsed.input.path);
       const outside = evidence.repoRoot !== null && !isInside(evidence.repoRoot, abs);
       const evidencePath = isInside(context.cwd, abs) ? normalizePath(relative(context.cwd, abs)) : abs;
-      if ((evidence.baselineSha === null || outside) && !evidence.preTouch.has(evidencePath))
-        evidence.preTouch.set(evidencePath, readSnapshot(abs));
+      if ((evidence.baselineSha === null || outside) && !evidence.preTouch.has(evidencePath)) {
+        try {
+          evidence.preTouch.set(evidencePath, readSnapshot(abs));
+        } catch (error) {
+          logFailure(`first-touch snapshot could not be read for ${abs}`, error);
+          const unreadable = { error: String(error) };
+          evidence.preTouch.set(evidencePath, unreadable);
+          appendJournal("snapshot_unreadable", { path: evidencePath, ...unreadable });
+        }
+      }
       evidence.wroteFiles = true;
     }
     // block rather than rewrite: rewriting a shell command changes its meaning (`||`, `-a`, `-F`).
-    const command = parsed.input.command ?? "";
-    if (
-      parsed.toolName === "bash" &&
-      commitRoutingEnabled &&
-      COMMIT_BOUNDARY_RE.test(command) &&
-      !command.includes("--amend")
-    )
+    if (parsed.toolName === "bash" && commitRoutingEnabled && rawCommitIn(parsed.input.command))
       return {
         block: true,
-        reason: `raw git commit bypasses the git-commit skill. stage the changes for this commit, then run: bash ${shellQuote(COMMIT_SCRIPT_PATH)} '<type(scope): message>'`,
+        reason: "raw git commit bypasses the git-commit skill. commit through the eval `commit` namespace instead: `d = await commit.draft()`, then `await d.commit('<type(scope): message>')`.",
       };
     const leaseBlock = await mutationLease.onToolCall(parsed, context);
     if (leaseBlock) return { block: true, reason: leaseBlock };
@@ -1320,13 +1507,21 @@ export default function gateChecker(pi: ExtensionAPI): void {
       const path = parsed.input.path ?? "";
       const inline = inlineAdditions(parsed.toolName, path, parsed.input, parsed.details);
       if (inline) {
-        const fresh = checkAddedLines(inline, loadForbiddenMarkers(evidence.repoRoot ?? context.cwd)).filter(
+        if (sessionId === null) rememberSessionId(context);
+        let markers: string[];
+        try {
+          markers = loadForbiddenMarkers(evidence.repoRoot ?? context.cwd);
+        } catch (error) {
+          logFailure("inline forbidden markers could not be loaded", error);
+          return;
+        }
+        const fresh = checkAddedLines(inline, markers).filter(
           (hit) => !evidence.flaggedInline.has(hit.detail),
         );
         if (fresh.length) {
           for (const hit of fresh) {
             evidence.flaggedInline.add(hit.detail);
-            ledger.append("inline_flag", { rule: hit.rule, path, detail: hit.detail, tool: parsed.toolName });
+            record("inline_flag", { rule: hit.rule, path, detail: hit.detail, tool: parsed.toolName });
           }
           // append to the host's own content so non-text blocks such as images survive the notice.
           return {
@@ -1334,23 +1529,15 @@ export default function gateChecker(pi: ExtensionAPI): void {
               ...event.content,
               {
                 type: "text",
-                text: `\n[GATE CHECKER — inline]\n${fresh.map((hit) => `  • ${hit.detail}`).join("\n")}\nFix this now, while you are in the file. If left, the completion gate will block the whole response at the end of the turn.`,
+                text: `\n[GATE CHECKER — inline]\n${fresh.map((hit) => `  • ${hit.detail}`).join("\n")}\nFix this now, while you are in the file. The completion gate checks it again at session stop.`,
               },
             ],
           };
         }
       }
     }
-    if (parsed.toolName === "bash" && !parsed.isError && TEST_RUNNER_RE.test(parsed.input.command ?? ""))
-      evidence.passedTestRunner = true;
-    if (parsed.toolName === "task" && !parsed.isError) {
-      const records = provenancefromdetails(parsed.details);
-      for (const record of records) recordProvenance(record);
-      if (!records.length && !parsed.details?.async) {
-        const report = extractText(parsed.content);
-        if (report) recordProvenance({ id: `legacy:${parsed.toolCallId}`, report, manifest: extractManifest(report) });
-      }
-    }
+    if (parsed.toolName === "task" && !parsed.isError)
+      for (const record of provenancefromdetails(parsed.details)) recordProvenance(record);
   });
   // omp emits tool_execution_end for every prepared call, including denied, blocked, and skipped ones.
   pi.on("tool_execution_end", (event) => {
@@ -1360,11 +1547,13 @@ export default function gateChecker(pi: ExtensionAPI): void {
   pi.on("session_stop", async (event, context) => {
     const parsed = parseEvent(eventSchema, event);
     if (!parsed) return;
-    const stopContext = { cwd: context.cwd, sessionId: context.sessionManager.getSessionId() };
+    const id = rememberSessionId(context);
+    const completion = await completionDecision(context).catch((error) => logFailure("completion decision failed", error));
+    if (completion || id === null) return completion;
+    const stopContext = { cwd: context.cwd, sessionId: id };
     return (
-      (await completionDecision(context)) ??
-      (await questionnaireStop(parsed, stopContext)) ??
-      (await omnipotenceStop(parsed, stopContext))
+      (await questionnaireStop(parsed, stopContext).catch((error) => logFailure("questionnaire stop decision failed", error))) ??
+      (await omnipotenceStop(parsed, stopContext).catch((error) => logFailure("omnipotence stop decision failed", error)))
     );
   });
 }

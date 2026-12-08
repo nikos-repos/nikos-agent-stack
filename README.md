@@ -11,8 +11,8 @@ the plugin ships seven parts:
 | omnipotence       | omp extension and cli | starts one versioned process and advances it through hidden turns with sqlite recovery             |
 | ask questionnaire | omp extension         | keeps an explicitly declared questionnaire open until the native `ask` tool returns successfully   |
 | terra advisor     | native omp advisor    | a read-only passive watchdog that sends source-backed notes through omp's advisor system           |
+| reasoning locks   | omp extension         | keeps each listed subagent profile inside its allowed reasoning levels by dropping an out-of-range `effort` from `task` calls |
 | n-code-mode       | omp extension, claude code plugin, and cli | injects the Lazy Ladder and @cc contract rules into OMP; local contracts with optional deletes: and required ceiling until:, one Claude Code review skill, and the ncm checker |
-| omp-orca observer | omp extension         | a read-only viewer of native `task` children, opened as a tab in orca's embedded browser            |
 
 ## requirements
 
@@ -30,7 +30,7 @@ published install, release 3.0.0:
 omp plugin install nikos-agent-stack@3.0.0
 ```
 
-this registers omp extensions only. if you need the `nikos-gates` or `omnipotence` shell commands, also install the published package globally:
+this registers omp extensions only. if you need the gate cli or `omnipotence` shell commands, also install the published package globally. release 3.0.0 names the gate cli `nikos-gates`; the `gate-checker` name in this checkout comes only from `bun link` until the next release:
 
 ```sh
 bun add --global nikos-agent-stack@3.0.0
@@ -99,16 +99,10 @@ the existing omp command updates the omp extensions to 3.0.0:
 omp plugin install nikos-agent-stack@3.0.0
 ```
 
-if you installed `nikos-gates` or `omnipotence` globally with bun, update those global cli shims separately:
+if you installed the gate cli or `omnipotence` globally with bun, update those global cli shims separately:
 
 ```sh
 bun add --global nikos-agent-stack@3.0.0
-```
-
-3.0.0 bundles the omp-orca observer. if you installed or linked the standalone `omp-orca-observer` package before, remove it so omp does not load the observer twice:
-
-```sh
-omp plugin uninstall omp-orca-observer
 ```
 
 then run `/advisor-install` in an omp session and restart the session.
@@ -172,32 +166,29 @@ rule families:
 - `verify`: the configured verification command must pass.
 - `commit`: the working tree must be committed.
 
-engagement levels:
+gate command forms:
 
 ```text
-/gates-engage
-/gates-engage low
-/gates-engage medium
-/gates-engage high
-/gates-disable
-/gates-lease status
-/gates-lease on
-/gates-lease off
+/gates [status]
+/gates enable lo|med|hi
+/gates disable
+/gates verify [<command>|off]
+/gates lease [status|on|off]
 ```
 
-`/gates-lease` reports or changes only the current session's cooperative worktree operation lease. it needs no restart. `on` enables and `off` disables the lease live for the current session; neither changes startup behavior. `off` refuses while the session tracks an active operation and releases only this instance's idle lease.
+`/gates` shows the active level and the families that block only after replay. `/gates lease` reports or changes only the current session's cooperative worktree operation lease. it needs no restart. `on` enables and `off` disables the lease live for the current session; neither changes startup behavior. `off` refuses while the session tracks an active operation and releases only this instance's idle lease.
 
 
 | level    | behavior                                                                                                                         |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `low`    | delivery findings warn. for exploration and non-git work.                                                                        |
-| `medium` | default. completion, citation, subagent-claim, verification, runtime-integrity, interrogation, and repeated home-path failures block. the commit gate stays off. |
-| `high`   | medium policy plus blocking snapshot, manifest, and commit checks. complexity findings remain warnings.                              |
-| `off`    | delivery checks and gate outcome telemetry stop. request journal bookkeeping and the no-git diagnostic can still close and describe the active request. set with `/gates-disable`. |
+| `lo`     | delivery findings warn. for exploration and non-git work. |
+| `med`    | default. completion, citation, subagent-claim, verification, runtime-integrity, and repeated home-path failures block. the commit gate stays off. |
+| `hi`     | med policy plus blocking snapshot, manifest, and commit checks. complexity findings remain warnings. |
+| `off`    | delivery checks and gate outcome telemetry stop. request journal bookkeeping and the no-git diagnostic can still close and describe the active request. set with `/gates disable`. |
 
-slash level changes take effect in the running session and persist to `~/.omp/gate-checker/config.json`. direct config edits are loaded only when omp starts: restart omp before using `/gates-engage` after an external edit, or set the relevant `OMP_*` environment before the session. precedence is the config file, then `OMP_GATES_LEVEL`, then `OMP_DELIVERY_GATES`: any nonempty value except `0`, `false`, or `off` selects `high`; those three values and an unset variable fall through to the default `medium`. `OMP_VERIFY_CMD` and `OMP_COMPLEXITY_CMD` supply commands when the config file has none. `OMP_GATE_CONFIG`, `OMP_GATE_LEDGER`, and `OMP_GATE_FRUSTRATIONS` relocate persisted paths. the mutation lease is enabled at startup by default; set `OMP_GATE_MUTATION_LEASE` before startup to `0`, `false`, or `off` to disable it. `OMP_GATE_MUTATION_LEASE_WAIT_MS` sets its acquisition wait. unset and all other lease-enable values enable it. other delivery gates remain independent.
+slash level changes take effect in the running session and persist to `~/.omp/gate-checker/config.json`. direct config edits are loaded only when omp starts: restart omp after an external edit, or set the relevant `OMP_*` environment before the session. precedence is the config file, then `OMP_GATES_LEVEL`, then the default `med`. saved legacy level names silently fall back to `med`; run `/gates enable <level>` once to save a current level. `OMP_COMPLEXITY_CMD` supplies the complexity command when the config file has none. `OMP_GATE_CONFIG`, `OMP_GATE_LEDGER`, `OMP_GATE_FRUSTRATIONS`, and `OMP_GATE_REPLAY` relocate persisted paths. the mutation lease is enabled at startup by default; set `OMP_GATE_MUTATION_LEASE` before startup to `0`, `false`, or `off` to disable it. `OMP_GATE_MUTATION_LEASE_WAIT_MS` sets its acquisition wait. unset and all other lease-enable values enable it. other delivery gates remain independent.
 
-`/gates-engage` accepts no arguments for status or exactly one level, and it preserves the in-memory verification command. set that command with `OMP_VERIFY_CMD` before the session or edit `verifyCmd`, restart omp, then use `/gates-engage`. a live slash call does not reload disk.
+the verify command is stored per repository: run `/gates verify <command>` once in each repository to set it, `/gates verify` to show it, and `/gates verify off` to clear it. `verifyCmd` and `OMP_VERIFY_CMD` are no longer read. at `med` and `hi`, a rule family blocks only after `gate-checker replay` has recorded current evidence for its rules; until then it warns.
 
 a repository can add its own forbidden markers in `.omp/gates-markers.txt`, one marker per line, `#` for comments.
 
@@ -245,6 +236,16 @@ it does four things:
 
 the [ask questionnaire user guide](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/ask-questionnaire-user-guide.md) covers declaration, the native ask experience, policy transitions, settings, and limits.
 
+## reasoning locks
+
+the reasoning locks extension gives each listed subagent profile a set of allowed reasoning levels. omp has only per-model level lists and one global ceiling (`task.maxEffort`), and a per-model list would also bind the main session.
+
+- it watches `task` tool calls through the `tool_call` hook, item by item for a non-empty `tasks[]` batch, else the flat single-spawn call. agent names are trimmed and a blank `agent` counts as `task`, as omp resolves them.
+- an item whose `effort` would put a listed agent outside its set loses that `effort` before anything spawns, so the agent runs at the `:level` pinned for it in `task.agentModelOverrides`. other items, unlisted agents and the main session are untouched.
+- the transcript shows the revised call, and once the call succeeds the model gets one note naming each dropped `effort` and the efforts that agent allows.
+- it never blocks a call: omp 19.2.1 saves a blocked `task` call as `details: {}`, and its Task card then crashes the session on the next redraw or resume ([can1357/oh-my-pi#20544](https://github.com/can1357/oh-my-pi/issues/20544)).
+- the allowed sets live in `ALLOWED` in [`reasoning-locks/index.ts`](reasoning-locks/index.ts); keep each agent's pinned level inside its set. omp maps `lo`, `med` and `hi` to a model's lowest, middle and highest level, which is `low`, `high` and `max` for a five-level model, so `medium` and `xhigh` are reachable only as a pinned default.
+
 ## terra advisor
 
 terra is a native passive advisor configured by [`advisor/WATCHDOG.yml`](advisor/WATCHDOG.yml). after `/advisor on`, omp monitors the session and routes terra notes through its native advisor flow.
@@ -269,17 +270,6 @@ n-code-mode is an OMP extension, a Claude Code plugin, and a command-line checke
 Install the package with `omp plugin install nikos-agent-stack@3.0.0`, then start a new OMP session. the extension activates automatically; there is no separate OMP command. verify the doctrine is present in that new session before changing or disabling another prompt injector. if Ponytail is still active, both injectors may contribute guidance, so treat the overlap as intentional dual injection until the new session is verified.
 
 the [n-code-mode user guide](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/n-code-mode-user-guide.md) covers OMP activation, Claude wiring, the grammar, the checker, and the review pass.
-
-## omp-orca observer
-
-the observer is a read-only viewer of native omp `task` children. `/observer open` opens it as a tab in orca's embedded browser. omp keeps execution, cancellation, workspace, and transcript authority; the observer never launches, resumes, stops, or controls children.
-
-```text
-/observer grant all --ttl 30
-/observer open all
-```
-
-the [omp-orca observer user guide](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/omp-orca-observer-user-guide.md) covers prerequisites, commands, the viewer, agent routing, and troubleshooting.
 
 ## behavior boundaries
 
@@ -314,7 +304,6 @@ terra advisor:
 | path                                                                                                                                      | purpose                                                                               |
 | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | [`package.json`](package.json)                                                                                                            | plugin manifest: extension entry points, exports, binary, and packaged files          |
-| [`plugin.test.ts`](plugin.test.ts)                                                                                                        | asserts the packaged public surface                                                   |
 | [`gate-checker/index.ts`](gate-checker/index.ts)                                                                                          | gate extension: lifecycle hooks, evidence capture, enforcement, and commands          |
 | [`gate-checker/config.js`](gate-checker/config.js)                                                                                        | engagement dial, level policies, and persisted configuration                          |
 | [`gate-checker/frustrations.js`](gate-checker/frustrations.js)                                                                            | validated scratchpad records and taxonomy |
@@ -325,14 +314,14 @@ terra advisor:
 | [`gate-checker/ledger.js`](gate-checker/ledger.js)                                                                                        | append-only record of every gate fire and outcome                                     |
 | [`gate-checker/journal.js`](gate-checker/journal.js)                                                                                      | request journal and recovery state                                                    |
 | [`gate-checker/lease.js`](gate-checker/lease.js)                                                                                          | cooperative worktree operation lease                                                   |
-| [`gate-checker/mutation-lease.ts`](gate-checker/mutation-lease.ts)                                                                        | which tool calls take the lease, how long they hold it, and `/gates-lease`             |
+| [`gate-checker/mutation-lease.ts`](gate-checker/mutation-lease.ts)                                                                        | which tool calls take the lease, how long they hold it, and `/gates lease`             |
 | [`gate-checker/gate-cli.js`](gate-checker/gate-cli.js)                                                                                    | cutover, audit, telemetry, and lease recovery command-line interface                  |
-| [`gate-checker/index.test.ts`](gate-checker/index.test.ts)                                                                              | end-to-end probes of the gate handlers; runs in its own `bun test` process            |
 | [`omnipotence/index.ts`](omnipotence/index.ts)                                                                                            | native omp commands, result tool, session recovery, and hidden-turn scheduling        |
 | [`omnipotence/engine.ts`](omnipotence/engine.ts)                                                                                          | deterministic process replay, effects, subprocesses, modes, and terminal behavior     |
 | [`omnipotence/store.ts`](omnipotence/store.ts)                                                                                            | sqlite event record, projections, fencing, profiles, blueprints, doctor, and repair   |
 | [`omnipotence/cli.ts`](omnipotence/cli.ts)                                                                                                | public `omnipotence` command-line interface                                           |
 | [`ask-questionnaire/index.ts`](ask-questionnaire/index.ts)                                                                                | questionnaire extension around the native `ask` tool                                  |
+| [`reasoning-locks/index.ts`](reasoning-locks/index.ts)                                                                                    | per-profile reasoning levels: drops an out-of-range `effort` from `task` calls          |
 | [`advisor/WATCHDOG.yml`](advisor/WATCHDOG.yml)                                                                                            | native terra advisor watchdog configuration and prompt-enforced evidence rules        |
 | [`advisor/index.ts`](advisor/index.ts)                                                                                                    | `/advisor-install` slash command                                                      |
 | [`advisor/cli.js`](advisor/cli.js)                                                                                                        | `nikos-advisor install` command-line installer                                        |
@@ -346,9 +335,6 @@ terra advisor:
 | [`n-code-mode/skills/review/SKILL.md`](n-code-mode/skills/review/SKILL.md)                                                               | separate Claude Code review pass: deletions, contract violations, contracts to kill, and ledger |
 | [`n-code-mode/doctrine.md`](n-code-mode/doctrine.md)                                                                                     | Lazy Ladder and Contracts; injected into OMP, wired manually into Claude Code                 |
 | [`docs/n-code-mode-user-guide.md`](docs/n-code-mode-user-guide.md)                                                                       | install, wiring, grammar, checker, and review guide                                            |
-| [`omp-orca-observer/index.ts`](omp-orca-observer/index.ts)                                                                               | observer extension: publisher binding, grants, `/observer` commands, and routing guidance |
-| [`omp-orca-observer/viewer/index.html`](omp-orca-observer/viewer/index.html)                                                             | self-contained read-only viewer page served to orca's embedded browser                   |
-| [`docs/omp-orca-observer-user-guide.md`](docs/omp-orca-observer-user-guide.md)                                                           | observer install, commands, viewer, routing, and troubleshooting guide                   |
 | [`docs/gates-plugin-user-guide.md`](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/gates-plugin-user-guide.md)           | complete gate user and operator guide                                                 |
 | [`docs/ask-questionnaire-user-guide.md`](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/ask-questionnaire-user-guide.md) | questionnaire declaration, native ask behavior, policy, settings, and limits                            |
 | [`docs/advisor-role-user-guide.md`](https://github.com/nikos-repos/nikos-agent-stack/blob/main/docs/advisor-role-user-guide.md)           | advisor setup, passive behavior, evidence-note rules, and limitations                 |

@@ -1,6 +1,20 @@
 {
-  "description": "check changed files for contract problems before Claude stops",
+  "description": "record the turn baseline and check changed files for contract problems before Claude stops",
   "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/turn-start.ts"
+            ],
+            "timeout": 60
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

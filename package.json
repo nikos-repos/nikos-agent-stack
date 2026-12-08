@@ -1,7 +1,7 @@
 {
   "name": "nikos-agent-stack",
   "version": "3.0.0",
-  "description": "niko's deterministic omp delivery gates, native orchestration engine, advisor, questionnaire tooling, orchestration prompt extension, n-code-mode contract checker, and the omp-orca task observer",
+  "description": "niko's deterministic omp delivery gates, native orchestration engine, advisor, questionnaire tooling, orchestration prompt extension, subagent reasoning locks, and n-code-mode contract checker",
   "type": "module",
   "keywords": [
     "omp",
@@ -16,8 +16,7 @@
     "omnipotence",
     "n-code-mode",
     "code-contracts",
-    "orca",
-    "omp-orca-observer"
+    "orca"
   ],
   "homepage": "https://github.com/nikos-repos/nikos-agent-stack#readme",
   "repository": {
@@ -31,10 +30,10 @@
     "bun": ">=1.3.14"
   },
   "dependencies": {
-    "@oh-my-pi/pi-utils": "^17.2.15"
+    "@oh-my-pi/pi-utils": "^19.4.4"
   },
   "bin": {
-    "nikos-gates": "gate-checker/gate-cli.js",
+    "gate-checker": "gate-checker/gate-cli.js",
     "omnipotence": "omnipotence/cli.ts",
     "ncm": "n-code-mode/ncm.ts",
     "nikos-advisor": "advisor/cli.js"
@@ -51,7 +50,7 @@
       "./orchestrate-prompt/index.ts",
       "./n-code-mode/index.ts",
       "./advisor/index.ts",
-      "./omp-orca-observer/index.ts"
+      "./reasoning-locks/index.ts"
     ]
   },
   "files": [
@@ -67,6 +66,9 @@
     "gate-checker/risks.js",
     "gate-checker/provenance.js",
     "gate-checker/journal.js",
+    "gate-checker/contract.ts",
+    "gate-checker/replay.js",
+    "gate-checker/settlement.ts",
     "stop-slot.ts",
     "omnipotence/index.ts",
     "omnipotence/factory.ts",
@@ -85,7 +87,7 @@
     "docs/omnipotence-user-guide.md",
     "ask-questionnaire/index.ts",
     "ask-questionnaire/stop-decision.ts",
-    "ask-questionnaire/full-question.ts",
+    "reasoning-locks/index.ts",
     "orchestrate-prompt/index.ts",
     "orchestrate-prompt/prompt.md",
     "docs/orchestrate-prompt-user-guide.md",
@@ -95,6 +97,7 @@
     "n-code-mode/.claude-plugin/marketplace.json",
     "n-code-mode/hooks/hooks.json",
     "n-code-mode/hooks/stop.ts",
+    "n-code-mode/hooks/turn-start.ts",
     "n-code-mode/skills/review/SKILL.md",
     "n-code-mode/doctrine.md",
     "docs/n-code-mode-user-guide.md",
@@ -102,32 +105,24 @@
     "advisor/cli.js",
     "advisor/install.js",
     "advisor/WATCHDOG.yml",
-    "omp-orca-observer/index.ts",
-    "omp-orca-observer/contract.ts",
-    "omp-orca-observer/compat.ts",
-    "omp-orca-observer/coordinator.ts",
-    "omp-orca-observer/reader.ts",
-    "omp-orca-observer/stock-source.ts",
-    "omp-orca-observer/outcomes.ts",
-    "omp-orca-observer/auth.ts",
-    "omp-orca-observer/transport.ts",
-    "omp-orca-observer/commands.ts",
-    "omp-orca-observer/guidance.ts",
-    "omp-orca-observer/viewer/index.html",
-    "docs/omp-orca-observer-user-guide.md",
     "README.md"
   ],
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "lint": "oxlint",
-    "test": "bun run typecheck && bun run lint && bun test ./ask-questionnaire/*.test.ts ./omnipotence/*.test.ts ./n-code-mode/*.test.ts ./plugin.test.ts && bun test ./gate-checker/*.test.ts"
+    "lint": "node landmines.mjs",
+    "check": "bun run typecheck && bun run lint",
+    "verify": "bun verify.ts"
   },
   "devDependencies": {
-    "@oh-my-pi/omptype": "^18.3.5",
-    "@oh-my-pi/pi-coding-agent": "^18.3.5",
+    "@interfere/landmines": "0.3.1",
+    "@oh-my-pi/omptype": "^19.4.4",
+    "@oh-my-pi/pi-coding-agent": "^19.4.4",
     "@types/bun": "^1.4.2",
     "oxlint": "^1.85.0",
     "oxlint-tsgolint": "^7.0.2003",
     "typescript": "^7.0.2"
+  },
+  "landmines": {
+    "allow": {}
   }
 }

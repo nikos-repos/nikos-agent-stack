@@ -1,12 +1,13 @@
 // per-task token cost from omp's stats.db. a task is one user message in a main session; it owns
 // every main, subagent, and advisor request of that session tree until the next user message.
-// run `omp stats -s` first so stats.db has ingested the latest session files.
+// unless OMP_STATS_DB names another database, it first runs `omp stats -s` to sync session files into omp's stats.db.
 //
 //   bun token-efficiency/measure.ts [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--folder <session folder>]
 import { Database } from "bun:sqlite";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { dirname } from "node:path";
 import { parseArgs } from "node:util";
+import { getStatsDbPath } from "@oh-my-pi/pi-utils/dirs";
 
 const { values: args } = parseArgs({
   options: { since: { type: "string", default: "30d" }, until: { type: "string" }, folder: { type: "string" } },
@@ -17,7 +18,9 @@ const toMs = (value: string): number => {
 };
 const since = toMs(args.since);
 const until = args.until ? toMs(args.until) : Date.now();
-const db = new Database(process.env.OMP_STATS_DB ?? join(homedir(), ".omp/stats.db"), { readonly: true });
+const statsDb = process.env.OMP_STATS_DB;
+if (statsDb === undefined) execFileSync("omp", ["stats", "-s"], { stdio: ["ignore", "ignore", "inherit"] });
+const db = new Database(statsDb ?? getStatsDbPath(), { readonly: true });
 db.exec("PRAGMA busy_timeout = 5000");
 const folder = args.folder ?? null;
 

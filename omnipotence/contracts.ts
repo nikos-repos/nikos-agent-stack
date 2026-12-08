@@ -1,3 +1,16 @@
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+
+const statedirectory = ".omp/nikos-agent-stack";
+
+export function omnipotencedbpath(): string {
+	return resolve(process.env.OMNIPOTENCE_DB ?? join(homedir(), statedirectory, "omnipotence.sqlite"));
+}
+
+export function omnipotenceblueprintroot(): string {
+	return resolve(process.env.OMNIPOTENCE_BLUEPRINTS ?? join(homedir(), statedirectory, "blueprints"));
+}
+
 export type jsonprimitive = string | number | boolean | null;
 export type jsonvalue = jsonprimitive | jsonvalue[] | { [key: string]: jsonvalue };
 export type jsontype = "null" | "boolean" | "number" | "integer" | "string" | "array" | "object";
@@ -37,6 +50,14 @@ export function isterminal(status: string | null | undefined): boolean {
 }
 
 export function errormessage(error: unknown): string {
+	// a disposal failure during another failure carries both, and its own message is empty.
+	if (error instanceof SuppressedError) {
+		return `${errormessage(error.error)} (while handling: ${errormessage(error.suppressed)})`;
+	}
+	if (error instanceof AggregateError && error.errors.length > 0) {
+		const members = error.errors.map(errormessage).join("; ");
+		return error.message ? `${error.message}: ${members}` : members;
+	}
 	return error instanceof Error ? error.message : String(error);
 }
 
@@ -227,7 +248,7 @@ export function assertvalid(schema: jsonschema, value: unknown, path = "value"):
 	if (first) throw new TypeError(`${first.path}: ${first.message}`);
 }
 
-export function assertschema(value: unknown, path = "schema"): asserts value is jsonschema {
+function assertschema(value: unknown, path = "schema"): asserts value is jsonschema {
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
 		throw new TypeError(`${path}: expected schema`);
 	}
@@ -406,6 +427,11 @@ export function parsejson(text: string, path = "value"): jsonvalue {
 		throw new TypeError(`${path}: invalid json — ${detail}`);
 	}
 	return jsonvalueof(parsed, path);
+}
+
+/** The profile document a run, blueprint or scope has before anything is set. A fresh object each call. */
+export function emptyprofile(): jsonvalue {
+	return { schema: 1 };
 }
 
 export function stablejson(value: unknown): string {

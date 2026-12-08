@@ -1,515 +1,306 @@
-import { afterAll, afterEach, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-// the same zod omp hands extensions as pi.zod: it strips unknown keys and rejects shapes the schemas do not allow.
+// the zod omp hands extensions as pi.zod.
 import * as zod from "@oh-my-pi/omptype/zod";
+import { installQuestionnaireStop } from "../ask-questionnaire/stop-decision.ts";
+import { installOmnipotenceStop } from "../omnipotence/stop-decision.ts";
+import { workspace } from "../test-workspace.ts";
+import gateChecker from "./index.ts";
+import { acquirelease, identity, inspectlease, releaselease } from "./lease.js";
+import { ruleHashes } from "./replay.js";
 
-// end-to-end probes: each test drives the extension's registered handlers the way omp does and checks the
-// observable decision, journal, ledger, or lease state.
-
-const isolatedEnv = ["OMP_GATE_CONFIG", "OMP_GATE_LEDGER", "OMP_GATE_FRUSTRATIONS", "OMP_GATE_MUTATION_LEASE", "PI_CODING_AGENT_DIR"];
-const priorEnv = Object.fromEntries(isolatedEnv.map((key) => [key, process.env[key]]));
-const roots: string[] = [];
-const temp = (prefix: string): string => {
-  const path = mkdtempSync(join(tmpdir(), prefix));
-  roots.push(path);
-  return path;
-};
-const stateRoot = temp("gates-test-state-");
-const agentRoot = temp("gates test agent-");
-const commitScript = join(agentRoot, "skills/git-commit/scripts/smart_commit.sh");
-mkdirSync(join(commitScript, ".."), { recursive: true });
-writeFileSync(commitScript, "#!/bin/sh\nexit 0\n");
-chmodSync(commitScript, 0o755);
-process.env.OMP_GATE_CONFIG = join(stateRoot, "config.json");
-process.env.OMP_GATE_LEDGER = join(stateRoot, "ledger.jsonl");
-process.env.OMP_GATE_FRUSTRATIONS = join(stateRoot, "frustrations.jsonl");
-process.env.OMP_GATE_MUTATION_LEASE = "off";
-process.env.PI_CODING_AGENT_DIR = agentRoot;
-
-// module-level paths bind at first import, so import only after the isolated env above.
-const gateChecker = (await import("./index.ts")).default;
-const { acquirelease, identity, inspectlease, releaselease, releasestalelease } = await import("./lease.js");
-const { getbaselineblob } = await import("./scope.js");
-const { installQuestionnaireStop } = await import("../ask-questionnaire/stop-decision.ts");
-const { installOmnipotenceStop } = await import("../omnipotence/stop-decision.ts");
-const boundPaths = [
-  (await import("./config.js")).CONFIG_PATH,
-  (await import("./ledger.js")).LEDGER_PATH,
-  (await import("./frustrations.js")).FRUSTRATION_PATH,
-];
-// another test file that imported these modules first would make this file write to the real ~/.omp state.
-if (boundPaths.some((path) => !path.startsWith(stateRoot)))
-  throw new Error("gate-checker modules were loaded before this file isolated their paths; run it in its own bun test process");
-
-const stopReleases: Array<() => void> = [];
-afterEach(() => {
-  for (const release of stopReleases.splice(0)) release();
+// kept out of this file's own added lines, where the gate would flag it.
+const marker = ["TO", "DO: implement"].join("");
+let repo = "";
+beforeEach(() => {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: process.env, stdio: "ignore" });
+  repo = join(workspace, "repo");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  writeFileSync(join(repo, "src/a.txt"), "one\n");
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-q", "-m", "initial");
+  // leases and baseline blobs live under the common dir git resolves: this test's repository, never the checkout.
+  expect(identity(repo).common_dir).toBe(join(realpathSync(workspace), "repo", ".git"));
+  // the developer's shell must not pick the level or a complexity command.
+  delete process.env.OMP_GATES_LEVEL;
+  delete process.env.OMP_COMPLEXITY_CMD;
+  // the installed home-path rule the gate requires before it judges added lines.
+  const rules = join(String(process.env.PI_CODING_AGENT_DIR), "rules");
+  mkdirSync(rules, { recursive: true });
+  writeFileSync(join(rules, "no-absolute-home-path.md"), '---\ncondition:\n  - "^/nonexistent-home/"\n---\n');
 });
-afterAll(() => {
-  for (const root of roots.reverse()) rmSync(root, { recursive: true, force: true });
-  for (const [key, value] of Object.entries(priorEnv))
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-});
+afterEach(() => jest.useRealTimers());
 
-function assert(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new Error(message);
-}
-const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-const repository = () => {
-  const cwd = temp("gates-test-repo-");
-  git(cwd, "init", "-q");
-  git(cwd, "config", "user.email", "test@example.invalid");
-  git(cwd, "config", "user.name", "test");
-  mkdirSync(join(cwd, "src"));
-  writeFileSync(join(cwd, "src/a.txt"), "one\n");
-  git(cwd, "add", ".");
-  git(cwd, "commit", "-q", "-m", "initial");
-  return cwd;
-};
-const config = (level: string, verifyCmd: string | null = null): void => {
-  const value: { level: string; verifyCmd?: string } = { level };
-  if (verifyCmd) value.verifyCmd = verifyCmd;
-  const path = process.env.OMP_GATE_CONFIG;
-  if (!path) throw new Error("OMP_GATE_CONFIG is not set");
-  writeFileSync(path, `${JSON.stringify(value)}\n`);
+const configure = (level: string, verify?: string) =>
+  writeFileSync(String(process.env.OMP_GATE_CONFIG), JSON.stringify({ level, verify: verify ? { [join(realpathSync(repo), ".git")]: verify } : {} }));
+// current replay records for the named rules only, so their families, graded block, do block. read when a session starts.
+const prove = (...rules: string[]) => {
+  const replay = String(process.env.OMP_GATE_REPLAY);
+  const hashes = ruleHashes();
+  mkdirSync(replay, { recursive: true });
+  writeFileSync(join(replay, "records.json"), JSON.stringify(rules.map((rule) => ({ rule, ruleHash: hashes.get(rule), at: "2026-01-01T00:00:00Z", caught: 1 }))));
 };
 
-const harness = (cwd: string, level: string, verifyCmd: string | null = null, leaseEnabled = false) => {
-  process.env.OMP_GATE_MUTATION_LEASE = leaseEnabled ? "on" : "off";
-  config(level, verifyCmd);
-  type HandlerResult = { decision?: string; reason: string; continue?: boolean; additionalContext: string; block?: boolean; systemPrompt?: string[] };
-  type EventHandler = (event: unknown, context: ExtensionContext) => unknown;
-  type ToolResult = { isError?: boolean; additionalContext?: string; content?: Array<{ type: string; text?: string }> };
-  type RegisteredTool = { name: string; execute: (...args: unknown[]) => Promise<ToolResult> | ToolResult };
-  const isHandlerResult = (value: unknown): value is HandlerResult => typeof value === "object" && value !== null;
-  const handlers: Record<string, (event: unknown, context: ExtensionContext) => Promise<HandlerResult | undefined>> = {};
-  const commands: Record<string, (args: string, context: ExtensionContext) => Promise<void> | void> = {};
-  const tools: Record<string, RegisteredTool> = {};
-  const events: Record<string, EventHandler> = {};
-  type EntryData = Record<string, unknown> & { baseline_snapshots_hash?: string | null };
-  const entries: Array<{ customType: string; data: EntryData }> = [];
-  const notices: Array<{ message: string; level: string }> = [];
-  const statuses: Array<{ key: string; text: string }> = [];
-  const session = {
-    branch: [] as Array<Record<string, unknown>>,
-    id: `session-${Math.random()}`,
-    file: join(stateRoot, `session-${Math.random()}.jsonl`),
+type Hook = (event: unknown, context: ExtensionContext) => unknown;
+type Command = (args: string, context: ExtensionContext) => Promise<void>;
+// one omp session hosting the extension, with the host API reduced to what the gate calls.
+function session(name: string, { file = join(workspace, `${name}.jsonl`), cwd = repo } = {}) {
+  const hooks: Record<string, Hook> = {};
+  const commands: Record<string, Command> = {};
+  const host = {
+    branch: [] as unknown[],
+    notices: [] as Array<{ message: string; level: string }>,
+    journal: [] as Array<Record<string, unknown>>,
   };
   const context = {
     cwd,
-    hasUI: true,
-    sessionManager: {
-      getBranch: () => session.branch,
-      getSessionId: () => session.id,
-      getSessionFile: () => session.file,
-    },
-    ui: {
-      notify: (message: string, levelName: string) => notices.push({ message, level: levelName }),
-      setStatus: (key: string, text: string) => statuses.push({ key, text }),
-    },
+    sessionManager: { getBranch: () => host.branch, getSessionId: () => `session-${name}`, getSessionFile: () => file },
+    ui: { notify: (message: string, level: string) => host.notices.push({ message, level }), setStatus: () => undefined },
   } as unknown as ExtensionContext;
   gateChecker({
     zod,
-    on: (name: string, handler: EventHandler) => {
-      handlers[name] = async (event, handlerContext) => {
-        const result = await handler(event, handlerContext);
-        return isHandlerResult(result) ? result : undefined;
-      };
-    },
-    registerCommand: (name: string, value: { handler: (args: string, context: ExtensionContext) => Promise<void> | void }) => {
-      commands[name] = value.handler;
-    },
-    registerTool: (tool: RegisteredTool) => { tools[tool.name] = tool; },
-    events: { on: (name: string, handler: EventHandler) => { events[name] = handler; return () => { delete events[name]; }; } },
-    appendEntry: (customType: string, data: unknown) => {
-      if (typeof data === "object" && data !== null) entries.push({ customType, data: data as EntryData });
-    },
+    logger: { warn: () => undefined },
+    on: (event: string, hook: Hook) => { hooks[event] = hook; },
+    registerCommand: (command: string, { handler }: { handler: Command }) => { commands[command] = handler; },
+    registerTool: () => undefined,
+    events: { on: () => () => undefined },
+    appendEntry: (type: string, data: Record<string, unknown>) => { if (type === "omp.gate-checker.journal") host.journal.push(data); },
   } as unknown as ExtensionAPI);
-  return { cwd, handlers, commands, tools, events, entries, notices, statuses, session, context };
-};
-type Probe = ReturnType<typeof harness>;
+  // what the host reads back from a hook: a stop decision, a tool-call block, a system prompt or tool-result content.
+  type HookResult = { continue?: boolean; additionalContext?: string; block?: boolean; reason?: string; systemPrompt?: string[]; content?: unknown[] };
+  const fire = async (event: string, payload: unknown = {}, at = context) => (await hooks[event](payload, at)) as HookResult | undefined;
+  return {
+    notices: host.notices,
+    journal: host.journal,
+    host,
+    context,
+    fire,
+    gates: (args: string) => commands.gates(args, context),
+    async start() {
+      await fire("session_start");
+      await fire("agent_start");
+    },
+    stop(text: string) {
+      host.branch = [{ type: "message", message: { role: "assistant", content: text } }];
+      return fire("session_stop");
+    },
+    write: (id: string, path = "src/a.txt") => fire("tool_call", { toolName: "write", toolCallId: id, input: { path } }),
+    end: (id: string) => fire("tool_execution_end", { toolCallId: id, isError: false }),
+  };
+}
 
-const start = async (probe: Probe): Promise<void> => {
-  await probe.handlers.session_start({}, probe.context);
-  await probe.handlers.agent_start({}, probe.context);
-};
-const finish = async (probe: Probe, text: string) => {
-  probe.session.branch = [{ type: "message", message: { role: "assistant", content: text } }];
-  return probe.handlers.session_stop({}, probe.context);
-};
-const writeChange = async (probe: Probe, text: string, id = "write-1", path = "src/a.txt") => {
-  const input = { path };
-  await probe.handlers.tool_call({ toolName: "write", toolCallId: id, input }, probe.context);
-  writeFileSync(join(probe.cwd, path), text);
-  await probe.handlers.tool_result({
-    toolName: "write",
-    toolCallId: id,
-    input,
-    content: [{ type: "text", text: "written" }],
-    isError: false,
-  }, probe.context);
-};
-
-test("a no-change user question releases as skipped_user_question", async () => {
-  const probe = harness(repository(), "medium");
-  await start(probe);
-  await probe.handlers.tool_call({ toolName: "ask", toolCallId: "ask-optional", input: {} }, probe.context);
-  const result = await finish(probe, "waiting for the user's answer");
-  assert(result === undefined, "a no-change user question must release");
-  assert(probe.entries.some((entry) => entry.data.kind === "terminal" && entry.data.outcome === "skipped_user_question"), "a no-change user question must close as skipped_user_question");
+// the plain command starts touch, which leaves ../started, then fails on a missing directory; a shell could
+// run the other two, so they must be refused before any program starts.
+test.each([
+  ["touch ../started missing/file", true],
+  ["touch ../started || true", false],
+  ["cd .. && touch started", false],
+])("a med stop after a change continues with verify_command_failed and test_claim_unverified for %p (started: %p)", async (command, started) => {
+  prove("verify_command_failed", "no_verify_command", "claimed_edit_not_in_diff", "test_claim_unverified");
+  configure("med", command);
+  const gate = session("main");
+  await gate.start();
+  writeFileSync(join(repo, "src/a.txt"), "two\n");
+  const decision = await gate.stop("tests passed");
+  expect(decision?.continue).toBe(true);
+  expect(decision?.additionalContext).toContain("verify_command_failed");
+  expect(decision?.additionalContext).toContain("test_claim_unverified");
+  expect(existsSync(join(workspace, "started"))).toBe(started);
 });
 
-test("a user question does not bypass journal recovery", async () => {
-  const probe = harness(repository(), "medium");
-  probe.session.branch = [{ type: "custom", customType: "omp.gate-checker.journal", data: { invalid: true } }];
-  await probe.handlers.session_start({}, probe.context);
-  await probe.handlers.tool_call({ toolName: "ask", toolCallId: "ask-recovery", input: {} }, probe.context);
-  const result = await finish(probe, "waiting for the user's answer");
-  assert(result?.additionalContext.includes("recovery_required"), "a user question must not bypass journal recovery");
+test("a med stop after a change releases as passed when the verify command passes in the bound repository root", async () => {
+  // the session works in src/, so `ls src/a.txt` succeeds only where the gate bound the request: the repository root.
+  const gate = session("main", { cwd: join(repo, "src") });
+  await gate.gates("verify ls src/a.txt");
+  await gate.start();
+  writeFileSync(join(repo, "src/a.txt"), "two\n");
+  expect(await gate.stop("updated the file; tests passed")).toBeUndefined();
+  expect(gate.journal.at(-1)).toMatchObject({ kind: "terminal", outcome: "passed" });
 });
 
-test("a request left open by a crash does not poison later restores", async () => {
-  const probe = harness(repository(), "medium");
-  const entry = (data: Record<string, unknown>) => ({ type: "custom", customType: "omp.gate-checker.journal", data: { version: 1, repo_root: probe.cwd, baseline_sha: null, baseline_dirty: [], policy_fingerprint: "old", ...data } });
-  probe.session.branch = [entry({ kind: "request_start", request_id: "crashed" }), entry({ kind: "request_start", request_id: "later" }), entry({ kind: "terminal", request_id: "later", outcome: "passed" })];
-  await start(probe);
-  await probe.handlers.tool_call({ toolName: "read", toolCallId: "read-restored", input: { path: "src/a.txt" } }, probe.context);
-  assert(await finish(probe, "looked again") === undefined, "a request left open by a crash must not force recovery once a later request closed");
+test("an added forbidden marker forces a continuation, and the identical result after it is released as a stalemate", async () => {
+  prove("unfinished_code_marker", "hardcoded_home_path");
+  const gate = session("main");
+  await gate.start();
+  writeFileSync(join(repo, "src/b.ts"), `// ${marker}\n`);
+  expect(await gate.stop("added the stub")).toMatchObject({ continue: true, additionalContext: expect.stringContaining("unfinished_code_marker") });
+  expect(await gate.stop("added the stub")).toBeUndefined();
+  expect(gate.journal.at(-1)).toMatchObject({ kind: "terminal", outcome: "released_with_failures", release_reason: "stalemate" });
 });
 
-test("record_frustration validates records and binds session identity on the server", async () => {
-  const probe = harness(repository(), "medium");
-  await start(probe);
-  const input = { agent_id: "main", primary_goal: "optional capture validation", complaint: "none", type: "none", severity: "low", evidence: [] };
-  const invalidClean = await probe.tools.record_frustration.execute("invalid-clean", { ...input, complaint: "actual friction" }, undefined, undefined, probe.context);
-  assert(invalidClean.isError === true, "optional records must retain clean-record validation");
-  const invalidType = await probe.tools.record_frustration.execute("invalid-type", { ...input, type: "not-in-taxonomy" }, undefined, undefined, probe.context);
-  assert(invalidType.isError === true, "optional records must retain taxonomy validation");
-  const invalidEvidence = await probe.tools.record_frustration.execute("invalid-evidence", { ...input, type: "tooling", complaint: "fixture error" }, undefined, undefined, probe.context);
-  assert(invalidEvidence.isError === true, "real optional friction must still require valid evidence");
-  const accepted = await probe.tools.record_frustration.execute("valid-optional", { ...input, session_file: "forged-child.jsonl", session_id: "forged-child", request_id: "forged-request", source: "auto" }, undefined, undefined, probe.context);
-  assert(accepted.isError !== true, "valid optional record should be accepted");
-  const frustrationPath = process.env.OMP_GATE_FRUSTRATIONS;
-  assert(frustrationPath, "OMP_GATE_FRUSTRATIONS is not set");
-  const records: Array<Record<string, unknown>> = readFileSync(frustrationPath, "utf8").trim().split("\n").map((line: string) => JSON.parse(line) as Record<string, unknown>);
-  const stored = records.find((record: Record<string, unknown>) => record.primary_goal === input.primary_goal);
-  assert(stored?.session_file === probe.session.file && stored.session_id === probe.session.id && stored.source === "agent" && stored.request_id !== "forged-request", "optional record caller must not override server-bound session/request/source identity");
+test("a fourth blocking stop in a row is released at the continuation cap of three", async () => {
+  prove("unfinished_code_marker", "hardcoded_home_path");
+  const gate = session("main");
+  await gate.start();
+  const decisions: unknown[] = [];
+  for (const attempt of [1, 2, 3, 4]) {
+    // a new marker line each time, so no stop repeats the previous result.
+    writeFileSync(join(repo, "src/b.ts"), `// ${marker} ${attempt}\n`, { flag: "a" });
+    decisions.push(await gate.stop("added the stub"));
+  }
+  const blocked = expect.objectContaining({ continue: true });
+  expect(decisions).toEqual([blocked, blocked, blocked, undefined]);
+  expect(gate.journal.at(-1)).toMatchObject({ kind: "terminal", outcome: "released_with_failures", release_reason: "continuation_cap" });
 });
 
-test("high blocks failed verification and dirty tracked work", async () => {
-  const probe = harness(repository(), "high", "false");
-  await start(probe);
-  await writeChange(probe, "two\n");
-  const result = await finish(probe, "updated the file");
-  assert(result?.continue === true, "high must block failed verification and dirty tracked work");
-  assert(result.additionalContext.includes("verify_failed"), "high must report verify_failed");
-  assert(result.additionalContext.includes("uncommitted_changes"), "high must report dirty tracked work");
+test("a malformed gate journal on resume forces gate_state_unrecoverable at the next stop", async () => {
+  prove("gate_state_unrecoverable", "repo_state_unreadable");
+  const gate = session("main");
+  gate.host.branch = [{ type: "custom", customType: "omp.gate-checker.journal", data: { invalid: true } }];
+  await gate.fire("session_start");
+  expect(await gate.stop("done")).toMatchObject({ continue: true, additionalContext: expect.stringContaining("gate_state_unrecoverable") });
 });
 
-test("medium releases verified work next to an untracked nested repository", async () => {
-  const cwd = repository();
-  mkdirSync(join(cwd, "nested"));
-  git(join(cwd, "nested"), "init", "-q");
-  const probe = harness(cwd, "medium", "true");
-  await start(probe);
-  await writeChange(probe, "two\n");
-  const result = await finish(probe, "updated the file");
-  assert(result === undefined, "medium must release verified uncommitted work");
-  assert(probe.entries.find((entry) => entry.data.kind === "request_start")?.data.baseline_sha, "an untracked nested repository must not switch the request to no-git mode");
-  assert(probe.entries.some((entry) => entry.data.kind === "verify"), "journal must record verification");
-  assert(probe.entries.some((entry) => entry.data.kind === "terminal"), "journal must record terminal outcome");
-});
-
-test("baseline dirt is journaled as hashes and diffed from the blob store", async () => {
-  const cwd = repository();
-  writeFileSync(join(cwd, "src/b.ts"), "export const b = 1;\n");
-  git(cwd, "add", ".");
-  git(cwd, "commit", "-q", "-m", "add b");
-  const before = `export const b = 1;\n// ${"FIX" + "ME"}: left before the request\n`;
-  writeFileSync(join(cwd, "src/b.ts"), before);
-  const probe = harness(cwd, "medium", "true");
-  await start(probe);
-  const entry = probe.entries.find((entry) => entry.data.kind === "request_start")?.data;
-  assert(entry && typeof entry.baseline_snapshots_hash === "string" && !("baseline_snapshots" in entry), "the journal must carry one baseline blob hash, never the snapshot map");
-  const journaled = getbaselineblob(cwd, entry.baseline_snapshots_hash)?.["src/b.ts"];
-  assert(journaled?.hash && !("content" in journaled), "the baseline blob must carry path hashes, never the content");
-  writeFileSync(join(cwd, "src/b.ts"), `${before}// ${"TO" + "DO"}: implement\n`);
-  const result = await finish(probe, "updated the file");
-  assert(result !== undefined && result.additionalContext.includes("src/b.ts` line 3"), "the line added during the request must be judged");
-  assert(!result.additionalContext.includes("src/b.ts` line 2"), "baseline dirt must stay out of the request");
-});
-
-test("audit reports an untracked nested repository as nested_repo, not binary content", async () => {
-  const { resolvescope } = await import("./scope.js");
-  const { auditscope } = await import("./risks.js");
-  const cwd = repository();
-  mkdirSync(join(cwd, "nested"));
-  git(join(cwd, "nested"), "init", "-q");
-  const scope = resolvescope({ kind: "uncommitted", cwd });
-  const ids = auditscope(scope).findings.map((finding) => finding.id);
-  assert(scope.files.some((file) => file.type === "nested_repo"), "the nested repository must be typed nested_repo");
-  assert(ids.includes("risk.nested_repo") && !ids.includes("risk.binary"), "a nested repository must not be reported as binary content");
-});
-
-test("an unchanged large untracked file from before the request does not block scope", async () => {
-  const cwd = repository();
-  writeFileSync(join(cwd, "notes.txt"), "x".repeat(2 * 1024 * 1024 + 1));
-  const probe = harness(cwd, "medium", "true");
-  await start(probe);
-  await writeChange(probe, "two\n");
-  assert(await finish(probe, "updated the file") === undefined, "unchanged baseline dirt must not be read as request content");
-});
-
-test("committing after interrogate keeps the interrogation", async () => {
-  const probe = harness(repository(), "medium", "true");
-  await start(probe);
-  await writeChange(probe, "export const value = 1;\n", "write-new", "src/new.ts");
-  await probe.tools.interrogate.execute("interrogate-1", { unnecessary: "none", deleted: "none", simplified: "none" }, undefined, undefined, probe.context);
-  git(probe.cwd, "add", ".");
-  git(probe.cwd, "commit", "-q", "-m", "add new");
-  assert(await finish(probe, "added the file and committed it") === undefined, "committing after interrogate must not reopen the interrogation");
-});
-
-test("only a runner at a command boundary counts as a test run", async () => {
-  const probe = harness(repository(), "medium");
-  await start(probe);
-  await writeChange(probe, "two\n");
-  const bash = (command: string) => probe.handlers.tool_result({ toolName: "bash", toolCallId: command, input: { command }, content: [{ type: "text", text: "" }], isError: false }, probe.context);
-  await bash("grep -rn jest package.json");
-  assert((await finish(probe, "updated the file"))?.additionalContext.includes("no_test_run"), "an incidental runner name must not count as a test run");
-  await bash("cd src && bun test");
-  assert(await finish(probe, "updated the file") === undefined, "a runner at a command boundary must count as a test run");
-});
-
-test("low warns instead of blocking and records gate telemetry", async () => {
-  const probe = harness(repository(), "low", "false");
-  await start(probe);
-  await writeChange(probe, "two\n");
-  const result = await finish(probe, "updated the file");
-  assert(result === undefined, "low must warn instead of blocking failed delivery gates");
-  assert(probe.notices.some((notice: { message: string }) => notice.message.includes("warning")), "low must surface warnings");
-  const ledgerPath = process.env.OMP_GATE_LEDGER;
-  assert(ledgerPath, "OMP_GATE_LEDGER is not set");
-  assert(readFileSync(ledgerPath, "utf8").includes("gate_eval"), "warnings must write gate telemetry");
-});
-
-test("off skips fabricated-claim enforcement", async () => {
-  const probe = harness(repository(), "off");
-  await start(probe);
-  const result = await finish(probe, "modified `src/missing.ts`");
-  assert(result === undefined, "off must skip fabricated-claim enforcement");
-});
-
-test("subagents receive the gate contract once and their manifests must match the diff", async () => {
-  const probe = harness(repository(), "medium", "true");
-  await start(probe);
-  await writeChange(probe, "two\n");
-  const taskInput = { agent: "reviewer", isolated: true, task: "inspect the change" };
-  const routed = await probe.handlers.tool_call({ toolName: "task", toolCallId: "task-1", input: taskInput }, probe.context);
-  assert(routed === undefined, "task arguments must stay untouched so the contract cannot compound through parent history");
-  const child = { ...probe.context, agent: { kind: "sub" } } as unknown as ExtensionContext;
-  const prompt = await probe.handlers.before_agent_start({ systemPrompt: ["base"] }, child);
-  assert(prompt?.systemPrompt?.filter((block) => block.includes("changed-files")).length === 1, "subagents must receive the gate contract exactly once");
-  assert(await probe.handlers.before_agent_start({ systemPrompt: ["base"] }, probe.context) === undefined, "the main session must not receive the subagent contract");
-  await probe.handlers.tool_result({
-    toolName: "task",
-    toolCallId: "task-1",
-    input: taskInput,
-    content: [
-      { type: "text", text: "changed `src/missing.ts`\n<changed-files>\nsrc/missing.ts\n</changed-files>" },
-      { type: "image", data: "aGk=", mimeType: "image/png" },
-    ],
-    isError: false,
-  }, probe.context);
-  const result = await finish(probe, "the subagent reported its change");
-  assert(result?.additionalContext.includes("subagent_manifest_mismatch"), "subagent manifests must match the request diff");
-});
-
-test("no-git first-touch snapshots catch added markers", async () => {
-  const cwd = temp("gates-test-no-git-");
-  mkdirSync(join(cwd, "src"));
-  writeFileSync(join(cwd, "src/a.ts"), "export const value = 1;\n");
-  const probe = harness(cwd, "medium", "true");
-  await start(probe);
-  await writeChange(probe, `export const value = 2;\n// ${"TO" + "DO"}: implement\n`, "write-1", "src/a.ts");
-  const result = await finish(probe, "updated the file");
-  assert(result?.additionalContext.includes("forbidden_marker"), "no-git first-touch snapshots must catch added markers");
-  assert(probe.statuses.some((status) => status.text.includes("low: no git")), "no-git mode must be visible");
-});
-
-test("raw git commit is blocked with the exact smart_commit command", async () => {
-  const probe = harness(repository(), "medium", "true");
-  await start(probe);
-  for (const command of ["git diff --cached --quiet || git commit -am 'msg'", "git -C . commit -m msg", "git -c user.name=x commit -m msg", "command git commit -m msg"]) {
-    const routed = await probe.handlers.tool_call({ toolName: "bash", toolCallId: "bash-1", input: { command } }, probe.context);
-    assert(routed?.block === true && routed.reason.includes(commitScript), `raw git commit must be blocked with the exact smart_commit command: ${command}`);
+test("the questionnaire stop decision wins over omnipotence's when the gate has nothing to stop", async () => {
+  configure("off");
+  const gate = session("main");
+  const releases = [
+    installOmnipotenceStop("session-main", () => ({ continue: true, additionalContext: "omnipotence" })),
+    installQuestionnaireStop("session-main", () => ({ continue: true, additionalContext: "questionnaire" })),
+  ];
+  try {
+    expect(await gate.stop("waiting")).toEqual({ continue: true, additionalContext: "questionnaire" });
+  } finally {
+    for (const release of releases) release();
   }
 });
 
-test("the lease protocol recovers dead claimants and stale holders without losing fencing", async () => {
-  const cwd = repository();
-  const lease = await acquirelease({
-    cwd,
-    owner_id: "owner-1",
-    request_id: "request-1",
-    session_id: "session-1",
-    session_file: join(stateRoot, "lease-session.jsonl"),
-    agent_id: "main",
-    tool_call_id: "write-1",
-    tool_name: "write",
-    target: "src/a.txt",
-    acquisition_wait_ms: 0,
+test("a write that adds a forbidden marker gets an inline notice appended after the host's own result blocks", async () => {
+  const gate = session("main");
+  const image = { type: "image", data: "aGk=", mimeType: "image/png" };
+  const result = await gate.fire("tool_result", {
+    toolName: "write", toolCallId: "write-1", input: { path: "src/b.ts", content: `// ${marker}\n` }, content: [image], isError: false,
   });
-  assert(lease.acquired === true, "mutation lease must acquire");
-  assert(inspectlease({ cwd }).status === "held", "mutation lease must be inspectable");
-  writeFileSync(join(lease.path, "lease.json.claims", "000-dead"), `${JSON.stringify({
-    token: "dead-claim",
-    pid: 2_147_483_647,
-    claimed_at: lease.heartbeat_at,
-  })}\n`);
-  assert(releaselease(lease, {
-    now: lease.heartbeat_at + 3_000,
-    dead_pid_grace_ms: 2_000,
-  }), "release must reclaim a dead contender claim and free its owner's lease");
-  assert(inspectlease({ cwd }).status === "free", "released mutation lease must be free");
-  const stale = await acquirelease({
-    cwd,
-    owner_id: "owner-2",
-    request_id: "request-2",
-    session_id: "session-2",
-    session_file: join(stateRoot, "stale-session.jsonl"),
-    agent_id: "main",
-    tool_call_id: "write-2",
-    tool_name: "write",
-    target: "src/a.txt",
-    acquisition_wait_ms: 0,
-  });
-  assert(stale.pid === process.pid, "stale recovery fixture must keep a live holder pid");
-  mkdirSync(join(stale.path, ".guard"));
-  const staleClaims = join(stale.path, "lease.json.claims");
-  const deadWinner = join(staleClaims, "dead-stale-claim");
-  writeFileSync(deadWinner, `${JSON.stringify({
-    token: "dead-stale-claim",
-    pid: 2_147_483_647,
-    claimed_at: stale.heartbeat_at,
-  })}\n`);
-  linkSync(deadWinner, join(staleClaims, ".winner"));
-  assert(releasestalelease(stale, {
-    now: stale.heartbeat_at + 2_000,
-    stale_heartbeat_ms: 1_000,
-  }), "expired heartbeat must release even while the holder pid remains live");
-  assert(inspectlease({ cwd }).status === "free", "stale recovery must clear the held lease");
-  const successor = await acquirelease({
-    cwd,
-    owner_id: "owner-3",
-    request_id: "request-3",
-    session_id: "session-3",
-    session_file: join(stateRoot, "successor-session.jsonl"),
-    agent_id: "main",
-    tool_call_id: "write-3",
-    tool_name: "write",
-    target: "src/a.txt",
-    acquisition_wait_ms: 0,
-  });
-  assert(successor.acquired === true, "successor must acquire after stale recovery");
-  assert(!releaselease(stale), "stale owner must not release its successor");
-  assert(inspectlease({ cwd }).record.token === successor.token, "successor fencing token must remain current");
-  assert(releaselease(successor), "successor must release its own lease");
-  const scope = identity(cwd);
-  const pausedPath = join(scope.common_dir, "omp-gates", "leases", scope.key);
-  mkdirSync(pausedPath, { recursive: true });
-  writeFileSync(join(pausedPath, "lease.init"), `${JSON.stringify({
-    pid: process.pid,
-    claimed_at: 0,
-    token: "paused-initializer",
-  })}\n`);
-  const paused = await acquirelease({
-    cwd,
-    owner_id: "owner-4",
-    request_id: "request-4",
-    session_id: "session-4",
-    session_file: join(stateRoot, "paused-session.jsonl"),
-    agent_id: "main",
-    tool_call_id: "write-4",
-    tool_name: "write",
-    target: "src/a.txt",
-    acquisition_wait_ms: 0,
-    now: 31_000,
-  });
-  assert(paused.acquired === false && paused.status === "initializing", "live initializer must not be reclaimed by age");
-  writeFileSync(join(pausedPath, "lease.init"), `${JSON.stringify({
-    pid: 2_147_483_647,
-    claimed_at: 0,
-    token: "paused-initializer",
-  })}\n`);
-  const recovered = await acquirelease({
-    cwd,
-    owner_id: "owner-5",
-    request_id: "request-5",
-    session_id: "session-5",
-    session_file: join(stateRoot, "recovered-session.jsonl"),
-    agent_id: "main",
-    tool_call_id: "write-5",
-    tool_name: "write",
-    target: "src/a.txt",
-    acquisition_wait_ms: 0,
-    now: 31_000,
-    dead_pid_grace_ms: 2_000,
-  });
-  assert(recovered.acquired === true && recovered.recovered === true, "dead initializer must be reclaimed");
-  assert(recovered.token !== "paused-initializer", "recovered initializer must publish a new generation token");
-  assert(releaselease(recovered), "recovered initializer successor must release");
+  expect(result).toEqual({ content: [image, { type: "text", text: expect.stringContaining("src/b.ts") }] });
 });
 
-test("one turn's destructive calls share the lease from the first tool call to the last tool end", async () => {
-  const cwd = repository();
-  const probe = harness(cwd, "medium", "true", true);
-  await start(probe);
-  const write = { path: "src/a.txt", content: "leased\n" };
-  const bash = { command: "rm -f src/b.txt" };
-  const end = (toolName: string, toolCallId: string) =>
-    probe.handlers.tool_execution_end({ toolName, toolCallId, result: {}, isError: false }, probe.context);
-  // omp emits tool_call for every call of a turn before it runs any of them.
-  const first = await probe.handlers.tool_call({ toolName: "write", toolCallId: "lease-write", input: write }, probe.context);
-  const second = await probe.handlers.tool_call({ toolName: "bash", toolCallId: "lease-bash", input: bash }, probe.context);
-  assert(first?.block !== true && second?.block !== true, "calls of one turn must not wait on their own session's lease");
-  assert(inspectlease({ cwd }).status === "held", "the tool call must hold a lease during mutation");
-  await end("write", "lease-write");
-  assert(inspectlease({ cwd }).status === "held", "the lease must stay held while a sharing call still runs");
-  await end("bash", "lease-bash");
-  assert(inspectlease({ cwd }).status === "free", "the last tool end must release the lease");
+test("raw git commit through bash is blocked when the git-commit skill is installed, and other git commands run", async () => {
+  const skill = join(String(process.env.PI_CODING_AGENT_DIR), "skills/git-commit");
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, "SKILL.md"), "---\nname: git-commit\n---\n");
+  const gate = session("main");
+  const bash = (command: string) => gate.fire("tool_call", { toolName: "bash", toolCallId: command, input: { command } });
+  expect(await bash("git commit -am msg")).toMatchObject({ block: true, reason: expect.stringContaining("commit.draft") });
+  expect(await bash("git status")).toBeUndefined();
 });
 
-test("stop_hook_active reaches the omnipotence stop decision", async () => {
-  const probe = harness(repository(), "off");
-  const seen: Array<boolean | undefined> = [];
-  stopReleases.push(installOmnipotenceStop(probe.session.id, (event: { stop_hook_active?: boolean }) => {
-    seen.push(event.stop_hook_active);
-    if (event.stop_hook_active) return;
-    return { decision: "block", reason: "pending effect" };
-  }));
-  const active = await probe.handlers.session_stop({ stop_hook_active: true }, probe.context);
-  assert(active === undefined && seen[0] === true, "active stop hook must suppress a repeated omnipotence block");
-  const inactive = await probe.handlers.session_stop({ stop_hook_active: false }, probe.context);
-  assert(inactive?.decision === "block" && seen[1] === false, "inactive stop hook must retain pending-effect blocking");
-  const absent = await probe.handlers.session_stop({}, probe.context);
-  assert(absent?.decision === "block" && seen[2] === undefined, "legacy events must retain pending-effect blocking");
+test("a sub agent's system prompt carries the changed-files contract and the main agent's does not", async () => {
+  const gate = session("main");
+  const sub = { ...gate.context, agent: { kind: "sub" } } as unknown as ExtensionContext;
+  expect(await gate.fire("before_agent_start", { systemPrompt: ["base"] }, sub))
+    .toEqual({ systemPrompt: ["base", expect.stringContaining("<changed-files>")] });
+  expect(await gate.fire("before_agent_start", { systemPrompt: ["base"] })).toBeUndefined();
 });
 
-test("the questionnaire stop decision precedes omnipotence", async () => {
-  const probe = harness(repository(), "off");
-  const releaseQuestionnaire = installQuestionnaireStop(probe.session.id, () => ({ continue: true, additionalContext: "questionnaire" }));
-  stopReleases.push(releaseQuestionnaire);
-  stopReleases.push(installOmnipotenceStop(probe.session.id, () => ({ continue: true, additionalContext: "omnipotence" })));
-  await start(probe);
-  const questionnaire = await finish(probe, "waiting");
-  assert(questionnaire?.additionalContext === "questionnaire", "questionnaire must precede omnipotence");
-  releaseQuestionnaire();
-  const omnipotence = await finish(probe, "waiting");
-  assert(omnipotence?.additionalContext === "omnipotence", "omnipotence must run after questionnaire");
+test("/gates verify sets, shows and clears this repository's command", async () => {
+  const gate = session("main");
+  const source = `source: ${process.env.OMP_GATE_CONFIG}`;
+  await gate.gates("verify  true --flag ");
+  await gate.gates("verify");
+  expect(gate.notices.at(-1)).toEqual({ message: `verify: true --flag\n${source}`, level: "info" });
+  await gate.gates("verify off");
+  await gate.gates("verify");
+  expect(gate.notices.at(-1)).toEqual({ message: `verify: no command set for this repository\n${source}`, level: "info" });
+});
+
+test("/gates verify refuses shell syntax and a cd program and saves nothing", async () => {
+  const gate = session("main");
+  await gate.gates("verify bun test && true");
+  expect(gate.notices.at(-1)).toEqual({ message: expect.stringContaining('"&&" needs a shell'), level: "error" });
+  await gate.gates("verify cd ../other");
+  expect(gate.notices.at(-1)).toEqual({ message: expect.stringContaining('"cd" needs a shell'), level: "error" });
+  await gate.gates("verify");
+  expect(gate.notices.at(-1)?.message).toStartWith("verify: no command set for this repository");
+});
+
+test("/gates enable persists the level into a new session, and a bad level or subcommand answers with usage", async () => {
+  const gate = session("main");
+  await gate.gates("enable hi");
+  const later = session("later");
+  await later.gates("status");
+  expect(later.notices.at(-1)?.message).toStartWith("gates: HI\n");
+  await gate.gates("enable max");
+  expect(gate.notices.at(-1)).toEqual({ message: "usage: /gates enable lo|med|hi", level: "error" });
+  await gate.gates("bogus");
+  expect(gate.notices.at(-1)).toEqual({ message: expect.stringMatching(/^usage: \/gates /), level: "error" });
+});
+
+test("one turn's write and destructive bash share one worktree lease, held until the last tool end", async () => {
+  const gate = session("main");
+  await gate.start();
+  expect(await gate.write("write-1")).toBeUndefined();
+  expect(await gate.fire("tool_call", { toolName: "bash", toolCallId: "bash-1", input: { command: "rm -f src/b.txt" } })).toBeUndefined();
+  expect(inspectlease({ cwd: repo }).status).toBe("held");
+  await gate.end("write-1");
+  expect(inspectlease({ cwd: repo }).status).toBe("held");
+  await gate.end("bash-1");
+  expect(inspectlease({ cwd: repo }).status).toBe("free");
+});
+
+test("a multi-file edit takes the lease for its path inside the repository even when its first path lies outside", async () => {
+  const gate = session("main");
+  await gate.start();
+  const patch = "[../outside.txt#1a2b]\nPUT 1:\n+x\n[src/a.txt#3c4d]\nPUT 1:\n+y\n";
+  expect(await gate.fire("tool_call", { toolName: "edit", toolCallId: "edit-1", input: { input: patch } })).toBeUndefined();
+  expect(inspectlease({ cwd: repo })).toMatchObject({ status: "held", record: { tool_call_id: "edit-1", target: "src/a.txt" } });
+});
+
+test("a lease that arrives after its tool call ended is released at once", async () => {
+  const blocker = await acquirelease({
+    cwd: repo, owner_id: "owner-x", request_id: "request-x", session_id: "session-x", session_file: join(workspace, "x.jsonl"),
+    agent_id: null, tool_call_id: "call-x", tool_name: "write", target: null,
+  });
+  const gate = session("main");
+  await gate.start();
+  jest.useFakeTimers();
+  // the write's first attempt meets the blocker and waits; its tool end arrives before the lease does.
+  const call = gate.write("write-1");
+  await gate.end("write-1");
+  expect(releaselease(blocker)).toBe(true);
+  jest.advanceTimersByTime(100);
+  expect(await call).toBeUndefined();
+  expect(inspectlease({ cwd: repo }).status).toBe("free");
+});
+
+test("another session's write is blocked while the lease is held, and the reason names the holder's tool call", async () => {
+  process.env.OMP_GATE_MUTATION_LEASE_WAIT_MS = "0";
+  const holder = session("holder");
+  const other = session("other");
+  await holder.start();
+  await other.start();
+  await holder.write("holder-write");
+  expect(await other.write("other-write")).toMatchObject({ block: true, reason: expect.stringContaining("tool call: holder-write") });
+});
+
+test("a child session proceeds under its parent session's lease and leaves it held", async () => {
+  process.env.OMP_GATE_MUTATION_LEASE_WAIT_MS = "0";
+  const sessions = join(workspace, "sessions");
+  mkdirSync(join(sessions, "parent"), { recursive: true });
+  writeFileSync(join(sessions, "parent.jsonl"), "");
+  writeFileSync(join(sessions, "parent/child.jsonl"), "");
+  const parent = session("parent", { file: join(sessions, "parent.jsonl") });
+  const child = session("child", { file: join(sessions, "parent/child.jsonl") });
+  await parent.start();
+  await child.start();
+  await parent.write("parent-write");
+  expect(await child.write("child-write")).toBeUndefined();
+  await child.end("child-write");
+  expect(inspectlease({ cwd: repo })).toMatchObject({ status: "held", record: { tool_call_id: "parent-write" } });
+});
+
+test("/gates lease off refuses while this session's operation is active, then stops leasing once it ends", async () => {
+  const gate = session("main");
+  await gate.start();
+  await gate.write("write-1");
+  await gate.gates("lease off");
+  expect(gate.notices.at(-1)).toEqual({ message: "cannot disable mutation lease while an operation is active", level: "error" });
+  await gate.end("write-1");
+  await gate.gates("lease off");
+  expect(gate.notices.at(-1)).toEqual({ message: expect.stringMatching(/^mutation lease enabled: off\n/), level: "info" });
+  expect(await gate.write("write-2")).toBeUndefined();
+  expect(inspectlease({ cwd: repo }).status).toBe("free");
 });

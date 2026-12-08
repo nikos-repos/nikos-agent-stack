@@ -1,205 +1,151 @@
-import { describe, expect, test } from "bun:test";
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { runcli, scan, version } from "./ncm.ts";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { workspace } from "../test-workspace.ts";
+import { runcli } from "./ncm.ts";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const ncm = resolve(here, "ncm.ts");
+beforeEach(() => {
+	execFileSync("git", ["init", "--quiet"], { cwd: workspace, env: process.env });
+});
 
-// fixture lines are quoted one by one so ncm does not parse them as this file's contracts.
-// @cc [label:architecture] one-fixture
-// ncm.test.ts builds one git repository with fixture() and drives it through scan, runcli, and the Claude Stop hook script. a new case is lines in that fixture plus its expected finding in the existing list. no mocks, no second fixture builder, no test block per check.
-// deletes: per-case fixture builders, fs and git mocks, and a test block or file per check.
-function fixture(): string {
-	const root = mkdtempSync(resolve(tmpdir(), "ncm-"));
-	execFileSync("git", ["init", "-q", root]);
-	const write = (path: string, lines: string[]) => {
-		mkdirSync(dirname(resolve(root, path)), { recursive: true });
-		writeFileSync(resolve(root, path), lines.join("\n") + "\n");
-	};
-	write("CONTRACTS", [
-		"@cc [label:product] validated-input",
-		"stages receive validated pages and MUST NOT re-check required fields.",
-		"",
-		"deletes: the per-stage None guards.",
-		"",
-		"@cc [owner:niko,label:architecture] git-scoped",
-		"file discovery is git ls-files.",
-		"deletes: skip-lists for build output.",
-	]);
-	write("src/a.py", [
-		"import sys",
-		"",
-		"# @cc [label:ceiling] all-pairs",
-		"# all pairs over block ids.",
-		"# until: more than 5000 blocks; then banded lsh.",
-		"def dedup(blocks): ...",
-	]);
-	write("src/b.ts", [
-		"/**",
-		" * @cc [label:product] trusted-caller",
-		" * callers pass validated input.",
-		" * deletes: guards in every caller.",
-		" */",
-		"export function run() {}",
-	]);
-	write("src/c.cs", [
-		"// @cc [label:ceiling] single-series",
-		"// assumes BarsArray[0] only.",
-		"protected override void OnBarUpdate() {}",
-	]);
-	write("src/d.html", [
-		"<!-- @cc [label:ceiling] fake-submit",
-		"the demo status fakes success.",
-		"until: a backend exists. -->",
-		"<form></form>",
-	]);
-	write("bad/CONTRACTS", [
-		"@cc [owner:niko] no-label",
-		"has an owner but no label.",
-		"deletes: nothing.",
-		"",
-		"@cc [label:rule] twice",
-		"first.",
-		"deletes: a.",
-		"",
-		"@cc [label:architecture] twice",
-		"second.",
-		"deletes: b.",
-		"",
-		"@cc [label:architecture] bad id here",
-		"spaces in the id.",
-		"",
-		"@cc [label:architecture] no-prose",
-		"@cc [label:ceiling] no-trailer",
-		"a ceiling with no until line.",
-		"",
-		"@cc [label:toString] proto",
-		"prose.",
-		"deletes: x.",
-		"",
-		"@cc[label:product] nospace",
-	]);
-	write("sub/CONTRACTS", ["@cc [label:architecture] git-scoped", "repeated from the root.", "deletes: nothing new."]);
-	write("docs/notes.md", ["# @cc [label:ceiling] doc-example", "# until: never; this is documentation."]);
-	writeFileSync(resolve(root, "img.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x40, 0x63, 0x63, 0x20]));
-	// a nested repository is another project: git lists it as one directory entry and ncm skips it.
-	execFileSync("git", ["init", "-q", resolve(root, "nested")]);
-	write("nested/x.py", ["# @cc [label:ceiling] nested-example", "# no trailer, and out of scope."]);
-	return root;
+async function cli(...args: string[]) {
+	const stdout: string[] = [];
+	const stderr: string[] = [];
+	const status = await runcli(args, (line) => stdout.push(line), (line) => stderr.push(line));
+	return { status, stdout, stderr };
 }
 
-describe("n-code-mode checker", () => {
-	test("reads @cc blocks out of any comment style and out of CONTRACTS", async () => {
-		const root = fixture();
-		try {
-			const result = await scan(root);
-			const ids = result.contracts.map((item) => item.id);
-			expect(ids).toContain("validated-input");
-			expect(ids).toContain("git-scoped");
-			expect(ids).toContain("all-pairs");
-			expect(ids).toContain("trusted-caller");
-			expect(ids).toContain("fake-submit");
-			expect(ids).not.toContain("doc-example");
-			expect(ids).not.toContain("nested-example");
-			const ceiling = result.contracts.find((item) => item.id === "fake-submit");
-			expect(ceiling?.trailer).toBe("a backend exists.");
-			const product = result.contracts.find((item) => item.id === "validated-input");
-			expect(product?.trailer).toBeNull();
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
+test("check reports malformed directives, invalid labels, missing prose and incomplete ceilings", async () => {
+	const file = join(workspace, "broken.ts");
+	writeFileSync(file, [
+		"// @cc[label:product] joined",
+		"// @cc [label:product, owner:team] spaced",
+		"// @cc [label:toString] unknown-label",
+		"// Prose.",
+		"// @cc no-label",
+		"// Prose.",
+		"// @cc [label:product,label:security] two-labels",
+		"// Prose.",
+		"// @cc [label:security] no-body",
+		"// @cc [label:ceiling] no-ending",
+		"// A shortcut.",
+		"// @cc [label:ceiling] empty-ending",
+		"// A shortcut.",
+		"// until:",
+		"// @cc [label:ceiling] early-ending",
+		"// until: an index exists.",
+		"// More prose.",
+	].join("\n"));
+	expect(await cli("check", file)).toEqual({
+		status: 1, stderr: [], stdout: [
+			"broken.ts:1: invalid @cc directive",
+			"broken.ts:2: invalid @cc directive",
+			"broken.ts:3: contract unknown-label: label must be product, security, architecture, or ceiling",
+			"broken.ts:5: contract no-label: label must be product, security, architecture, or ceiling",
+			"broken.ts:7: contract two-labels: label must be product, security, architecture, or ceiling",
+			"broken.ts:9: contract no-body: no prose body",
+			"broken.ts:10: ceiling no-ending: needs a until: trailer as its last line",
+			"broken.ts:12: ceiling empty-ending: needs a until: trailer as its last line",
+			"broken.ts:15: ceiling early-ending: needs a until: trailer as its last line",
+			"ncm: broken.ts: 9 findings in 1 files",
+		],
+	});
+});
+
+test("scoped check reports duplicate ids on the requested side and sorts findings by file and line", async () => {
+	const scope = join(workspace, "a");
+	mkdirSync(scope);
+	mkdirSync(join(workspace, "sub"));
+	writeFileSync(join(scope, "CONTRACTS"), "@cc [label:security] shared\nLocal rule.\n@cc [label:product] local\nFirst rule.\n@cc [label:product] local\nSecond rule.\n");
+	writeFileSync(join(scope, "z.ts"), "// @cc[label:product] joined\n");
+	writeFileSync(join(workspace, "sub", "CONTRACTS"), "@cc [label:architecture] shared\nOther directory rule.\n");
+	expect(await cli("check", scope)).toEqual({
+		status: 1, stderr: [], stdout: [
+			"a/CONTRACTS:1: duplicate id shared across CONTRACTS files (also at sub/CONTRACTS:1)",
+			"a/CONTRACTS:5: duplicate id local (first at line 3)",
+			"a/z.ts:1: invalid @cc directive",
+			"ncm: a: 3 findings in 2 files",
+		],
+	});
+});
+
+describe("standalone check with no explicit path", () => {
+	let result: Bun.SyncSubprocess<"pipe", "pipe">;
+	beforeEach(() => {
+		writeFileSync(join(workspace, ".gitignore"), "ignored.ts\n");
+		writeFileSync(join(workspace, "ignored.ts"), "// @cc[label:security] invalid\n");
+		writeFileSync(join(workspace, "README.md"), "<!-- @cc[label:product] invalid-example -->\n");
+		writeFileSync(join(workspace, "page.html"), "<!-- @cc [label:ceiling,owner:web] text-only\nRender plain text.\nuntil: previews are supported. -->\n");
+		result = Bun.spawnSync([process.execPath, join(import.meta.dir, "ncm.ts"), "check"], {
+			cwd: workspace, env: process.env, stdout: "pipe", stderr: "pipe",
+		});
 	});
 
-	test("reports grammar, label, trailer, and duplicate id findings", async () => {
-		const root = fixture();
-		try {
-			const show = async (target: string) => (await scan(target)).findings.map((item) => `${item.file}:${item.line}: ${item.message}`);
-			const messages = await show(root);
-			expect(messages).toEqual([
-				"bad/CONTRACTS:1: contract no-label: label must be product, security, architecture, or ceiling",
-				"bad/CONTRACTS:5: contract twice: label must be product, security, architecture, or ceiling",
-				"bad/CONTRACTS:9: duplicate id twice (first at line 5)",
-				"bad/CONTRACTS:13: invalid @cc directive",
-				"bad/CONTRACTS:16: contract no-prose: no prose body",
-				"bad/CONTRACTS:17: ceiling no-trailer: needs a until: trailer as its last line",
-				"bad/CONTRACTS:20: contract proto: label must be product, security, architecture, or ceiling",
-				"bad/CONTRACTS:24: invalid @cc directive",
-				"src/c.cs:1: ceiling single-series: needs a until: trailer as its last line",
-				"sub/CONTRACTS:1: duplicate id git-scoped across CONTRACTS files (also at CONTRACTS:6)",
-			]);
-			// a scoped scan still sees the CONTRACTS it collides with, and reports on its own side.
-			expect(await show(resolve(root, "sub"))).toEqual(["sub/CONTRACTS:1: duplicate id git-scoped across CONTRACTS files (also at CONTRACTS:6)"]);
-			expect(await show(resolve(root, "CONTRACTS"))).toEqual(["CONTRACTS:6: duplicate id git-scoped across CONTRACTS files (also at sub/CONTRACTS:1)"]);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
+	test("check defaults to the current directory and prints clean totals without ignored files or Markdown examples", () => {
+		expect({ exitCode: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() }).toEqual({
+			exitCode: 0, stdout: "ncm: clean. 1 contracts in 1 files (1 ceilings)\n", stderr: "",
+		});
 	});
+});
 
-	test("the cli checks, lists contracts and ceilings, and refuses a directory outside git", async () => {
-		const root = fixture();
-		const plain = mkdtempSync(resolve(tmpdir(), "ncm-plain-"));
-		try {
-			const check = spawnSync("bun", [ncm, "check", root], { encoding: "utf8" });
-			expect(check.status).toBe(1);
-			expect(check.stdout).toContain("src/c.cs:1: ceiling single-series");
-			expect(check.stdout.trim().split("\n").pop()).toBe("ncm: 10 findings in 3 files");
-
-			const ledger = spawnSync("bun", [ncm, "ledger", resolve(root, "src")], { encoding: "utf8" });
-			expect(ledger.status).toBe(0);
-			expect(ledger.stdout).toContain("src/a.py:3\tall-pairs\tuntil: more than 5000 blocks; then banded lsh.");
-			expect(ledger.stdout).toContain("src/c.cs:1\tsingle-series\tuntil: (missing)");
-			expect(ledger.stdout.trim().split("\n").pop()).toBe("ncm: 3 ceilings in 3 files");
-
-			const list = spawnSync("bun", [ncm, "list", resolve(root, "src/a.py"), resolve(root, "src/b.ts")], { encoding: "utf8" });
-			expect(list.status).toBe(0);
-			expect(list.stdout.trimEnd().split("\n")).toEqual([
-				"CONTRACTS:1\tproduct\tvalidated-input\tstages receive validated pages and MUST NOT re-check required fields. deletes: the per-stage None guards.",
-				"CONTRACTS:6\tarchitecture\tgit-scoped\tfile discovery is git ls-files. deletes: skip-lists for build output.",
-				"src/a.py:3\tceiling\tall-pairs\tall pairs over block ids. until: more than 5000 blocks; then banded lsh.",
-				"src/b.ts:2\tproduct\ttrusted-caller\tcallers pass validated input. deletes: guards in every caller.",
-				"ncm: 4 contracts apply to 2 paths",
-			]);
-			const mixed: string[] = [];
-			expect(await runcli(["list", resolve(root, "src/a.py"), resolve(root, "nested/x.py")], () => { }, (text) => { mixed.push(text); })).toBe(2);
-			expect(mixed.join("\n")).toContain("list paths must share one repository");
-
-			const outside = spawnSync("bun", [ncm, "check", plain], { encoding: "utf8" });
-			expect(outside.status).toBe(2);
-			expect(outside.stderr).toContain("ncm needs a git repository");
-
-			const stopHook = resolve(here, "hooks/stop.ts");
-			const blocked = spawnSync("bun", [stopHook], { encoding: "utf8", input: JSON.stringify({ cwd: root }) });
-			expect(blocked.status).toBe(2);
-			expect(blocked.stderr).toContain("src/c.cs:1: ceiling single-series");
-			// editing the first CONTRACTS file of a colliding pair still blocks, on that file's side.
-			expect(blocked.stderr.split("\n")).toContain("CONTRACTS:6: duplicate id git-scoped across CONTRACTS files (also at sub/CONTRACTS:1)");
-
-			const continuing = spawnSync("bun", [stopHook], { encoding: "utf8", input: JSON.stringify({ cwd: root, stop_hook_active: true }) });
-			expect(continuing.status).toBe(0);
-
-			const notGit = spawnSync("bun", [stopHook], { encoding: "utf8", input: JSON.stringify({ cwd: plain }) });
-			expect(notGit.status).toBe(0);
-
-			const lines: string[] = [];
-			expect(await runcli(["--version"], (text) => lines.push(text))).toBe(0);
-			expect(lines).toEqual([`ncm ${version}`]);
-			expect(await runcli(["nope"], () => { }, () => { })).toBe(2);
-			expect(await runcli(["list"], () => { }, () => { })).toBe(2);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-			rmSync(plain, { recursive: true, force: true });
-		}
+test("check still visits later targets and exits 2 when a path cannot be scanned", async () => {
+	const missing = join(workspace, "absent.ts");
+	const broken = join(workspace, "broken.ts");
+	writeFileSync(broken, "// @cc[label:product] joined\n");
+	expect(await cli("check", missing, broken)).toEqual({
+		status: 2,
+		stderr: [`ncm: could not scan ${missing}: no such path: ${missing}`],
+		stdout: ["broken.ts:1: invalid @cc directive", "ncm: broken.ts: 1 findings in 1 files"],
 	});
+});
 
-	test("the package dogfoods its own contracts and pins one version", async () => {
-		const manifest = JSON.parse(readFileSync(resolve(here, ".claude-plugin/plugin.json"), "utf8"));
-		expect(manifest.version).toBe(version);
-		const own = await scan(here);
-		expect(own.findings).toEqual([]);
-		expect(own.contracts.length).toBeGreaterThan(0);
+test("list prints inherited and local contracts once in location order", async () => {
+	const src = join(workspace, "src");
+	mkdirSync(src);
+	writeFileSync(join(workspace, "CONTRACTS"), "@cc [label:architecture] repo-rule\nFirst line.\n\nSecond paragraph.\n");
+	writeFileSync(join(src, "CONTRACTS"), "@cc [label:security] source-rule\nValidate input.\n");
+	writeFileSync(join(src, "app.ts"), "/**\n * @cc [label:product] entry\n * Returns a result.\n */\n");
+	writeFileSync(join(src, "other.ts"), "// @cc [label:product] unrelated\n// Other behavior.\n");
+	writeFileSync(join(src, "example.md"), "<!-- @cc [label:product] example\nNot a declaration. -->\n");
+	const governing = [
+		"CONTRACTS:1\tarchitecture\trepo-rule\tFirst line. Second paragraph.",
+		"src/CONTRACTS:1\tsecurity\tsource-rule\tValidate input.",
+		"src/app.ts:2\tproduct\tentry\tReturns a result.",
+	];
+	expect(await cli("list", join(src, "app.ts"))).toEqual({
+		status: 0, stderr: [], stdout: [...governing, "ncm: 3 contracts apply to 1 paths"],
+	});
+	expect(await cli("list", join(src, "app.ts"), src, join(src, "CONTRACTS"), join(src, "example.md"))).toEqual({
+		status: 0, stderr: [], stdout: [...governing, "ncm: 3 contracts apply to 4 paths"],
+	});
+});
+
+describe("list usage", () => {
+	let other: string;
+	beforeEach(() => {
+		other = join(workspace, "other");
+		mkdirSync(other);
+		execFileSync("git", ["init", "--quiet"], { cwd: other, env: process.env });
+	});
+	test("list exits 2 without a path or with targets from different repositories", async () => {
+		expect(await cli("list")).toEqual({
+			status: 2, stdout: [], stderr: [expect.stringContaining("list <path>...")],
+		});
+		expect(await cli("list", workspace, other)).toEqual({
+			status: 2, stdout: [], stderr: [`ncm: list paths must share one repository; ${other} is outside ${realpathSync(workspace)}`],
+		});
+	});
+});
+
+test("ledger prints only ceilings, including a missing ending, without failing the command", async () => {
+	writeFileSync(join(workspace, "limits.py"), "# @cc [label:ceiling] local-cache\n# Cache in this process.\n# until: there are multiple workers.\n");
+	writeFileSync(join(workspace, "CONTRACTS"), "@cc [label:security] input\nValidate input.\n@cc [label:ceiling] single-format\nAccept one format.\n");
+	expect(await cli("ledger", workspace)).toEqual({
+		status: 0, stderr: [], stdout: [
+			"CONTRACTS:3\tsingle-format\tuntil: (missing)",
+			"limits.py:1\tlocal-cache\tuntil: there are multiple workers.",
+			"ncm: .: 2 ceilings in 2 files",
+		],
 	});
 });

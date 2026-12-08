@@ -2,10 +2,11 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readSync, renameSync, s
 import { homedir } from "node:os";
 import { dirname, resolve as resolvePath } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { isRecord, parseJsonObject } from "./predicates.js";
+import { parseJsonObject } from "./predicates.js";
 
-export const LEDGER_PATH = process.env.OMP_GATE_LEDGER ||
-  resolvePath(homedir(), ".omp/gate-checker/ledger.jsonl");
+export function ledgerPath() {
+  return process.env.OMP_GATE_LEDGER || resolvePath(homedir(), ".omp/gate-checker/ledger.jsonl");
+}
 
 /**
  * @cc [label:product] gate-ledger-retention
@@ -25,13 +26,19 @@ export function appendJsonLine(record, path, options = {}) {
   appendFileSync(path, line, "utf8");
 }
 
-/** Reads retained generations oldest first without loading an entire file string. */
+/** Yields retained records oldest first, then returns the count of malformed lines skipped. */
 export function* readJsonLines(path) {
   const buffer = Buffer.allocUnsafe(64 * 1024);
+  let malformedLines = 0;
   for (const source of [`${path}.1`, path]) {
     let fd;
     try {
       fd = openSync(source, "r");
+    } catch (error) {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") continue;
+      throw error;
+    }
+    try {
       const decoder = new StringDecoder("utf8");
       let pending = "";
       for (let size; (size = readSync(fd, buffer, 0, buffer.length, null)) > 0;) {
@@ -40,34 +47,41 @@ export function* readJsonLines(path) {
         let end;
         while ((end = pending.indexOf("\n", start)) !== -1) {
           const record = parseJsonObject(pending.slice(start, end));
-          if (isRecord(record)) yield record;
+          if (record === null) malformedLines++;
+          else yield record;
           start = end + 1;
         }
         pending = pending.slice(start);
       }
-      const record = parseJsonObject(pending + decoder.end());
-      if (isRecord(record)) yield record;
-    } catch {
-      // A missing or unreadable generation does not discard records already read.
+      pending += decoder.end();
+      if (pending.length) {
+        const record = parseJsonObject(pending);
+        if (record === null) malformedLines++;
+        else yield record;
+      }
     } finally {
-      if (fd !== undefined) closeSync(fd);
+      closeSync(fd);
     }
   }
+  return malformedLines;
 }
 
-export function append(event, fields, path = LEDGER_PATH, options = {}) {
-  try {
-    appendJsonLine({ ts: new Date().toISOString(), event, ...fields }, path, options);
-  } catch {}
+export function append(event, fields, path = ledgerPath(), options = {}) {
+  appendJsonLine({ ts: new Date().toISOString(), event, ...fields }, path, options);
 }
 
-export function read(path = LEDGER_PATH) {
-  return Array.from(readJsonLines(path));
+export function read(path = ledgerPath()) {
+  const records = [];
+  const lines = readJsonLines(path);
+  for (let line = lines.next(); ; line = lines.next()) {
+    if (line.done) return { records, malformedLines: line.value };
+    records.push(line.value);
+  }
 }
 
 const increment = (table, key) => { table[key] = (table[key] || 0) + 1; };
 
-export function summarize(records) {
+export function summarize({ records, malformedLines }) {
   const byRule = {};
   const inlineByRule = {};
   const releasedByReason = {};
@@ -101,6 +115,6 @@ export function summarize(records) {
   return {
     chains, resolved, capHits, capHitRate: chains ? capHits / chains : 0,
     continuations, releasedWithFailures, releasedByReason, inlineFlags,
-    no_git_runs, byRule, inlineByRule,
+    no_git_runs, byRule, inlineByRule, malformedLines,
   };
 }

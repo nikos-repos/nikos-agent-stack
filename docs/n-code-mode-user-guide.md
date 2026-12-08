@@ -11,11 +11,11 @@ it ships six parts:
 | OMP extension | `n-code-mode/index.ts` | appends the whole doctrine at `before_agent_start`, registers a read-only `ncm` tool, and appends findings plus governing contracts to successful edit/write results |
 | doctrine | `n-code-mode/doctrine.md` | the Lazy Ladder and the Contracts rules; OMP injects it, Claude Code wires it manually |
 | checker | `n-code-mode/ncm.ts` | `ncm check` validates `@cc` blocks; `ncm list` shows governing contracts; `ncm ledger` lists ceilings |
-| Claude Code Stop hook | `n-code-mode/hooks/hooks.json` and `n-code-mode/hooks/stop.ts` | blocks a stop when changed files contain contract findings |
+| Claude Code hooks | `n-code-mode/hooks/hooks.json`, `turn-start.ts`, and `stop.ts` | record the turn's starting commit and block a stop when changed files contain contract findings |
 | review skill | `n-code-mode/skills/review/SKILL.md` | separate Claude Code pass over a diff or path: deletions, contract violations, contracts to kill, and the ledger |
-| contracts | `n-code-mode/ncm.ts`, `ncm.test.ts`, `index.ts`, `hooks/stop.ts` | the plugin's own `@cc` contracts, checked by its own test |
+| contracts | `n-code-mode/ncm.ts`, `index.ts`, `hooks/stop.ts` | the plugin's own `@cc` contracts, checked by `ncm check` |
 
-The OMP extension injects doctrine, offers a read-only `ncm` tool, and appends edit/write notices; the Claude Code plugin registers one Stop hook instead. Claude Code loads the same doctrine from manually wired user memory. both hosts carry the same text. the review skill is Claude Code only.
+The OMP extension injects doctrine, offers a read-only `ncm` tool, and appends edit/write notices; the Claude Code plugin registers `UserPromptSubmit` and `Stop` hooks instead. Claude Code loads the same doctrine from manually wired user memory. both hosts carry the same text. the review skill is Claude Code only.
 
 ## install
 
@@ -27,13 +27,13 @@ For the published package, install the OMP extension:
 omp plugin install nikos-agent-stack@3.0.0
 ```
 
-Start a new OMP session after installing or updating. `n-code-mode/index.ts` activates automatically at `before_agent_start`; it appends the whole doctrine to OMP's native `systemPrompt: string[]`, registers the `ncm` tool, and appends findings plus governing contracts to successful edit/write results. governing contracts appear once per session per file; each extension factory owns its notice history, including in-process subagents, and session start/switch/branch clears it. there is no separate activation command.
+Start a new OMP session after installing or updating. `n-code-mode/index.ts` activates automatically at `before_agent_start`; it appends the whole doctrine to OMP's native `systemPrompt: string[]`, registers the `ncm` tool, and appends findings plus governing contracts to successful edit/write results. if the scan or contract listing fails, the notice includes the reason on one line. governing contracts appear once per session per file; each extension factory owns its notice history, including in-process subagents, and session start/switch/branch clears it. there is no separate activation command.
 
 For a local checkout, from the repository root use `omp plugin link .` instead. the same link makes the extension available to the next OMP session.
 
 ### command-line checker
 
-From the root of a clone of this repository, expose the `ncm` command next to `omnipotence` and `nikos-gates`:
+From the root of a clone of this repository, expose the `ncm` command next to `omnipotence` and `gate-checker`:
 
 ```sh
 bun install
@@ -60,7 +60,11 @@ claude --plugin-dir ./n-code-mode
 
 `claude plugin validate n-code-mode` checks the marketplace manifest; `claude plugin validate n-code-mode/.claude-plugin/plugin.json` checks the plugin manifest.
 
-the plugin's Stop hook checks changed tracked and untracked, unignored files for contract findings. findings or file inspection/scan failures make it exit 2 so Claude keeps working; only files that vanished are skipped on inspection failure. it blocks at most once per stop cycle. `bun` must be on PATH.
+the plugin's `UserPromptSubmit` hook records the repository's current commit for this session in the OS temp directory before Claude processes the prompt. if there is no commit yet, it records that instead. it does nothing outside a Git work tree (including inside `.git` or in a bare repository) and reports other failures without blocking the prompt.
+
+the `Stop` hook checks tracked files that differ from that starting commit, including changes committed during the turn, plus untracked, unignored files. if the turn started before the first commit, it compares against an empty tree. if no baseline is recorded, it falls back to checking staged and unstaged changes against HEAD and untracked, unignored files, excluding commits already in HEAD.
+
+`Stop` also exits 0 outside a Git work tree. findings, a failed repository lookup or Git listing (including an unavailable starting commit), or file inspection/scan failures make `Stop` exit 2 so Claude keeps working; only files that vanished are skipped on inspection failure. input it cannot read as JSON makes it exit 1, which Claude Code shows as a non-blocking hook error. it blocks at most once per stop cycle. `bun` must be on PATH.
 
 ## Claude Code doctrine wiring
 
@@ -130,13 +134,25 @@ until: a backend exists. -->
 
 ## ncm
 
+the standalone cli accepts:
+
 ```text
-ncm check [path]    validate every @cc block under path (default: the current directory)
-ncm list <path>...  list contracts governing each path (one or more paths required)
-ncm ledger [path]   list every ceiling under path with its until: condition
+ncm check [path...]    validate every @cc block under each path (default: the current directory)
+ncm list <path>...     list contracts governing each path (one or more paths required)
+ncm ledger [path...]   list every ceiling under each path with its until: condition (default: the current directory)
 ```
 
-`check` prints each finding as `<file>:<line>: <message>`. when findings exist it then prints `ncm: <N> findings in <F> files` and exits 1; when clean it prints `ncm: clean. <C> contracts in <F> files (<K> ceilings)` and exits 0. `list` prints one `<file>:<line>\t<label or ->\t<id>\t<prose>` line per contract (non-empty prose lines joined with spaces), sorted by file and line and deduplicated across the requested paths. it then prints `ncm: <N> contracts apply to <M> paths` and exits 0; it does not follow calls. `ledger` prints each ceiling as `<file>:<line>\t<id>\tuntil: <condition>` and then prints `ncm: <N> ceilings in <F> files`; it exits 0 and uses `(missing)` when a ceiling has no trailer. exit code 2 means a usage or environment error, including `list` without a path, `list` paths from more than one repository, or more than one path for `check` or `ledger`; `--help` and `--version` exit 0. paths print relative to the repository root.
+the OMP `ncm` tool requires a non-empty `paths` array for every command, including `check` and `ledger`; use `["."]` for the current directory. a missing or invalid scope is refused with an example:
+
+```json
+{"command":"check","paths":["."]}
+{"command":"ledger","paths":["src","tests"]}
+{"command":"list","paths":["src/file.ts"]}
+```
+
+`check` and `ledger` scan each target in order, including targets in different repositories, and print a result line per target when paths are explicit. `check` prints each finding as `<file>:<line>: <message>`, followed by `ncm: <target>: <N> findings in <F> files`, or `ncm: clean. <target>: <C> contracts in <F> files (<K> ceilings)` when clean. `ledger` prints each ceiling as `<file>:<line>\t<id>\tuntil: <condition>`, followed by `ncm: <target>: <N> ceilings in <F> files`; it uses `(missing)` when a ceiling has no trailer. with no cli path, the result line omits the target. `list` prints one `<file>:<line>\t<label or ->\t<id>\t<prose>` line per contract (non-empty prose lines joined with spaces), sorted by file and line and deduplicated across the requested paths. it then prints `ncm: <N> contracts apply to <M> paths`; it does not follow calls. paths print relative to their repository root.
+
+the cli exits 0 on a clean check or successful list or ledger, 1 when a check finds violations, and 2 for a usage or environment error, including any target that could not be scanned; scan errors take precedence over findings and other targets are still visited. `list` without a path or with paths from more than one repository exits 2. `--help` and `--version` exit 0. the tool reports exit 2 as an error.
 
 `check` reports:
 
@@ -148,7 +164,7 @@ ncm ledger [path]   list every ceiling under path with its until: condition
 
 `check` scans the text files in which `git grep --untracked` finds `@cc`, tracked and untracked but not ignored, so it needs a git repository. git skips binaries and never enters a nested repository. `check` skips markdown examples; `list` includes directory-wide `CONTRACTS` but skips a markdown file's own examples. `ncm` does not judge prose or verify that code complies; the review skill does that. the exported `scan` and `runcli` functions are async and accept an optional `AbortSignal`; cancellation rejects rather than returning findings or a CLI status. the OMP `ncm` tool forwards its abort signal, and each checker git call has a 10 s timeout.
 
-source: [async checker and git deadline](../n-code-mode/ncm.ts#L138-L142), [scan](../n-code-mode/ncm.ts#L180-L190), [cli cancellation](../n-code-mode/ncm.ts#L260-L287), [tool and notice lifecycle](../n-code-mode/index.ts#L8-L40), [stop gate](../n-code-mode/hooks/stop.ts#L46-L63)
+source: [async checker and git deadline](../n-code-mode/ncm.ts#L138-L142), [scan](../n-code-mode/ncm.ts#L180-L190), [cli cancellation](../n-code-mode/ncm.ts#L260-L287), [tool and notice lifecycle](../n-code-mode/index.ts#L8-L40), [turn-start hook](../n-code-mode/hooks/turn-start.ts), [stop gate](../n-code-mode/hooks/stop.ts)
 
 ## review
 
@@ -177,7 +193,6 @@ it closes with `net: -<N> lines. <V> violations. <K> to kill, <E> expired, <C> c
 
 - `ncm` validates form, not truth. a contract can be well-formed and wrong.
 - `owner` is review metadata for changed or removed contracts; `notify` is accepted metadata but has no behavior.
-- the Claude Code Stop hook checks files differing from HEAD, so files committed during the turn escape it.
 - scan time follows the size of the untracked tree, because `--untracked` walks it. a repository carrying hundreds of thousands of unignored scratch files takes about a minute; ignore the scratch tree or pass the directory you are reviewing as the path. a path that holds a `CONTRACTS` file walks the tree a second time to find every other `CONTRACTS` file, so its ids stay unique repository-wide. the Claude Code Stop hook lists changed files on every stop, which walks the untracked tree once, then checks each changed file on its own; a changed `CONTRACTS` file adds that second walk, so a collision it causes is reported on it even when the other file is unchanged.
 - `list` works per file and directory, not per declaration, and does not follow calls.
 - ceiling comments must be a comment block on their own: the directive line and its prose, ending at the first non-comment or blank comment line.

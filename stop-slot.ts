@@ -12,6 +12,13 @@ export interface stopslot {
   decide: (event: StopEvent, context: StopContext) => Promise<StopDecision>;
 }
 
+/**
+ * @cc [label:ceiling] global-stop-slot-registry
+ * the omp loader imports each extension's relative modules under a per-load `?mtime=` tag, so every
+ * extension that imports this file runs its own copy of it. the registry lives on globalThis under one
+ * Symbol.for key, so all copies in a process read and write the same slots.
+ * until: the omp loader shares one module instance across extensions; then a module-local map.
+ */
 const slotsKey = Symbol.for("nikos-agent-stack.stop-slots");
 const shared = globalThis as typeof globalThis & {
   [slotsKey]?: Map<string, Map<string, StopFn>>;

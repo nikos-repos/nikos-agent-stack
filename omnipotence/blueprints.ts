@@ -216,8 +216,8 @@ export class blueprintservice {
 		assertenginecompatibility(manifest, name, version);
 		const { files, issues } = hashfiles(source, objectrecord(manifest.files, "blueprint.files"));
 		if (issues.length > 0) throw new Error(`blueprint ${issues[0]}`);
-		const installpath = join(this.installroot, name, version);
 		const contenthash = hashcontent(stablejson({ manifest, files }));
+		const installpath = join(this.installroot, name, version, contenthash);
 		return {
 			action: "install",
 			name,
@@ -262,6 +262,9 @@ export class blueprintservice {
 			writeFileSync(join(temporary, manifestfilename), stablejson(inspected.manifest));
 			mkdirSync(dirname(inspected.installpath), { recursive: true });
 			renameSync(temporary, inspected.installpath);
+			// another installer may have registered this version since the check above; the record is
+			// read again under the registry write lock, and the loser removes its directory.
+			let concurrent = null as blueprintrecord | null;
 			try {
 				return this.store.writeblueprint({
 					name: inspected.name,
@@ -273,6 +276,11 @@ export class blueprintservice {
 					active: true,
 					config: inspected.config,
 				}, (active) => {
+					concurrent = this.store.getblueprint(inspected.name, inspected.version);
+					if (concurrent?.contenthash === inspected.contenthash) {
+						throw new Error(`blueprint ${inspected.name}@${inspected.version} was installed concurrently`);
+					}
+					if (concurrent) throw new Error(`blueprint ${inspected.name}@${inspected.version} content changed`);
 					let config = inspected.config;
 					if (active) {
 						config = mergepatch(config, active.config);
@@ -281,11 +289,11 @@ export class blueprintservice {
 					}
 					return config;
 				});
-
 			} catch (error) {
 				rmSync(inspected.installpath, { recursive: true, force: true });
-				throw error;
+				if (concurrent?.contenthash !== inspected.contenthash) throw error;
 			}
+			return concurrent.active ? concurrent : this.store.activateblueprint(concurrent.name, concurrent.version);
 		} finally {
 			rmSync(temporary, { recursive: true, force: true });
 		}

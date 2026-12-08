@@ -1,11 +1,12 @@
 import { Database as database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { linkSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import {
 	asserteffectkey,
 	assertprocessid,
 	assertversion,
+	emptyprofile,
 	errormessage,
 	isterminal,
 	jsonvalueof,
@@ -268,6 +269,7 @@ const modes: Record<orchestrationmode, true> = {
 	forever: true,
 };
 const isrunprojectionevent = (type: string): boolean => type === "run_created" || type === "run_status";
+const currentschema = 9;
 const profilescopes: Record<profilescope, true> = { user: true, project: true };
 const effectkinds: Record<effectkind, true> = {
 	task: true,
@@ -432,6 +434,9 @@ const runprojectionfields = [
 	"updatedat",
 ] as const;
 
+// Run snapshots include lease data, but only lease_claimed events determine the durable epoch.
+const runeventfields = [...runprojectionfields, "leaseowner", "leaseepoch", "leaseexpiresat"] as const;
+
 const effectprojectionfields = [
 	"id",
 	"runid",
@@ -449,16 +454,16 @@ const effectprojectionfields = [
 	"updatedat",
 ] as const;
 
-function projectionjson(value: string | null, path: string): unknown {
-	if (value === null) return null;
+function projectionjson(value: string | null, path: string, issues: string[]): jsonvalue | undefined {
 	try {
-		return parsejson(value, path);
+		return nullablejson(value, path);
 	} catch {
-		return value;
+		issues.push(`${path}: invalid json`);
+		return undefined;
 	}
 }
 
-function runprojection(row: runrow): projectionrecord {
+function runprojection(row: runrow, issues: string[]): projectionrecord {
 	return {
 		id: row.id,
 		sessionid: row.session_id,
@@ -467,35 +472,34 @@ function runprojection(row: runrow): projectionrecord {
 		processhash: row.process_hash,
 		blueprintname: row.blueprint_name,
 		blueprintversion: row.blueprint_version,
-		profile: projectionjson(row.profile_json, `run ${row.id} profile`),
+		profile: projectionjson(row.profile_json, `run ${row.id} projection profile_json`, issues),
 		userprofileversion: row.user_profile_version,
 		projectprofileversion: row.project_profile_version,
 		mode: row.mode,
 		status: row.status,
-		input: projectionjson(row.input_json, `run ${row.id} input`),
-		output: projectionjson(row.output_json, `run ${row.id} output`),
+		input: projectionjson(row.input_json, `run ${row.id} projection input_json`, issues),
+		output: projectionjson(row.output_json, `run ${row.id} projection output_json`, issues),
 		blockedreason: row.blocked_reason,
 		maxturns: row.max_turns,
 		turns: row.turns,
 		fence: row.fence,
-		leaseepoch: row.lease_epoch,
 		createdat: row.created_at,
 		updatedat: row.updated_at,
 	};
 }
 
-function effectprojection(row: effectrow): projectionrecord {
+function effectprojection(row: effectrow, issues: string[]): projectionrecord {
 	return {
 		id: row.id,
 		runid: row.run_id,
 		key: row.effect_key,
 		kind: row.kind,
-		input: projectionjson(row.input_json, `effect ${row.id} input`),
+		input: projectionjson(row.input_json, `effect ${row.id} projection input_json`, issues),
 		inputhash: row.input_hash,
 		status: row.status,
 		fence: row.fence,
-		value: projectionjson(row.value_json, `effect ${row.id} value`),
-		error: projectionjson(row.error_json, `effect ${row.id} error`),
+		value: projectionjson(row.value_json, `effect ${row.id} projection value_json`, issues),
+		error: projectionjson(row.error_json, `effect ${row.id} projection error_json`, issues),
 		dispatchingat: row.dispatching_at,
 		dispatchedat: row.dispatched_at,
 		createdat: row.created_at,
@@ -503,53 +507,20 @@ function effectprojection(row: effectrow): projectionrecord {
 	};
 }
 
-function eventrunprojection(payload: Record<string, jsonvalue>): projectionrecord {
-	return {
-		id: payload.id,
-		sessionid: payload.sessionid === undefined ? null : payload.sessionid,
-		processid: payload.processid,
-		processversion: payload.processversion,
-		processhash: payload.processhash,
-		blueprintname: payload.blueprintname === undefined ? null : payload.blueprintname,
-		blueprintversion: payload.blueprintversion === undefined ? null : payload.blueprintversion,
-		profile: payload.profile === undefined ? { schema: 1 } : payload.profile,
-		userprofileversion: payload.userprofileversion === undefined ? null : payload.userprofileversion,
-		projectprofileversion: payload.projectprofileversion === undefined ? null : payload.projectprofileversion,
-		mode: payload.mode,
-		status: payload.status,
-		input: payload.input,
-		output: payload.output === undefined ? null : payload.output,
-		blockedreason: payload.blockedreason === undefined ? null : payload.blockedreason,
-		maxturns: payload.maxturns,
-		turns: payload.turns,
-		fence: payload.fence,
-		leaseepoch: payload.leaseepoch === undefined ? 0 : payload.leaseepoch,
-		createdat: payload.createdat,
-		updatedat: payload.updatedat,
-	};
-}
-
-function eventeffectprojection(payload: Record<string, jsonvalue>): projectionrecord {
-	return {
-		id: payload.id,
-		runid: payload.runid,
-		key: payload.key,
-		kind: payload.kind,
-		input: payload.input,
-		inputhash: payload.inputhash,
-		status: payload.status,
-		fence: payload.fence,
-		value: payload.value === undefined ? null : payload.value,
-		error: payload.error === undefined ? null : payload.error,
-		dispatchingat: payload.dispatchingat === undefined ? null : payload.dispatchingat,
-		dispatchedat: payload.dispatchedat === undefined ? null : payload.dispatchedat,
-		createdat: payload.createdat,
-		updatedat: payload.updatedat,
-	};
+function hasprojectionfields(
+	payload: Record<string, jsonvalue>,
+	fields: readonly string[],
+	path: string,
+	issues: string[],
+): boolean {
+	const before = issues.length;
+	for (const field of fields) {
+		if (!Object.hasOwn(payload, field)) issues.push(`${path} missing field ${field}`);
+	}
+	return issues.length === before;
 }
 
 function sameprojectionvalue(left: unknown, right: unknown): boolean {
-	if (left === undefined || right === undefined) return left === right;
 	if ((left !== null && typeof left === "object") || (right !== null && typeof right === "object")) {
 		return stablejson(left) === stablejson(right);
 	}
@@ -557,7 +528,6 @@ function sameprojectionvalue(left: unknown, right: unknown): boolean {
 }
 
 function projectiondisplay(value: unknown): string {
-	if (value === undefined) return "<missing>";
 	if (typeof value === "string") return value;
 	return stablejson(value);
 }
@@ -572,6 +542,7 @@ function compareprojection(
 ): void {
 	for (const field of fields) {
 		const actualvalue = actual[field];
+		if (actualvalue === undefined) continue; // malformed JSON was already reported
 		const expectedvalue = expected[field];
 		if (sameprojectionvalue(actualvalue, expectedvalue)) continue;
 		issues.push(
@@ -672,7 +643,6 @@ interface eventreplay {
 	runs: Map<string, projectionrecord>;
 	effects: Map<string, projectionrecord>;
 	leaseepochs: Map<string, number>;
-	claimed: Set<string>;
 	lastid: number;
 }
 
@@ -680,56 +650,100 @@ export interface storeoptions {
 	readonly?: boolean;
 }
 
+// a new store is put in wal mode under a private name, then hard-linked into place. a link never
+// replaces an existing file, so concurrent creators all open the first database published.
+function publishdatabase(path: string): void {
+	const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+	try {
+		const data = new database(temporary, { create: true, strict: true });
+		try {
+			data.run("pragma journal_mode = wal");
+		} finally {
+			data.close();
+		}
+		try {
+			linkSync(temporary, path);
+		} catch (error) {
+			if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+		}
+	} finally {
+		rmSync(temporary, { force: true });
+	}
+}
+
+/**
+ * @cc [label:ceiling] store-uncached-iteration
+ * Every iterated query runs on its own `prepare`d statement disposed with `using`, never on one from
+ * `Database.query`'s cache: an iteration that stops early leaves a cached statement's cursor mid-result,
+ * and the next `iterate()` of that cached statement resumes there instead of at the first row.
+ * until: bun:sqlite resets a statement when its iterator returns early or when `iterate()` starts.
+ */
 export class orchestrationstore {
 	readonly path: string;
 	private readonly data: database;
 
 	constructor(path: string, options: storeoptions = {}) {
 		this.path = path;
-		if (!options.readonly) mkdirSync(dirname(path), { recursive: true });
+		// sqlite holds ":memory:" in memory: there is no file to publish and no wal journal.
+		const ondisk = path !== ":memory:";
+		if (!options.readonly && ondisk) {
+			mkdirSync(dirname(path), { recursive: true });
+			if (!statSync(path, { throwIfNoEntry: false })) publishdatabase(path);
+		}
+		// only publishdatabase creates a file; `readwrite` is explicit because bun:sqlite falls back
+		// to read-write-create when no open flag is set.
 		this.data = new database(path, {
-			create: !options.readonly,
 			readonly: options.readonly,
+			readwrite: !options.readonly,
+			create: !options.readonly && !ondisk,
 			strict: true,
 		});
-		this.data.run("pragma busy_timeout = 5000");
-		this.data.run("pragma foreign_keys = on");
-		if (options.readonly) return;
-		const deadline = Date.now() + 5000;
-		for (; ;) {
-			try {
-				this.data.run("pragma journal_mode = wal");
-				break;
-			} catch (error) {
-				// Concurrent WAL transitions can return SQLITE_BUSY without honoring busy_timeout.
-				if (!(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY") || Date.now() >= deadline) {
-					throw error;
+		try {
+			this.data.run("pragma busy_timeout = 5000");
+			this.data.run("pragma foreign_keys = on");
+			if (options.readonly) {
+				if (this.schemaversion() === 8) {
+					throw new Error("database schema 8 requires migration; open it once with a command that writes");
 				}
-				Bun.sleepSync(10);
+				return;
 			}
+			if (ondisk) {
+				const mode = this.data.query("pragma journal_mode").get() as { journal_mode: string };
+				if (mode.journal_mode !== "wal") {
+					throw new Error(`database ${path} journal mode is ${mode.journal_mode}; expected wal`);
+				}
+			}
+			this.data.run("pragma synchronous = full");
+			this.migrate();
+		} catch (error) {
+			this.data.close();
+			throw error;
 		}
-		this.data.run("pragma synchronous = full");
-		this.migrate();
+	}
+
+	private schemaversion(): number {
+		const row = this.data.query<{ user_version: number }, []>("pragma user_version").get();
+		if (!row) throw new Error("database did not report a schema version");
+		return row.user_version;
 	}
 
 	close(): void {
 		this.data.close();
 	}
 
-	// the one fold over the event log. doctor compares its projections against the tables;
-	// repair refuses to rebuild while any event-level issue stands.
+	/**
+	 * The one fold over the event log. doctor compares its projections against the tables;
+	 * repair refuses to rebuild while any event-level issue stands.
+	 */
 	private replayevents(): eventreplay {
 		const replay: eventreplay = {
 			issues: [],
 			runs: new Map(),
 			effects: new Map(),
 			leaseepochs: new Map(),
-			claimed: new Set(),
 			lastid: 0,
 		};
-		const claimepochs = new Map<string, number>();
 		try {
-			// Interrupted Bun iterators finalize their statement; never place one in Database.query's cache.
 			using events = this.data.prepare<eventrow, []>(
 				"select id, run_id, seq, type, payload_json, previous_hash, hash, created_at from events order by run_id, seq",
 			);
@@ -745,21 +759,16 @@ export class orchestrationstore {
 				);
 				if (event.hash !== expectedhash) replay.issues.push(`run ${event.run_id} event ${event.seq} hash mismatch`);
 				previousbyrun.set(event.run_id, event.hash);
+				const path = `run ${event.run_id} event ${event.seq}`;
 				const payload = parsejson(event.payload_json, `event ${event.run_id}/${event.seq}`);
 				if (isrunprojectionevent(event.type)) {
-					const projectionpayload = objectrecord(payload, "event payload");
-					assertstatus(stringfield(projectionpayload, "status", "event payload"));
-					const projection = eventrunprojection(projectionpayload);
+					const projection = objectrecord(payload, path);
+					if (!hasprojectionfields(projection, runeventfields, path, replay.issues)) continue;
+					assertstatus(stringfield(projection, "status", path));
 					if (projection.id !== event.run_id) {
 						replay.issues.push(`run ${event.run_id} event ${event.seq} run identity mismatch`);
 					}
 					replay.runs.set(event.run_id, projection);
-					if (typeof projection.leaseepoch === "number") {
-						replay.leaseepochs.set(
-							event.run_id,
-							Math.max(replay.leaseepochs.get(event.run_id) ?? 0, projection.leaseepoch),
-						);
-					}
 				}
 				if (event.type === "lease_claimed") {
 					const projectionpayload = objectrecord(payload, "event payload");
@@ -768,32 +777,54 @@ export class orchestrationstore {
 					if (runid !== event.run_id) {
 						replay.issues.push(`run ${event.run_id} event ${event.seq} lease claim run identity mismatch`);
 					}
-					replay.claimed.add(event.run_id);
-					claimepochs.set(event.run_id, Math.max(claimepochs.get(event.run_id) ?? 0, leaseepoch));
+					replay.leaseepochs.set(event.run_id, Math.max(replay.leaseepochs.get(event.run_id) ?? 0, leaseepoch));
 				}
 				if (event.type.startsWith("effect_")) {
-					const projectionpayload = objectrecord(payload, "event payload");
-					const effectid = stringfield(projectionpayload, "id", "event payload");
-					asserteffectstatus(stringfield(projectionpayload, "status", "event payload"));
-					replay.effects.set(effectid, eventeffectprojection(projectionpayload));
+					const projection = objectrecord(payload, path);
+					if (!hasprojectionfields(projection, effectprojectionfields, path, replay.issues)) continue;
+					const effectid = stringfield(projection, "id", path);
+					asserteffectstatus(stringfield(projection, "status", path));
+					replay.effects.set(effectid, projection);
 				}
 			}
 		} catch (error) {
 			replay.issues.push(`event verification failed: ${errormessage(error)}`);
 		}
-		// a lease claim is the durable epoch; projection payloads only set a floor for unclaimed runs.
-		for (const [runid, epoch] of claimepochs) replay.leaseepochs.set(runid, epoch);
 		return replay;
 	}
 
 	private migrate(): void {
 		this.transact(() => {
-			const versionrow = this.data.query("pragma user_version").get() as { user_version: number };
-			// ponytail: no upgrade ladder; every known store is already at 8. an older one is recreated, not migrated.
-			if (versionrow.user_version !== 0 && versionrow.user_version !== 8) {
-				throw new Error(`database schema ${versionrow.user_version} is unsupported; expected 8`);
+			const version = this.schemaversion();
+			if (version === currentschema) return;
+			if (version !== 0 && version !== 8) {
+				throw new Error(`database schema ${version} is unsupported; expected ${currentschema}`);
 			}
-			this.data.run(`
+			this.createschema();
+			if (version === 8) {
+				// Finish reading the legacy epochs before appending to the same event table.
+				const legacy = this.data.query<{ id: string; leaseepoch: number }, []>(`
+					select runs.id, max(runs.lease_epoch, coalesce((
+						select max(json_extract(payload_json, '$.leaseepoch'))
+						from events
+						where run_id = runs.id and type in ('run_created', 'run_status')
+							and json_type(payload_json, '$.leaseepoch') in ('integer', 'real')
+					), 0)) as leaseepoch
+					from runs
+					where not exists (
+						select 1 from events where run_id = runs.id and type = 'lease_claimed'
+					)
+				`).all();
+				for (const { id, leaseepoch } of legacy) {
+					if (leaseepoch > 0) this.appendevent(id, "lease_claimed", { runid: id, leaseepoch });
+				}
+			}
+			this.data.run(`pragma user_version = ${currentschema}`);
+		});
+	}
+
+	private createschema(): void {
+		this.data.run(`
 			create table if not exists runs (
 				id text primary key,
 				session_id text,
@@ -882,12 +913,10 @@ export class orchestrationstore {
 				primary key(name, version)
 			);
 			create unique index if not exists one_active_blueprint on blueprints(name) where active = 1;
-			pragma user_version = 8;
 		`);
-			this.data.run(
-				"create index if not exists subprocess_child on effects(json_extract(input_json, '$.childrunid')) where kind = 'subprocess'",
-			);
-		});
+		this.data.run(
+			"create index if not exists subprocess_child on effects(json_extract(input_json, '$.childrunid')) where kind = 'subprocess'",
+		);
 	}
 
 	private transact<result>(operation: () => result, readonly = false): result {
@@ -939,7 +968,7 @@ export class orchestrationstore {
 			assertversion(blueprintversion, "run.blueprintversion");
 		}
 		const runinput = jsonvalueof(input.input, "run.input");
-		const profile = jsonvalueof(input.profile ?? { schema: 1 }, "run.profile");
+		const profile = jsonvalueof(input.profile ?? emptyprofile(), "run.profile");
 		for (const [path, version] of [
 			["run.userprofileversion", input.userprofileversion],
 			["run.projectprofileversion", input.projectprofileversion],
@@ -1857,11 +1886,11 @@ export class orchestrationstore {
 	// repair supplies a verified replay only after locking and checking that its event tail is unchanged.
 	private doctorinside(replay?: eventreplay): doctorreport {
 		const issues: string[] = [];
-		const version = this.data.query("pragma user_version").get() as { user_version: number };
-		if (version.user_version !== 8) {
+		const version = this.schemaversion();
+		if (version !== currentschema) {
 			return {
 				ok: false,
-				issues: [`database schema ${version.user_version} is unsupported; expected 8`],
+				issues: [`database schema ${version} is unsupported; expected ${currentschema}`],
 			};
 		}
 		if (!replay) {
@@ -1877,22 +1906,17 @@ export class orchestrationstore {
 		using runrows = this.data.prepare<runrow, []>("select * from runs order by id");
 		for (const row of runrows.iterate()) {
 			runbyid.set(row.id, row);
+			const actual = runprojection(row, issues);
 			const expected = replay.runs.get(row.id);
 			if (!expected) {
 				issues.push(`run ${row.id} projection has no event record`);
 				continue;
 			}
-			compareprojection("run", row.id, runprojection(row), expected, runprojectionfields, issues);
+			compareprojection("run", row.id, actual, expected, runprojectionfields, issues);
 			const durableleaseepoch = replay.leaseepochs.get(row.id) ?? 0;
-			if (replay.claimed.has(row.id)) {
-				if (row.lease_epoch !== durableleaseepoch) {
-					issues.push(
-						`run ${row.id} projection leaseepoch ${row.lease_epoch} does not match durable claim epoch ${durableleaseepoch}`,
-					);
-				}
-			} else if (row.lease_epoch < durableleaseepoch) {
+			if (row.lease_epoch !== durableleaseepoch) {
 				issues.push(
-					`run ${row.id} projection leaseepoch ${row.lease_epoch} is below durable event minimum ${durableleaseepoch}`,
+					`run ${row.id} projection leaseepoch ${row.lease_epoch} does not match durable claim epoch ${durableleaseepoch}`,
 				);
 			}
 		}
@@ -1904,12 +1928,13 @@ export class orchestrationstore {
 		using effectrows = this.data.prepare<effectrow, []>("select * from effects order by id");
 		for (const row of effectrows.iterate()) {
 			seeneffects.add(row.id);
+			const actual = effectprojection(row, issues);
 			const expected = replay.effects.get(row.id);
 			if (!expected) {
 				issues.push(`effect ${row.id} projection has no event record`);
 				continue;
 			}
-			compareprojection("effect", row.id, effectprojection(row), expected, effectprojectionfields, issues);
+			compareprojection("effect", row.id, actual, expected, effectprojectionfields, issues);
 		}
 		for (const effectid of replay.effects.keys()) {
 			if (!seeneffects.has(effectid)) issues.push(`effect ${effectid} projection is missing`);
@@ -2012,12 +2037,6 @@ export class orchestrationstore {
 			using rows = this.data.prepare<eventrow, []>(
 				"select id, run_id, seq, type, payload_json, previous_hash, hash, created_at from events order by id",
 			);
-			const leaseepochs = new Map(replay.leaseepochs);
-			using current = this.data.prepare<{ id: string; lease_epoch: number }, []>("select id, lease_epoch from runs");
-			for (const row of current.iterate()) {
-				if (replay.claimed.has(row.id)) continue;
-				leaseepochs.set(row.id, Math.max(leaseepochs.get(row.id) ?? 0, row.lease_epoch));
-			}
 			this.data.query("delete from sessions").run();
 			this.data.query("delete from effects").run();
 			this.data.query("delete from runs").run();
@@ -2086,7 +2105,7 @@ export class orchestrationstore {
 							stringfield(payload, "processhash", "event payload"),
 							typeof payload.blueprintname === "string" ? payload.blueprintname : null,
 							typeof payload.blueprintversion === "string" ? payload.blueprintversion : null,
-							stablejson(payload.profile ?? { schema: 1 }),
+							stablejson(payload.profile),
 							typeof payload.userprofileversion === "number" ? payload.userprofileversion : null,
 							typeof payload.projectprofileversion === "number" ? payload.projectprofileversion : null,
 							mode,
@@ -2098,7 +2117,7 @@ export class orchestrationstore {
 							numberfield(payload, "turns", "event payload"),
 							numberfield(payload, "fence", "event payload"),
 							null,
-							leaseepochs.get(id) ?? 0,
+							replay.leaseepochs.get(id) ?? 0,
 							null,
 							stringfield(payload, "createdat", "event payload"),
 							stringfield(payload, "updatedat", "event payload"),

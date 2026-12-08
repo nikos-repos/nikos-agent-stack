@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import { contentToAdded, diffByLineSet, parseDiffAdditions, isRecord, isText } from "./predicates.js";
 
@@ -8,11 +8,12 @@ const max_buffer = 64 * 1024 * 1024;
 const max_baseline_paths = 2_000;
 const max_untracked_bytes = 16 * 1024 * 1024;
 const scope_kinds = new Set(["request", "uncommitted", "base", "commit"]);
+const blob_hash = /^[a-f0-9]{64}$/;
 
 function git(cwd, args, input) {
   return execFileSync("git", args, {
     cwd, encoding: "utf8", input, timeout: 10_000, maxBuffer: max_buffer,
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" },
     stdio: ["ignore", "pipe", "pipe"],
   });
 }
@@ -143,21 +144,23 @@ function hash_file(absolute) {
   } finally { closeSync(fd); }
   return { hash: hash.digest("hex"), binary };
 }
-// baseline text lives in a content-addressed store under the git common dir, so the request journal carries
-// only hashes. ponytail: blobs are never pruned; prune by age if the store ever grows large.
-function blob_store(repo_root) {
+function blob_store(repo_root, request_id) {
+  // Journal IDs come from randomUUID; this also keeps them disjoint from the old flat blob filenames.
+  if (typeof request_id !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(request_id))
+    throw new Error("invalid request ID for baseline blob store");
   const common = git(repo_root, ["rev-parse", "--git-common-dir"]).trim();
-  return join(resolvePath(repo_root, common), "omp-gates", "blobs");
+  return join(resolvePath(repo_root, common), "omp-gates", "blobs", request_id);
 }
 function put_blob(store, hash, content) {
   const path = join(store, hash);
-  if (existsSync(path)) return;
+  if (lstatSync(path, { throwIfNoEntry: false })) return;
   mkdirSync(store, { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
   writeFileSync(temporary, content, "utf8");
   renameSync(temporary, path);
 }
 function get_blob(store, hash) {
+  if (typeof hash !== "string" || !blob_hash.test(hash)) throw new Error("invalid baseline content hash");
   try { return readFileSync(join(store, hash), "utf8"); }
   catch (error) {
     if (String(error?.code ?? "").toLowerCase() === "enoent") throw new Error(`baseline content ${hash} is missing from ${store}`);
@@ -167,27 +170,49 @@ function get_blob(store, hash) {
 
 /**
  * @cc [label:product] scope-baseline-json-store
- * Baseline journal payloads share the repository's content-addressed store.
+ * The journal carries only hashes; baseline text and the snapshot map share a content-addressed store for that
+ * request under the git common dir. A restored request keeps its blobs until it closes or recovery abandons it.
+ * A session that crashes and is never resumed leaves its request directory behind.
  */
-export function putbaselineblob(repo_root, json) {
+export function putbaselineblob(repo_root, request_id, json) {
   const content = JSON.stringify(json);
   const hash = createHash("sha256").update(content).digest("hex");
-  put_blob(blob_store(repo_root), hash, content);
+  put_blob(blob_store(repo_root, request_id), hash, content);
   return hash;
 }
 /**
  * @cc [label:product] scope-baseline-json-load
- * Invalid hashes, missing blobs and invalid JSON return null for journal recovery.
+ * Read only this request's snapshot map. Invalid hashes, missing blobs and invalid JSON return null for journal
+ * recovery; any other read failure throws.
  */
-export function getbaselineblob(repo_root, hash) {
-  if (typeof hash !== "string" || !/^[a-f0-9]{64}$/.test(hash)) return null;
-  try { return JSON.parse(get_blob(blob_store(repo_root), hash)); }
-  catch { return null; }
+export function getbaselineblob(repo_root, request_id, hash) {
+  if (typeof hash !== "string" || !blob_hash.test(hash)) return null;
+  const path = join(blob_store(repo_root, request_id), hash);
+  let source;
+  try {
+    source = readFileSync(path, "utf8");
+  } catch (error) {
+    if (String(error?.code ?? "").toLowerCase() === "enoent") return null;
+    throw error;
+  }
+  try {
+    return JSON.parse(source);
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
 }
+
+export function removebaselineblobs(repo_root, request_id) {
+  rmSync(blob_store(repo_root, request_id), { recursive: true, force: true });
+}
+
 // what the journal records for one baseline-dirty path: identity, never content.
 function stored(snap) {
-  return { exists: snap.exists, hash: snap.hash, binary: snap.binary, untracked: snap.untracked,
-    large: snap.exists && !snap.binary && snap.content === null };
+  return {
+    exists: snap.exists, hash: snap.hash, binary: snap.binary, untracked: snap.untracked,
+    large: snap.exists && !snap.binary && snap.content === null
+  };
 }
 function snapshot(repo_root, path, untracked = false) {
   const absolute = resolvePath(repo_root, path);
@@ -248,24 +273,43 @@ function matches_folder(path, folder) {
   return path === normalized || path.startsWith(`${normalized}/`);
 }
 
+/**
+ * @cc [label:product] scope-git-absence
+ * reporoot returns null only when git answers that the path lies outside every work tree ("not a git repository",
+ * or "this operation must be run in a work tree" for a bare repository or a path inside a .git directory), or when
+ * the directory or the git binary is missing; any other git failure throws. capturebaseline also treats a
+ * repository without a first commit as no git and reports every other failure as `error` while keeping git mode.
+ */
 export function reporoot(cwd = ".") {
-  try { return git(cwd, ["rev-parse", "--show-toplevel"]).trim() || null; }
-  catch { return null; }
+  try {
+    return git(cwd, ["rev-parse", "--show-toplevel"]).trim() || null;
+  } catch (error) {
+    // LC_ALL=C in git() keeps these messages untranslated; a missing directory or git binary is ENOENT.
+    const outside = /^fatal: (?:not a git repository|this operation must be run in a work tree)/m.test(String(error?.stderr ?? ""));
+    if (outside || String(error?.code ?? "").toLowerCase() === "enoent") return null;
+    throw error;
+  }
 }
 
-// only a missing repository or commit means no git; any later failure keeps git mode and reports `error`.
 /** @returns {{ sha: string | null, dirty: Set<string>, snapshots: object, repo_root: string | null, error: string | null }} */
-export function capturebaseline(cwd = ".") {
+export function capturebaseline(cwd, request_id) {
   const none = { sha: null, dirty: new Set(), snapshots: {}, repo_root: null, error: null };
-  const repo_root = reporoot(cwd);
-  if (!repo_root) return none;
-  let sha;
-  try { sha = resolve_ref(repo_root, "HEAD"); } catch { return none; }
+  let repo_root = null;
+  let sha = null;
   try {
+    repo_root = reporoot(cwd);
+    if (!repo_root) return none;
+    try {
+      sha = git(repo_root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).trim();
+    } catch (error) {
+      // `--quiet` reports an unborn HEAD as exit status 1 with no message; every other failure exits 128.
+      if (error?.status === 1) return none;
+      throw error;
+    }
     const fields = git(repo_root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).split("\0");
     const dirty = new Set();
     const snapshots = {};
-    const store = blob_store(repo_root);
+    const store = blob_store(repo_root, request_id);
     const record = (path, untracked) => {
       const snap = snapshot(repo_root, path, untracked);
       if (snap.content !== null) put_blob(store, snap.hash, snap.content);
@@ -333,7 +377,8 @@ export function resolvescope(options) {
       new_mode: observed?.new_mode ?? null, binary: after.binary, submodule: observed?.submodule ?? false,
     });
     if (!after.exists || after.content === null) continue;
-    const before_content = before.exists && !before.binary ? get_blob(store ??= blob_store(repo_root), before.hash) : null;
+    const before_content = before.exists && !before.binary
+      ? get_blob(store ??= blob_store(repo_root, options.request_id), before.hash) : null;
     const additions = before_content !== null
       ? diffByLineSet(path, before_content, after.content) : contentToAdded(path, after.content);
     for (const [key, lines] of additions) added.set(key, lines);

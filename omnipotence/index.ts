@@ -1,11 +1,11 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename } from "node:path";
 import {
 	errormessage,
 	isterminal,
 	jsonvalueof,
 	objectrecord,
+	omnipotencedbpath,
 	parsejson,
 	stablejson,
 	stringfield,
@@ -53,12 +53,17 @@ interface resultparams {
 const stateentry = "nikos-agent-stack.omnipotence.state";
 const effectmessage = "nikos-agent-stack.omnipotence.effect";
 const maximumtimerdelay = 2_147_483_647;
-const initialleaseretrydelay = 25;
-const maximumleaseretrydelay = 1_000;
 
-export function nextsleepdelay(deadline: number, current = Date.now()): number {
-	return Math.min(maximumtimerdelay, Math.max(0, deadline - current));
+// re-arm delays after another engine's lease blocked an operation: 25 ms, doubling up to 1 s.
+function leaseretrydelays(): () => number {
+	let delay = 25;
+	return () => {
+		const current = delay;
+		delay = Math.min(1_000, delay * 2);
+		return current;
+	};
 }
+
 const resultparameters = {
 	type: "object",
 	additionalProperties: false,
@@ -103,19 +108,13 @@ function sessionid(context: extensioncontext): string {
 	return id;
 }
 
-// a raw newline is never significant inside valid json, so collapsing the
-// line breaks a wrapped terminal paste introduces can only rescue input, never change meaning.
-function commandjson(text: string, path: string): jsonvalue {
-	return parsejson(text.replace(/[\r\n]+/gu, " "), path);
-}
-
 function commandinput(args: string, command: string): { processid: string; input: jsonvalue } {
 	const text = args.trim();
 	const separator = text.search(/\s/u);
 	const processid = separator < 0 ? text : text.slice(0, separator);
 	if (!processid) throw new Error(`usage: /${command} <process-id> [json-input]`);
 	const json = separator < 0 ? "{}" : text.slice(separator).trim() || "{}";
-	return { processid, input: commandjson(json, "omnipotence input") };
+	return { processid, input: parsejson(json, "omnipotence input") };
 }
 
 // a real type guard, not an alias: `effects` lives only on the waiting arm of advanceresult,
@@ -155,10 +154,7 @@ function pendingmessage(rootrunid: string, effects: effectrecord[], profile: jso
 }
 
 export default function omnipotence(pi: ExtensionAPI): void {
-	const dbpath = resolve(
-		process.env.OMNIPOTENCE_DB ?? join(homedir(), ".omp", "nikos-agent-stack", "omnipotence.sqlite"),
-	);
-	const store = new orchestrationstore(dbpath);
+	const store = new orchestrationstore(omnipotencedbpath());
 	try {
 		initialize(pi, store);
 	} catch (error) {
@@ -202,17 +198,23 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 		return pending;
 	}
 
-	const appendstate = (result: advanceresult): void => {
-		if (closed || result.run.sessionid !== activesessionid) return;
+	const appendstate = (run: runrecord, status: runrecord["status"] | "waiting" = run.status): void => {
+		if (closed || run.sessionid !== activesessionid) return;
 		pi.appendEntry(stateentry, {
-			runid: result.run.id,
-			status: result.status,
-			runstatus: result.run.status,
+			runid: run.id,
+			status,
+			runstatus: run.status,
 		});
+	};
+	const appendsupersededstate = (result: advanceresult): void => {
+		if (waiting(result) && (result.run.status === "blocked" || isterminal(result.run.status))) {
+			appendstate(result.run);
+		}
 	};
 	const stale = (result: advanceresult): boolean =>
 		closed ||
 		result.run.sessionid !== activesessionid ||
+		(result.status === "waiting" && result.run.status !== "waiting_effect" && result.run.status !== "waiting_for_user") ||
 		(!isterminal(result.status) && isterminal(store.getrun(result.run.id)?.status));
 	// the one question every dispatch retry path asks: is this effect still worth acting on?
 	const effectstillpending = (rootrunid: string, effect: effectrecord): boolean => {
@@ -258,8 +260,8 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 			}
 		}
 		const deadline = Date.parse(until);
-		let retrydelay = initialleaseretrydelay;
-		const arm = (delay = nextsleepdelay(deadline)): void => {
+		const leaseretrydelay = leaseretrydelays();
+		const arm = (delay = Math.min(maximumtimerdelay, Math.max(0, deadline - Date.now()))): void => {
 			if (closed || ownersessionid !== activesessionid) return;
 			const timer = setTimeout(() => {
 				const current = sleeptimers.get(effect.id);
@@ -287,7 +289,6 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 					status: "ok",
 					value: null,
 				});
-				if (closed || result.run.sessionid !== activesessionid) return;
 				schedule(result);
 			} catch (error) {
 				if (closed || ownersessionid !== activesessionid) return;
@@ -299,8 +300,12 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 				if (message === `run ${rootrunid} is leased by another engine`) {
 					const current = store.geteffect(effect.runid, effect.id);
 					if (current?.fence !== effect.fence) return;
-					arm(retrydelay);
-					retrydelay = Math.min(maximumleaseretrydelay, retrydelay * 2);
+					arm(leaseretrydelay());
+					return;
+				}
+				// a lease release can fail after the post committed; a settled effect is logged, not blocked.
+				if (!effectstillpending(rootrunid, effect)) {
+					logbackground(error);
 					return;
 				}
 				const blocked = blockrun(rootrunid, message);
@@ -315,9 +320,12 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 	}
 
 	function schedule(result: advanceresult): boolean {
-		if (closed || result.run.sessionid !== activesessionid) return false;
-		if (result.status !== "waiting") {
-			appendstate(result);
+		if (!waiting(result)) {
+			appendstate(result.run, result.status);
+			return false;
+		}
+		if (stale(result)) {
+			appendsupersededstate(result);
 			return false;
 		}
 		let scheduled = false;
@@ -332,7 +340,7 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 			const blockdispatch = (reason: string): boolean => {
 				const run = blockrun(result.run.id, reason);
 				if (!run) return false;
-				appendstate({ status: "blocked", run, reason: run.blockedreason ?? reason });
+				appendstate(run);
 				return true;
 			};
 			const revertclaims = (): void => {
@@ -382,8 +390,7 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 				scheduled = true;
 			}
 		}
-		if (closed) return scheduled;
-		appendstate(result);
+		appendstate(result.run, result.status);
 		return scheduled;
 	}
 
@@ -394,7 +401,9 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 	): void => {
 		try {
 			context.ui?.setStatus?.("omnipotence", run ? `𓂀 ${runsentence(run, effects)}` : "𓂀");
-		} catch { }
+		} catch (error) {
+			logbackground(error);
+		}
 	};
 	const say = (context: extensioncontext, text: string): void => {
 		context.ui?.notify?.(text, "info");
@@ -441,20 +450,16 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 		handler: startcommand("omnipotence-forever", "forever"),
 	});
 	pi.registerCommand("factory", {
-		description: "start or continue the factory workflow for a project",
+		description: "start or continue the factory workflow: /factory <plan-file | project-folder> or /factory --idea <your idea>",
 		handler: (args: string, context: extensioncontext) => serialize(async () => {
 			await ensureloaded();
-			const { preview, fresh, target } = factoryflags(args);
-			const request = factoryrequestfor(context.cwd, target);
-			if (!request) {
-				say(context, "nothing to resume here and no plan file found. say what to build: /factory <your idea>");
-				return;
-			}
+			const { preview, fresh, idea, target } = factoryflags(args);
+			const request = factoryrequestfor(context.cwd, target, idea);
 			const existing = fresh ? null : store.getprojectrun(request.projectroot);
 			if (existing?.status === "blocked") {
 				say(
 					context,
-					`${runlabel(existing)} is stuck: ${existing.blockedreason ?? "blocked"}. run /factory --fresh to start a new run and retire it.`,
+					`${runlabel(existing)} is stuck: ${existing.blockedreason ?? "blocked"}. run /factory --fresh ${idea ? "--idea " : ""}${target} to start a new run and retire it.`,
 				);
 				showstatus(context, existing);
 				return;
@@ -492,7 +497,7 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 			const run = store.getsessionrun(sessionid(context));
 			if (!run) throw new Error("this session has no active omnipotence run");
 			const text = args.trim();
-			const result = await engine.resume(run.id, text ? commandjson(text, "resume input") : undefined);
+			const result = await engine.resume(run.id, text ? parsejson(text, "resume input") : undefined);
 			schedule(result);
 			if (!stale(result)) announce(context, result.run, waiting(result) ? result.effects : undefined);
 		}),
@@ -517,7 +522,7 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 			if (!run) throw new Error("this session has no active omnipotence run");
 			const reason = args.trim() || "halted by user";
 			const halted = await engine.halt(run.id, reason);
-			if (closed || halted.run.sessionid !== activesessionid) return;
+			if (stale(halted)) return;
 			pi.appendEntry(stateentry, { runid: halted.run.id, status: halted.run.status });
 			announce(context, halted.run);
 		}),
@@ -559,22 +564,17 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 		if (!run) return;
 		await ensureloaded();
 		const result = await engine.advance(run.id);
-		if (closed || result.run.sessionid !== activesessionid) return;
-		if (isterminal(result.status)) {
-			appendstate(result);
+		if (stale(result)) {
+			appendsupersededstate(result);
 			return;
 		}
-		if (result.status === "blocked") {
-			appendstate(result);
-			if (event.stop_hook_active) return;
-			return { decision: "block", reason: result.reason };
-		}
-		if (result.run.status === "waiting_for_user") {
-			appendstate(result);
+		if (!waiting(result) || result.run.status === "waiting_for_user") {
+			appendstate(result.run, result.status);
+			if (result.status === "blocked" && !event.stop_hook_active) {
+				return { decision: "block", reason: result.reason };
+			}
 			return;
 		}
-		// terminal and blocked already returned, so this only narrows the union for the reads below.
-		if (!waiting(result)) return;
 		const dispatching = result.effects.find(
 			(effect) =>
 				effect.status === "requested" &&
@@ -618,7 +618,7 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 		const generation = ++recoverygeneration;
 		const iscurrent = (): boolean =>
 			!closed && activesessionid === ownersessionid && recoverygeneration === generation;
-		let retrydelay = initialleaseretrydelay;
+		const leaseretrydelay = leaseretrydelays();
 		let unsafeatstart: Set<string> | undefined;
 		const attempt = (): Promise<void> => serialize(async () => {
 			if (!iscurrent()) return;
@@ -637,7 +637,11 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 			if (!iscurrent()) return;
 			try {
 				const result = await engine.advance(run.id);
-				if (!iscurrent() || result.run.sessionid !== activesessionid || result.status !== "waiting") return;
+				if (!iscurrent() || !waiting(result)) return;
+				if (stale(result)) {
+					appendsupersededstate(result);
+					return;
+				}
 				let unsafe = false;
 				for (const effect of result.effects) {
 					if (effect.status !== "requested") continue;
@@ -646,7 +650,7 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 						continue;
 					}
 					if (effect.kind === "breakpoint") continue;
-					// A competing recovery may have safely dispatched this work while we waited for its lease.
+					// only dispatch marks present when this recovery began can be left over from a crash.
 					if (!unsafeatstart.has(effect.id)) continue;
 					if (effect.dispatchingat !== null && effect.dispatchedat === null) {
 						unsafe = true;
@@ -691,10 +695,9 @@ function initialize(pi: ExtensionAPI, store: orchestrationstore): void {
 					if (recoverytimer !== timer || !iscurrent()) return;
 					recoverytimer = undefined;
 					void attempt().catch(logbackground);
-				}, retrydelay);
+				}, leaseretrydelay());
 				timer.unref();
 				recoverytimer = timer;
-				retrydelay = Math.min(maximumleaseretrydelay, retrydelay * 2);
 			}
 		});
 		return attempt();
