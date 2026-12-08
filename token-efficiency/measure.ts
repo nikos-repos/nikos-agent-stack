@@ -1,10 +1,18 @@
 // per-task token cost from omp's stats.db. a task is one user message in a main session; it owns
 // every main, subagent, and advisor request of that session tree until the next user message.
 // unless OMP_STATS_DB names another database, it first runs `omp stats -s` to sync session files into omp's stats.db.
+// the last block is a time-window score over each main session's jsonl file: a task takes the outcome of the last
+// gate-checker terminal journal entry (customType omp.gate-checker.journal, data.kind terminal) whose entry timestamp
+// falls in [its user message, the next user message), or `ungated` without one; entries outside [--since, --until)
+// are ignored. it prints count, share, and mean and median cost per outcome, then the gate pass rate over adjudicated
+// tasks: passed plus passed_with_warnings over those plus released_with_failures, or n/a when there are none.
+// an unreadable session file leaves its tasks ungated and is counted, so the score never silently drops tasks.
+// known limitation: a request still running when the user sends another message credits its outcome to the later task.
 //
 //   bun token-efficiency/measure.ts [--since 7d|YYYY-MM-DD] [--until YYYY-MM-DD] [--folder <session folder>]
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { getStatsDbPath } from "@oh-my-pi/pi-utils/dirs";
@@ -95,7 +103,7 @@ for (const row of userMessages)
   if (mainSessions.has(row.session_file))
     starts.set(row.session_file, [...(starts.get(row.session_file) ?? []), row.timestamp]);
 
-type Task = { cost: number; mainTurns: number };
+type Task = { cost: number; mainTurns: number; outcome: string };
 const tasks = new Map<string, Task>();
 const billing = new Map<string, number[]>(); // agent type -> [$in, $out, $cacheRead, $cacheWrite, tokIn, tokCacheRead, tokCacheWrite]
 let bigContextCost = 0;
@@ -123,10 +131,40 @@ for (const r of requests) {
   if (!root || !taskStarts) continue;
   const index = taskStarts.findLastIndex((ts) => ts <= r.timestamp);
   if (index < 0) continue;
-  const task = tasks.get(`${root}#${index}`) ?? { cost: 0, mainTurns: 0 };
+  const task = tasks.get(`${root}#${index}`) ?? { cost: 0, mainTurns: 0, outcome: "ungated" };
   task.cost += cost;
   if (r.agent_type === "main") task.mainTurns += 1;
   tasks.set(`${root}#${index}`, task);
+}
+
+// stats.db fills user_messages.timestamp from the same entry field, so journal and task-start times compare directly.
+const journalType = "omp.gate-checker.journal";
+type JournalEntry = {
+  customType?: string;
+  timestamp: string;
+  data?: { kind?: string; outcome?: string };
+};
+let unreadableFiles = 0;
+for (const [root, taskStarts] of starts) {
+  let entries: JournalEntry[];
+  try {
+    entries = readFileSync(root, "utf8")
+      .split("\n")
+      .filter((line) => line.includes(journalType))
+      .map((line) => JSON.parse(line) as JournalEntry);
+  } catch {
+    unreadableFiles += 1;
+    continue;
+  }
+  // the file is append-only, so the last matching entry of a task is its latest terminal decision.
+  for (const { customType, timestamp, data } of entries) {
+    const ts = Date.parse(timestamp);
+    if (customType !== journalType || data?.kind !== "terminal" || !data.outcome) continue;
+    if (ts < since || ts >= until) continue;
+    const index = taskStarts.findLastIndex((start) => start <= ts);
+    const task = index < 0 ? undefined : tasks.get(`${root}#${index}`);
+    if (task) task.outcome = data.outcome;
+  }
 }
 
 const sorted = (values: number[]) => [...values].sort((a, b) => a - b);
@@ -166,3 +204,21 @@ for (const t of tools)
   console.log(
     `${t.agent_type.padEnd(10)} ${t.tool_name.padEnd(20)} ${pct(t.sessions, sessionsBy.get(t.agent_type) ?? 1).padStart(9)} ${String(t.calls).padStart(7)} ${pct(t.errors, t.calls).padStart(7)}`,
   );
+
+const byOutcome = new Map<string, number[]>();
+for (const task of tasks.values())
+  byOutcome.set(task.outcome, [...(byOutcome.get(task.outcome) ?? []), task.cost]);
+console.log("outcome                  tasks   share     mean   median");
+for (const [outcome, values] of [...byOutcome].sort((x, y) => y[1].length - x[1].length)) {
+  const ordered = sorted(values);
+  console.log(
+    `${outcome.padEnd(22)} ${String(values.length).padStart(7)} ${pct(values.length, tasks.size).padStart(7)} ${usd(mean(ordered)).padStart(8)} ${usd(at(ordered, 0.5)).padStart(8)}`,
+  );
+}
+const count = (outcome: string) => byOutcome.get(outcome)?.length ?? 0;
+const passed = count("passed") + count("passed_with_warnings");
+const adjudicated = passed + count("released_with_failures");
+console.log(
+  `gate pass rate ${adjudicated ? `${passed}/${adjudicated} (${pct(passed, adjudicated)})` : "n/a"}`,
+);
+console.log(`unreadable session files ${unreadableFiles}`);
