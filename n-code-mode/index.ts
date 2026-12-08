@@ -2,7 +2,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import type { ExtensionAPI, ReadToolResultEvent } from "@oh-my-pi/pi-coding-agent";
-import { admit, contractRoot, formatFailure, formatResult, runCommand } from "./ncm.ts";
+import {
+  admit,
+  type ContractUse,
+  contractUse,
+  formatFailure,
+  formatResult,
+  runCommand,
+} from "./ncm.ts";
 
 const doctrine = readFileSync(new URL("./doctrine.md", import.meta.url), "utf8").trimEnd();
 const standards = doctrine.split("\n## Contracts")[0].trimEnd();
@@ -57,8 +64,9 @@ function readPaths({ input, details }: ReadToolResultEvent, cwd: string): string
 }
 
 type Session = {
-  /** the git root when the session's repository uses contracts; looked up on first need. */
-  root?: Promise<string | undefined>;
+  /** the session repository's root and whether it uses contracts; looked up on first need, and set
+   * when an edit opts the repository in. */
+  repository?: Promise<ContractUse | undefined>;
   /** real path -> its contract listing while pending or once shown; resolves to whether it showed. */
   listings: Map<string, Promise<boolean>>;
 };
@@ -79,13 +87,15 @@ export default function nCodeMode(pi: ExtensionAPI): void {
 
   // @cc [label:product] scoped-doctrine
   // append the Coding Standards section on every agent start, and the Contracts section too when the
-  // session's repository uses contracts. a repository opts in by holding one contract; others get no
-  // contract convention. the decision holds until the session starts, switches, or branches, so the
-  // appended text stays byte-identical across turns and the prompt cache keeps it.
+  // session's repository uses contracts (contract-use); others get no contract convention. the
+  // decision is made once per session, and again when an edit or write adds a contract to a file of
+  // that repository after it was decided to use none. the appended text therefore changes at most
+  // once, when the repository opts in, and stays byte-identical across the other turns, so the prompt
+  // cache keeps it.
   pi.on("before_agent_start", async ({ systemPrompt }, context) => ({
     systemPrompt: [
       ...systemPrompt,
-      (await (session.root ??= contractRoot(context.cwd))) ? doctrine : standards,
+      (await (session.repository ??= contractUse(context.cwd)))?.uses ? doctrine : standards,
     ],
   }));
 
@@ -122,7 +132,8 @@ export default function nCodeMode(pi: ExtensionAPI): void {
   // listing for it is pending or was shown. readRoot is set for a read: the session's repository
   // root, outside which the listing fails before reading a file; a read stays silent on failure. an
   // edit waits for a pending listing and lists again unless it showed, since the edit may have added
-  // the first contract or the listing may have failed; it reports failure.
+  // the first contract or the listing may have failed; it reports a failure unless the file is in no
+  // git repository.
   async function surface(state: Session, file: string, name: string, readRoot?: string) {
     const edit = readRoot === undefined;
     for (let pending = state.listings.get(file); pending; pending = state.listings.get(file))
@@ -134,7 +145,7 @@ export default function nCodeMode(pi: ExtensionAPI): void {
       [file],
       (result) => {
         if (result.kind === "error") {
-          if (edit)
+          if (edit && !result.outsideGit)
             notice = `ncm could not list contracts for ${name}${reasonSuffix(formatFailure(result))}`;
         } else if (result.kind === "list" && result.contracts.length) {
           const lines: string[] = [];
@@ -167,18 +178,20 @@ export default function nCodeMode(pi: ExtensionAPI): void {
   // this session showed them already. a listing that found none or failed does not count as shown,
   // so an edit that adds a file's first contract shows it. each factory owns its notices, including
   // in-process subagents. append nothing when there are no findings or new contracts, unless the scan
-  // or listing failed. include the reason for either failure when the CLI provides one.
+  // or listing failed; a scan or listing that finds the file in no git work tree appends nothing,
+  // since nothing can be checked there. include the reason for a failure when the CLI provides one.
   pi.on("tool_result", async (event, context) => {
     if (event.isError) return;
     const state = session;
     const notices: string[] = [];
     if (event.toolName === "read") {
-      const root = await (state.root ??= contractRoot(context.cwd));
-      if (root)
+      const repository = await (state.repository ??= contractUse(context.cwd));
+      if (repository?.uses)
         for (const path of readPaths(event as ReadToolResultEvent, context.cwd)) {
           const file = resolve(context.cwd, path);
           const real = await canonicalFile(file);
-          const notice = real && (await surface(state, real, relative(context.cwd, file), root));
+          const name = relative(context.cwd, file);
+          const notice = real && (await surface(state, real, name, repository.root));
           if (notice) notices.push(notice);
         }
     } else if (event.toolName === "edit" || event.toolName === "write") {
@@ -203,14 +216,22 @@ export default function nCodeMode(pi: ExtensionAPI): void {
         const real = await canonicalFile(file);
         if (!real) continue;
         const name = relative(context.cwd, file) || ".";
+        let declaredIn: string | undefined;
         const status = await runCommand("check", [real], (result) => {
           if (result.kind === "error") {
-            notices.push(`ncm could not scan ${name}${reasonSuffix(formatFailure(result))}`);
+            if (!result.outsideGit)
+              notices.push(`ncm could not scan ${name}${reasonSuffix(formatFailure(result))}`);
           } else {
             formatResult(result, (text) => findings.push(text), false);
+            if (result.kind === "check" && result.scan.contracts.length) declaredIn = result.root;
           }
         });
         if (status === "error") continue;
+        if (declaredIn) {
+          const repository = await (state.repository ??= contractUse(context.cwd));
+          if (repository?.root === declaredIn && !repository.uses)
+            state.repository = Promise.resolve({ root: declaredIn, uses: true });
+        }
         const notice = await surface(state, real, name);
         if (notice) notices.push(notice);
       }
