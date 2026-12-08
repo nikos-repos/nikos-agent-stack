@@ -46,7 +46,7 @@ const holder = {
   waitMs: 0,
 };
 
-const usage = "usage: gate-cli.js <audit|cutover|stats|lease|replay> [options]\n";
+const usage = "usage: gate-checker <audit|cutover|stats|lease|replay> [options]\n";
 describe.each([
   [[], 0, "stdout", "stderr", usage],
   [["bogus"], 2, "stdout", "stderr", usage],

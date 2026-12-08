@@ -334,7 +334,7 @@ export const runGateCli: RunGateCli = async (argv, modules, io) => {
   if (command === "stats") return stats(args, modules, io);
   if (command === "lease") return lease(rest[0], args, modules, io);
   if (command === "replay") return replayCommand(rest, args, modules, io);
-  io.out("usage: gate-cli.js <audit|cutover|stats|lease|replay> [options]");
+  io.out("usage: gate-checker <audit|cutover|stats|lease|replay> [options]");
   io.out("  audit   [--kind uncommitted|request|base|commit] [--base <ref>]");
   io.out("          [--commit <ref>] [--folder <path>] [--cwd <dir>] [--json]");
   io.out("  cutover [--base <ref>] [--cwd <dir>] [--markers <file>]");

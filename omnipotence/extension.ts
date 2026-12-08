@@ -156,7 +156,7 @@ function registerFactory(
         if (existing?.status === "blocked") {
           host.say(
             context,
-            `${statusLine.runLabel(existing)} is stuck: ${existing.blockedreason ?? "blocked"}. run /factory --fresh ${idea ? "--idea " : ""}${target} to start a new run and retire it.`,
+            `${statusLine.runLabel(existing)} is stuck: ${existing.blockedreason ?? "blocked"}. run /factory --fresh ${idea ? "--idea " : ""}${target} to start a new run; the stuck run stays as it is.`,
           );
           host.showStatus(context, existing);
           return;
