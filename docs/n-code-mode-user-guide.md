@@ -8,8 +8,8 @@ it ships six parts:
 
 | part | file | what it does |
 | --- | --- | --- |
-| OMP extension | `n-code-mode/index.ts` | appends the whole doctrine at `before_agent_start`, registers a read-only `ncm` tool, and appends findings plus governing contracts to successful edit/write results |
-| doctrine | `n-code-mode/doctrine.md` | the Lazy Ladder and the Contracts rules; OMP injects it, Claude Code wires it manually |
+| OMP extension | `n-code-mode/index.ts` | appends the whole doctrine at `before_agent_start`, registers a read-only `ncm` tool, and appends findings to successful edit/write results, plus the file's governing contracts once per session |
+| doctrine | `n-code-mode/doctrine.md` | the coding standards and the contract rules; OMP injects it, Claude Code wires it manually |
 | checker | `n-code-mode/ncm.ts` | `ncm check` validates `@cc` blocks; `ncm list` shows governing contracts; `ncm ledger` lists ceilings |
 | Claude Code hooks | `n-code-mode/hooks/hooks.json`, `turn-start.ts`, and `stop.ts` | record the turn's starting commit and block a stop when changed files contain contract findings |
 | review skill | `n-code-mode/skills/review/SKILL.md` | separate Claude Code pass over a diff or path: deletions, contract violations, contracts to kill, and the ledger |
