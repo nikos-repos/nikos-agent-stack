@@ -1,20 +1,92 @@
 import { existsSync, readFileSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { admit, formatFailure, formatResult, runCommand } from "./ncm.ts";
+import type { ExtensionAPI, ReadToolResultEvent } from "@oh-my-pi/pi-coding-agent";
+import { admit, contractRoot, formatFailure, formatResult, runCommand } from "./ncm.ts";
 
 const doctrine = readFileSync(new URL("./doctrine.md", import.meta.url), "utf8").trimEnd();
+const standards = doctrine.split("\n## Contracts")[0].trimEnd();
+const uri = /^[a-z][a-z\d+.-]*:\/\//i;
 
 function reasonSuffix(text: string): string {
   const reason = text.trim().replace(/[\r\n]+/g, " ");
   return reason ? `: ${reason}` : "";
 }
 
-/** install contract tooling and session-scoped edit notices on the host. */
+/** the real path of the regular file at path, or undefined when there is none. */
+async function canonicalFile(path: string): Promise<string | undefined> {
+  try {
+    const real = await realpath(path);
+    return (await stat(real)).isFile() ? real : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** the local paths a successful read returned, from the host's result metadata: one, or one per
+ * member a delimited multi-path read returned. URL, internal-URI, and directory results name none,
+ * and so does a single-target URI request, even one the host resolved to a file (`file://`).
+ * without metadata, the request path with trailing OMP selectors (`:50-80`, `:raw`, ...) stripped
+ * until it names an existing path. */
+function readPaths({ input, details }: ReadToolResultEvent, cwd: string): string[] {
+  const links = details?.displayReadTargetLinks;
+  if (links)
+    return links.filter(
+      (link, index): link is string =>
+        link !== null && !uri.test(details?.displayReadTargets?.[index] ?? ""),
+    );
+  const requested = input.path;
+  const source = details?.meta?.source;
+  if (
+    typeof requested !== "string" ||
+    uri.test(requested) ||
+    details?.isDirectory ||
+    details?.kind === "url" ||
+    (source && source.type !== "path")
+  )
+    return [];
+  const resolved = details?.resolvedPath ?? source?.value;
+  if (resolved) return [resolved];
+  let path = requested;
+  while (!existsSync(resolve(cwd, path))) {
+    const colon = path.lastIndexOf(":");
+    if (colon <= path.lastIndexOf("/")) return [];
+    path = path.slice(0, colon);
+  }
+  return [path];
+}
+
+type Session = {
+  /** the git root when the session's repository uses contracts; looked up on first need. */
+  root?: Promise<string | undefined>;
+  /** real path -> its contract listing while pending or once shown; resolves to whether it showed. */
+  listings: Map<string, Promise<boolean>>;
+};
+
+/** install contract tooling and session-scoped read and edit notices on the host. */
 export default function nCodeMode(pi: ExtensionAPI): void {
-  const surfaced = new Set<string>();
-  pi.on("before_agent_start", ({ systemPrompt }) => ({
-    systemPrompt: [...systemPrompt, doctrine],
+  // @cc [label:product] session-state
+  // session start, switch, and branch replace the session state whole. a handler captures it before
+  // its first await, so one still running from the previous session cannot write into the new one.
+  let session: Session;
+  const reset = () => {
+    session = { listings: new Map() };
+  };
+  reset();
+  pi.on("session_start", reset);
+  pi.on("session_switch", reset);
+  pi.on("session_branch", reset);
+
+  // @cc [label:product] scoped-doctrine
+  // append the Coding Standards section on every agent start, and the Contracts section too when the
+  // session's repository uses contracts. a repository opts in by holding one contract; others get no
+  // contract convention. the decision holds until the session starts, switches, or branches, so the
+  // appended text stays byte-identical across turns and the prompt cache keeps it.
+  pi.on("before_agent_start", async ({ systemPrompt }, context) => ({
+    systemPrompt: [
+      ...systemPrompt,
+      (await (session.root ??= contractRoot(context.cwd))) ? doctrine : standards,
+    ],
   }));
 
   pi.registerTool({
@@ -46,64 +118,104 @@ export default function nCodeMode(pi: ExtensionAPI): void {
     },
   });
 
-  const reset = () => surfaced.clear();
-  pi.on("session_start", reset);
-  pi.on("session_switch", reset);
-  pi.on("session_branch", reset);
-
-  // @cc [label:product] edit-notice
-  // after a successful edit or write, append ncm findings and, once per session per file,
-  // its governing contracts. each factory owns its notices, including in-process subagents.
-  // append nothing when there are no findings or new contracts, unless the scan or listing failed.
-  // include the reason for either failure when the CLI provides one.
-  pi.on("tool_result", async (event, context) => {
-    if (event.isError || (event.toolName !== "edit" && event.toolName !== "write")) return;
-    const details =
-      event.toolName === "edit"
-        ? (event.details as
-            | { path?: string; perFileResults?: Array<{ path: string; isError?: boolean }> }
-            | undefined)
-        : undefined;
-    const files = new Set<string>();
-    if (event.toolName === "edit" && details?.perFileResults?.length) {
-      for (const item of details.perFileResults) {
-        if (!item.isError && item.path) files.add(resolve(context.cwd, item.path));
-      }
-    } else {
-      const path =
-        event.toolName === "write" ? event.input.path : (details?.path ?? event.input.path);
-      if (typeof path === "string" && path) files.add(resolve(context.cwd, path));
-    }
-    const findings: string[] = [];
-    const notices: string[] = [];
-    for (const file of files) {
-      if (!existsSync(file)) continue;
-      const status = await runCommand("check", [file], (result) => {
+  // the notice showing the governing contracts of file, a real path, under name, or undefined when a
+  // listing for it is pending or was shown. readRoot is set for a read: the session's repository
+  // root, outside which the listing fails before reading a file; a read stays silent on failure. an
+  // edit waits for a pending listing and lists again unless it showed, since the edit may have added
+  // the first contract or the listing may have failed; it reports failure.
+  async function surface(state: Session, file: string, name: string, readRoot?: string) {
+    const edit = readRoot === undefined;
+    for (let pending = state.listings.get(file); pending; pending = state.listings.get(file))
+      if (!edit || (await pending)) return undefined;
+    let notice: string | undefined;
+    let shown = false;
+    const listing = runCommand(
+      "list",
+      [file],
+      (result) => {
         if (result.kind === "error") {
-          notices.push(
-            `ncm could not scan ${relative(context.cwd, file) || "."}${reasonSuffix(formatFailure(result))}`,
-          );
-        } else {
-          formatResult(result, (text) => findings.push(text), false);
-        }
-      });
-      if (status === "error" || surfaced.has(file)) continue;
-      const listStatus = await runCommand("list", [file], (result) => {
-        if (result.kind === "error") {
-          notices.push(
-            `ncm could not list contracts for ${relative(context.cwd, file) || "."}${reasonSuffix(formatFailure(result))}`,
-          );
+          if (edit)
+            notice = `ncm could not list contracts for ${name}${reasonSuffix(formatFailure(result))}`;
         } else if (result.kind === "list" && result.contracts.length) {
           const lines: string[] = [];
           formatResult(result, (text) => lines.push(text), false);
-          notices.push(
-            `contracts that govern ${relative(context.cwd, file) || "."}:\n${lines.join("\n")}`,
-          );
+          notice = `contracts that govern ${name}:\n${lines.join("\n")}`;
+          shown = true;
         }
-      });
-      if (listStatus === "ok") surfaced.add(file);
+      },
+      undefined,
+      readRoot,
+    ).then(() => {
+      if (!shown) state.listings.delete(file);
+      return shown;
+    });
+    state.listings.set(file, listing);
+    await listing;
+    return notice;
+  }
+
+  // @cc [label:product] read-notice
+  // after a successful read, when the session's repository uses contracts, append the governing
+  // contracts of each regular file the read returned that git places in that repository, not in a
+  // repository nested in it; no file of another repository is opened. the files come from the host's
+  // result metadata, else from the request path without its OMP selectors; URLs, internal URIs, and
+  // directories name none. a file shows its contracts once per session, keyed by its real path,
+  // whichever read or edit lists them first.
+  // append nothing on failure: a read changes nothing, so a failed listing is noise.
+  // @cc [label:product] edit-notice
+  // after a successful edit or write, append ncm findings and the file's governing contracts unless
+  // this session showed them already. a listing that found none or failed does not count as shown,
+  // so an edit that adds a file's first contract shows it. each factory owns its notices, including
+  // in-process subagents. append nothing when there are no findings or new contracts, unless the scan
+  // or listing failed. include the reason for either failure when the CLI provides one.
+  pi.on("tool_result", async (event, context) => {
+    if (event.isError) return;
+    const state = session;
+    const notices: string[] = [];
+    if (event.toolName === "read") {
+      const root = await (state.root ??= contractRoot(context.cwd));
+      if (root)
+        for (const path of readPaths(event as ReadToolResultEvent, context.cwd)) {
+          const file = resolve(context.cwd, path);
+          const real = await canonicalFile(file);
+          const notice = real && (await surface(state, real, relative(context.cwd, file), root));
+          if (notice) notices.push(notice);
+        }
+    } else if (event.toolName === "edit" || event.toolName === "write") {
+      const details =
+        event.toolName === "edit"
+          ? (event.details as
+              | { path?: string; perFileResults?: Array<{ path: string; isError?: boolean }> }
+              | undefined)
+          : undefined;
+      const files = new Set<string>();
+      if (event.toolName === "edit" && details?.perFileResults?.length) {
+        for (const item of details.perFileResults) {
+          if (!item.isError && item.path) files.add(resolve(context.cwd, item.path));
+        }
+      } else {
+        const path =
+          event.toolName === "write" ? event.input.path : (details?.path ?? event.input.path);
+        if (typeof path === "string" && path) files.add(resolve(context.cwd, path));
+      }
+      const findings: string[] = [];
+      for (const file of files) {
+        const real = await canonicalFile(file);
+        if (!real) continue;
+        const name = relative(context.cwd, file) || ".";
+        const status = await runCommand("check", [real], (result) => {
+          if (result.kind === "error") {
+            notices.push(`ncm could not scan ${name}${reasonSuffix(formatFailure(result))}`);
+          } else {
+            formatResult(result, (text) => findings.push(text), false);
+          }
+        });
+        if (status === "error") continue;
+        const notice = await surface(state, real, name);
+        if (notice) notices.push(notice);
+      }
+      if (findings.length) notices.unshift(`findings:\n${findings.join("\n")}`);
     }
-    if (findings.length) notices.unshift(`findings:\n${findings.join("\n")}`);
     if (!notices.length) return;
     return {
       content: [...event.content, { type: "text", text: `\n[n-code-mode]\n${notices.join("\n")}` }],

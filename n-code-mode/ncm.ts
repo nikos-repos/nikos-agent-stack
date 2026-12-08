@@ -257,6 +257,32 @@ async function candidates(root: string, pathspec: string, signal?: AbortSignal):
 }
 
 // markdown is documentation: examples in it are not declarations.
+function isMarkdown(file: string): boolean {
+  const extension = extname(file).toLowerCase();
+  return extension === ".md" || extension === ".markdown";
+}
+
+// @cc [label:product] contract-root
+// resolves to the git root of cwd when that repository tracks a CONTRACTS file, even an empty one,
+// or a non-markdown file that declares a contract as the checker parses it; else to undefined. git
+// only narrows the candidates to text files that mention @cc; parsing stops at the first contract.
+// it never rejects: a cwd outside git and any failure resolve to undefined.
+export async function contractRoot(cwd: string): Promise<string | undefined> {
+  try {
+    const root = (await git(["rev-parse", "--show-toplevel"], cwd)).trim();
+    if (await git(["ls-files", "-z", "--", ":(glob)**/CONTRACTS"], root)) return root;
+    const files = await git(["grep", "-l", "-z", "-I", "-F", "-e", "@cc"], root);
+    for (const file of files.split("\0")) {
+      if (!file || isMarkdown(file)) continue;
+      if (parseFile(file, await readFile(resolve(root, file), "utf8")).contracts.length)
+        return root;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 // @cc [label:product] repo-relative-paths
 // every finding and contract path is relative to the repository root, whatever path was passed.
 // @cc [label:product] sorted-findings
@@ -276,8 +302,7 @@ async function scanPath(root: string, pathspec: string, signal?: AbortSignal): P
   const result: ScanResult = { contracts: [], findings: [], files: 0 };
   const scoped = new Map<string, Contract[]>();
   for (const file of await candidates(root, `:(literal)${pathspec}`, signal)) {
-    const extension = extname(file).toLowerCase();
-    if (extension === ".md" || extension === ".markdown") continue;
+    if (isMarkdown(file)) continue;
     const parsed = parseFile(
       file,
       await readFile(resolve(root, file), { encoding: "utf8", signal }),
@@ -321,10 +346,15 @@ async function scanPath(root: string, pathspec: string, signal?: AbortSignal): P
 // for a file, list every CONTRACTS file from the repository root through its directory,
 // then its own blocks (except markdown); a CONTRACTS path counts once. for a directory,
 // list only CONTRACTS files through that directory. do not follow calls. every path must
-// sit in one repository, so each printed location names one file.
-async function list(targets: readonly string[], signal?: AbortSignal): Promise<Contract[]> {
+// sit in one repository, so each printed location names one file. a caller that names the
+// repository root gets a failure for a path in any other repository before a file is read.
+async function list(
+  targets: readonly string[],
+  signal?: AbortSignal,
+  within?: string,
+): Promise<Contract[]> {
   const byLocation = new Map<string, Contract>();
-  let shared: string | undefined;
+  let shared = within;
   for (const target of targets) {
     const { start, root, isDirectory } = await repository(target, signal);
     shared ??= root;
@@ -345,8 +375,7 @@ async function list(targets: readonly string[], signal?: AbortSignal): Promise<C
       }
     }
     if (!isDirectory && basename(start) !== "CONTRACTS") {
-      const extension = extname(start).toLowerCase();
-      if (extension === ".md" || extension === ".markdown") continue;
+      if (isMarkdown(start)) continue;
       for (const item of parseFile(
         relative(root, start),
         await readFile(start, { encoding: "utf8", signal }),
@@ -376,17 +405,19 @@ export type CommandResult =
   | { kind: "list"; contracts: Contract[]; pathCount: number }
   | CommandFailure;
 
-/** Emit one result per scan target in order, or one result for a list. Scan errors take precedence over check findings. */
+/** Emit one result per scan target in order, or one result for a list. Scan errors take precedence
+ * over check findings. a list given within, a repository root, fails for a path outside it. */
 export async function runCommand(
   command: command,
   paths: readonly string[],
   emit: (result: CommandResult) => void,
   signal?: AbortSignal,
+  within?: string,
 ): Promise<CommandStatus> {
   signal?.throwIfAborted();
   if (command === "list") {
     try {
-      emit({ kind: "list", contracts: await list(paths, signal), pathCount: paths.length });
+      emit({ kind: "list", contracts: await list(paths, signal, within), pathCount: paths.length });
       return "ok";
     } catch (cause) {
       signal?.throwIfAborted();
