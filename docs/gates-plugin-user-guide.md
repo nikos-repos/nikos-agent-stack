@@ -523,7 +523,7 @@ source: [commit routing implementation](../gate-checker/extension.ts), [raw comm
 
 ## subagent contract
 
-while gates are enabled, the extension adds instructions to each child agent's system prompt requiring a changed-file manifest and truthful test and modification claims.
+while gates are enabled, the extension adds instructions to each child agent's system prompt asking for a changed-file manifest, which the gate checks against the diff, and naming the optional `record_frustration` log. the instructions do not restate the rules on forbidden markers, test claims, or raw commits: those checks give their own specific feedback when one fires.
 
 ### prose report form
 

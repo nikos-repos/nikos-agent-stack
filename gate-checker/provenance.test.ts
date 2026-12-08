@@ -87,11 +87,10 @@ test("distinguishes a missing manifest from an explicitly read-only subagent rep
 
 test("preserves the child system prompt instructions byte for byte", () => {
   expect(provenance.childInstructions).toBe(
-    "[GATE CHECKER] your report MUST end with this exact block, listing every file you changed, one path per line:\n" +
+    "[GATE CHECKER] the gate checks the paths your report lists against the real diff. end your report with this block, listing exactly the files you changed, one path per line:\n" +
       "<changed-files>\npath/to/file.ts\n</changed-files>\n" +
-      "If you changed no files, emit the block empty — that is a valid answer. The listed paths are checked against the real diff, so list exactly what you changed: no more, no less.\n" +
-      "If your output is JSON, put the same list in a changed/changedFiles/changed_files/manifest field instead — an empty array is the valid answer for a read-only task.\n\n" +
-      "Also: (1) do not leave forbidden markers (T\u004fDO: implement, F\u0049XME:, N\u006ftImplementedError, unfinished comments) in lines you add; (2) do not claim test results you did not produce — the bash log is checked; (3) if you commit, use the git-commit skill script, not raw git commit.\n\n" +
-      '(4) optional: log friction by writing JSON args (your assigned id, goal, complaint, type, severity, evidence) to `xd://record_frustration` — papercuts count even when nothing failed: confusing docs, dead ends, awkward tool output. use type "none" only when the whole session was friction-free; it requires complaint "none" and severity "low".\n',
+      "if your output is JSON, put the same list in a changed/changedFiles/changed_files/manifest field instead.\n" +
+      "if you changed no files, leave the block or the array empty; that is the valid answer for a read-only task.\n\n" +
+      "optional: when the task or environment gets in your way (confusing docs, dead ends, awkward tool output, a tool that fails without an error), report it with the `record_frustration` tool. papercuts count even when nothing failed.\n",
   );
 });

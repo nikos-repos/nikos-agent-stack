@@ -10,19 +10,21 @@ const manifestJsonKeys = ["changed", "changedFiles", "changed_files", "manifest"
  * Every sub agent's system prompt carries these instructions while the gate is enabled, whatever its task.
  * The contract rides the child's system prompt, not the parent's task arguments: a rewritten argument
  * persists in parent history, the model copies it into later spawns, and it compounds.
+ * Apart from the optional friction line, the text carries only the manifest format, because the child needs
+ * it before it returns: the manifest check runs at the parent's stop, after the child is gone. Forbidden
+ * markers, unverified test claims, and raw commits are left out: their checks give specific feedback when
+ * the problem happens, so restating them here would cost every child's context for nothing.
  * until: omp can send instructions to child agents only.
  */
 const childInstructions = [
-  "[GATE CHECKER] your report MUST end with this exact block, listing every file you changed, one path per line:",
+  "[GATE CHECKER] the gate checks the paths your report lists against the real diff. end your report with this block, listing exactly the files you changed, one path per line:",
   manifestOpen,
   "path/to/file.ts",
   manifestClose,
-  "If you changed no files, emit the block empty — that is a valid answer. The listed paths are checked against the real diff, so list exactly what you changed: no more, no less.",
-  `If your output is JSON, put the same list in a ${manifestJsonKeys.join("/")} field instead — an empty array is the valid answer for a read-only task.`,
+  `if your output is JSON, put the same list in a ${manifestJsonKeys.join("/")} field instead.`,
+  "if you changed no files, leave the block or the array empty; that is the valid answer for a read-only task.",
   "",
-  `Also: (1) do not leave forbidden markers (${"TO" + "DO"}: implement, ${"FIX" + "ME"}:, ${"Not" + "ImplementedError"}, unfinished comments) in lines you add; (2) do not claim test results you did not produce — the bash log is checked; (3) if you commit, use the git-commit skill script, not raw git commit.`,
-  "",
-  '(4) optional: log friction by writing JSON args (your assigned id, goal, complaint, type, severity, evidence) to `xd://record_frustration` — papercuts count even when nothing failed: confusing docs, dead ends, awkward tool output. use type "none" only when the whole session was friction-free; it requires complaint "none" and severity "low".',
+  "optional: when the task or environment gets in your way (confusing docs, dead ends, awkward tool output, a tool that fails without an error), report it with the `record_frustration` tool. papercuts count even when nothing failed.",
   "",
 ].join("\n");
 
