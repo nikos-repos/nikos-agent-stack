@@ -6,6 +6,9 @@
 // falls in [its user message, the next user message), or `ungated` without one; entries outside [--since, --until)
 // are ignored. it prints count, share, and mean and median cost per outcome, then the gate pass rate over adjudicated
 // tasks: passed plus passed_with_warnings over those plus released_with_failures, or n/a when there are none.
+// the verify pass rate uses the same window over the gate's verify runs (data.kind verify with outcome passed or
+// failed; interrogation entries share the kind but run nothing): tasks whose last run passed over tasks with a run,
+// or n/a when there are none. it shows whether the work was green even while every gated task passes the gate.
 // an unreadable session file leaves its tasks ungated and is counted, so the score never silently drops tasks.
 // known limitation: a request still running when the user sends another message credits its outcome to the later task.
 //
@@ -103,7 +106,7 @@ for (const row of userMessages)
   if (mainSessions.has(row.session_file))
     starts.set(row.session_file, [...(starts.get(row.session_file) ?? []), row.timestamp]);
 
-type Task = { cost: number; mainTurns: number; outcome: string };
+type Task = { cost: number; mainTurns: number; outcome: string; verifyPassed?: boolean };
 const tasks = new Map<string, Task>();
 const billing = new Map<string, number[]>(); // agent type -> [$in, $out, $cacheRead, $cacheWrite, tokIn, tokCacheRead, tokCacheWrite]
 let bigContextCost = 0;
@@ -156,14 +159,17 @@ for (const [root, taskStarts] of starts) {
     unreadableFiles += 1;
     continue;
   }
-  // the file is append-only, so the last matching entry of a task is its latest terminal decision.
+  // the file is append-only, so a task's last matching entry is its latest decision or verify run.
   for (const { customType, timestamp, data } of entries) {
     const ts = Date.parse(timestamp);
-    if (customType !== journalType || data?.kind !== "terminal" || !data.outcome) continue;
-    if (ts < since || ts >= until) continue;
+    if (customType !== journalType || !data?.outcome || ts < since || ts >= until) continue;
+    const run = data.kind === "verify" && (data.outcome === "passed" || data.outcome === "failed");
+    if (data.kind !== "terminal" && !run) continue;
     const index = taskStarts.findLastIndex((start) => start <= ts);
     const task = index < 0 ? undefined : tasks.get(`${root}#${index}`);
-    if (task) task.outcome = data.outcome;
+    if (!task) continue;
+    if (run) task.verifyPassed = data.outcome === "passed";
+    else task.outcome = data.outcome;
   }
 }
 
@@ -220,5 +226,10 @@ const passed = count("passed") + count("passed_with_warnings");
 const adjudicated = passed + count("released_with_failures");
 console.log(
   `gate pass rate ${adjudicated ? `${passed}/${adjudicated} (${pct(passed, adjudicated)})` : "n/a"}`,
+);
+const verified = [...tasks.values()].filter((task) => task.verifyPassed !== undefined);
+const verifyPassed = verified.filter((task) => task.verifyPassed).length;
+console.log(
+  `verify pass rate ${verified.length ? `${verifyPassed}/${verified.length} (${pct(verifyPassed, verified.length)})` : "n/a"}`,
 );
 console.log(`unreadable session files ${unreadableFiles}`);
