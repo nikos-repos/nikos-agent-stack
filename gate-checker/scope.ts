@@ -607,22 +607,55 @@ function existingDirectory(path: string): string | null {
     return null;
   }
 }
-/** hashes the current content of every path changed since the baseline, so committing the work keeps the key. */
+/**
+ * the mode `git add` would record for a path git does not track yet: a symlink, or a file whose executable bit
+ * counts only while git trusts it (core.fileMode); "absent" when the path is gone.
+ */
+function untrackedMode(path: string, executableBit: boolean): string {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return "absent";
+  if (stat.isSymbolicLink()) return "120000";
+  return executableBit && stat.mode & 0o100 ? "100755" : "100644";
+}
+/**
+ * hashes the current content and the git-recorded mode of every path changed since the baseline, so committing
+ * the work keeps the key and a verifier that only chmods a file still changes it, where git tracks that. A symlink
+ * counts by its link text, as git records it, never by what it points to.
+ */
 function treeKey(cwd: string, baselineSha: string): string {
   const list = (args: string[]): string[] =>
     git(cwd, args, { timeoutMs: 5_000 }).split("\0").filter(Boolean);
-  const changed = list(["diff", "--name-only", "-z", baselineSha]);
+  // --raw gives each changed path's work-tree mode as git sees it, which honours core.fileMode.
+  const raw = list(["diff", "--raw", "--no-renames", "-z", baselineSha]);
+  const modeOf = new Map<string, string>();
+  for (let index = 0; index + 1 < raw.length; index += 2)
+    modeOf.set(raw[index + 1], raw[index].split(" ")[1]);
   const untracked = list(["ls-files", "-o", "--exclude-standard", "-z"]);
-  const paths = [...new Set([...changed, ...untracked])].sort();
-  const files = paths.filter((path) =>
-    statSync(resolve(cwd, path), { throwIfNoEntry: false })?.isFile(),
-  );
+  if (untracked.length) {
+    const fileMode = git(cwd, ["config", "--type=bool", "--default=true", "core.fileMode"]);
+    for (const path of untracked)
+      modeOf.set(path, untrackedMode(resolve(cwd, path), fileMode.trim() === "true"));
+  }
+  const paths = [...modeOf.keys()].sort();
+  const hashOf = new Map<string, string>();
+  const files: string[] = [];
+  for (const path of paths) {
+    // a path git reports deleted (mode 000000) stays in the key but is not read: once its parent directory has
+    // become a file, looking it up fails with ENOTDIR although nothing is unreadable.
+    if (modeOf.get(path) === "000000") continue;
+    const absolute = resolve(cwd, path);
+    const stat = lstatSync(absolute, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) hashOf.set(path, sha256(readlinkSync(absolute)));
+    else if (stat?.isFile()) files.push(path);
+  }
   const input = files.join("\n");
   const hashes = files.length
     ? git(cwd, ["hash-object", "--stdin-paths"], { input, timeoutMs: 5_000 }).trim().split("\n")
     : [];
-  const hashOf = new Map(files.map((path, index) => [path, hashes[index]]));
-  return hashContent(paths.map((path) => `${path}:${hashOf.get(path) ?? "absent"}`).join("\n"));
+  for (const [index, path] of files.entries()) hashOf.set(path, hashes[index]);
+  return hashContent(
+    paths.map((path) => `${path}:${modeOf.get(path)}:${hashOf.get(path) ?? "absent"}`).join("\n"),
+  );
 }
 let unknownKeySequence = 0;
 /** a key no other fingerprint equals, so an unreadable tree never matches a verified one. */
@@ -727,9 +760,10 @@ class RequestScope implements Scope {
     const { sha, firstTouch } = this.binding;
     try {
       if (sha !== null) return { key: treeKey(cwd, sha), error: null };
+      // without git, no core.fileMode applies, so the executable bit counts.
       const parts = [...firstTouch.keys()].sort().map((path) => {
-        const content = readSnapshot(isAbsolute(path) ? path : resolve(cwd, path));
-        return `${path}:${hashContent(content ?? "")}`;
+        const absolute = isAbsolute(path) ? path : resolve(cwd, path);
+        return `${path}:${untrackedMode(absolute, true)}:${hashContent(readSnapshot(absolute) ?? "")}`;
       });
       return { key: parts.length ? hashContent(parts.join("\n")) : unknownKey(), error: null };
     } catch (error) {

@@ -176,8 +176,10 @@ function parseFile(file: string, source: string): Pick<ScanResult, "contracts" |
 
 const exec = promisify(execFile);
 
+// git's environment for every call: no tracing or pathspec overrides, and C-locale messages so a
+// failure can be classified by its stderr.
 function gitEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
+  const env: NodeJS.ProcessEnv = { ...process.env, LC_ALL: "C" };
   for (const key of Object.keys(env)) {
     if (
       key.startsWith("GIT_TRACE") ||
@@ -206,6 +208,20 @@ async function git(args: string[], cwd: string, signal?: AbortSignal): Promise<s
   return stdout;
 }
 
+/** whether a failed `git rev-parse` (exit status and C-locale stderr) means the directory is in no
+ * git work tree, rather than a broken repository or a failing git. */
+export function outsideWorkTree(status: number | null, stderr: string): boolean {
+  return (
+    status === 128 &&
+    (stderr.startsWith("fatal: not a git repository (or any ") ||
+      stderr.trimEnd() === "fatal: this operation must be run in a work tree")
+  );
+}
+
+// a path in no git work tree, where nothing can be checked. callers tell it from other failures
+// by type, not by message.
+class OutsideGit extends Error {}
+
 async function repository(
   target: string,
   signal?: AbortSignal,
@@ -217,21 +233,30 @@ async function repository(
   let root: string;
   try {
     root = (await git(["rev-parse", "--show-toplevel"], cwd, signal)).trim();
-  } catch {
+  } catch (cause) {
     signal?.throwIfAborted();
-    throw new Error(`ncm needs a git repository; ${target} is not inside one`);
+    const status = cause instanceof Error && "code" in cause ? cause.code : null;
+    const stderr = cause instanceof Error && "stderr" in cause ? String(cause.stderr) : "";
+    if (outsideWorkTree(typeof status === "number" ? status : null, stderr))
+      throw new OutsideGit(`ncm needs a git repository; ${target} is not inside one`);
+    if (!stderr.trim()) throw cause;
+    throw new Error(`could not find the git repository of ${target}: ${stderr.trim()}`);
   }
   return { start, root, isDirectory };
 }
 
-// text files under pathspec that mention @cc: tracked plus untracked-and-not-ignored, the way a
-// review sees the tree. git does the sniffing, skips binaries, and never enters a nested repository.
-async function candidates(root: string, pathspec: string, signal?: AbortSignal): Promise<string[]> {
+// git grep's output in root, or undefined when nothing matches (exit 1 without stderr). any stderr
+// is a failure. it never recurses into submodules or colors its output, whatever the config says.
+async function grep(
+  root: string,
+  args: string[],
+  signal?: AbortSignal,
+): Promise<string | undefined> {
   signal?.throwIfAborted();
   try {
     const { stdout, stderr } = await exec(
       "git",
-      ["grep", "-I", "-l", "-z", "--untracked", "-e", "@cc", "--", pathspec],
+      ["grep", "--no-recurse-submodules", "--no-color", ...args],
       {
         cwd: root,
         env: gitEnv(),
@@ -242,7 +267,7 @@ async function candidates(root: string, pathspec: string, signal?: AbortSignal):
       },
     );
     if (stderr) throw new Error(stderr.trim());
-    return stdout.split("\0").filter(Boolean);
+    return stdout;
   } catch (cause) {
     if (
       cause instanceof Error &&
@@ -251,12 +276,84 @@ async function candidates(root: string, pathspec: string, signal?: AbortSignal):
       "stderr" in cause &&
       !cause.stderr
     )
-      return [];
+      return undefined;
     throw cause;
   }
 }
 
+// text files under pathspec that mention @cc: tracked plus untracked-and-not-ignored, the way a
+// review sees the tree. git does the sniffing, skips binaries, and never enters a nested repository.
+async function candidates(root: string, pathspec: string, signal?: AbortSignal): Promise<string[]> {
+  const files = await grep(
+    root,
+    ["-I", "-l", "-z", "--untracked", "-e", "@cc", "--", pathspec],
+    signal,
+  );
+  return files?.split("\0").filter(Boolean) ?? [];
+}
+
 // markdown is documentation: examples in it are not declarations.
+function isMarkdown(file: string): boolean {
+  const extension = extname(file).toLowerCase();
+  return extension === ".md" || extension === ".markdown";
+}
+
+/** a git repository's root and whether it uses contracts. */
+export interface ContractUse {
+  root: string;
+  uses: boolean;
+}
+
+// @cc [label:product] contract-use
+// for a cwd inside git, resolves to the repository root and whether that repository uses contracts:
+// it tracks a CONTRACTS file, even an empty one; or a non-markdown file that declares a contract as
+// the checker parses it; or no code yet, since a repository without code has no convention of its
+// own to match. code is any tracked text file with content except documentation and repository
+// metadata: markdown, dotfiles and everything in dot-directories at any depth, and license files
+// (LICENSE*, LICENCE*, COPYING*, NOTICE*, any case). git only narrows the candidates; parsing stops
+// at the first contract, and the code check at the first match. outside git it resolves to
+// undefined. it never rejects: a failure once the root is known counts as not using contracts.
+export async function contractUse(cwd: string): Promise<ContractUse | undefined> {
+  let root: string;
+  try {
+    root = (await git(["rev-parse", "--show-toplevel"], cwd)).trim();
+  } catch {
+    return undefined;
+  }
+  try {
+    if (await git(["ls-files", "-z", "--", ":(glob)**/CONTRACTS"], root))
+      return { root, uses: true };
+    const files = await grep(root, ["-l", "-z", "-I", "-F", "-e", "@cc"]);
+    for (const file of files?.split("\0") ?? []) {
+      if (!file || isMarkdown(file)) continue;
+      if (parseFile(file, await readFile(resolve(root, file), "utf8")).contracts.length)
+        return { root, uses: true };
+    }
+    // -F with an empty pattern matches any line, so it finds text with content whatever
+    // grep.patternType says, and skips zero-byte files.
+    const code = await grep(root, [
+      "-q",
+      "-I",
+      "-F",
+      "-e",
+      "",
+      "--",
+      ".",
+      ":(exclude,glob,icase)**/*.md",
+      ":(exclude,glob,icase)**/*.markdown",
+      ":(exclude,glob)**/.*",
+      ":(exclude,glob)**/.*/**",
+      ":(exclude,glob,icase)**/LICENSE*",
+      ":(exclude,glob,icase)**/LICENCE*",
+      ":(exclude,glob,icase)**/COPYING*",
+      ":(exclude,glob,icase)**/NOTICE*",
+    ]);
+    return { root, uses: code === undefined };
+  } catch {
+    return { root, uses: false };
+  }
+}
+
 // @cc [label:product] repo-relative-paths
 // every finding and contract path is relative to the repository root, whatever path was passed.
 // @cc [label:product] sorted-findings
@@ -276,8 +373,7 @@ async function scanPath(root: string, pathspec: string, signal?: AbortSignal): P
   const result: ScanResult = { contracts: [], findings: [], files: 0 };
   const scoped = new Map<string, Contract[]>();
   for (const file of await candidates(root, `:(literal)${pathspec}`, signal)) {
-    const extension = extname(file).toLowerCase();
-    if (extension === ".md" || extension === ".markdown") continue;
+    if (isMarkdown(file)) continue;
     const parsed = parseFile(
       file,
       await readFile(resolve(root, file), { encoding: "utf8", signal }),
@@ -321,10 +417,15 @@ async function scanPath(root: string, pathspec: string, signal?: AbortSignal): P
 // for a file, list every CONTRACTS file from the repository root through its directory,
 // then its own blocks (except markdown); a CONTRACTS path counts once. for a directory,
 // list only CONTRACTS files through that directory. do not follow calls. every path must
-// sit in one repository, so each printed location names one file.
-async function list(targets: readonly string[], signal?: AbortSignal): Promise<Contract[]> {
+// sit in one repository, so each printed location names one file. a caller that names the
+// repository root gets a failure for a path in any other repository before a file is read.
+async function list(
+  targets: readonly string[],
+  signal?: AbortSignal,
+  within?: string,
+): Promise<Contract[]> {
   const byLocation = new Map<string, Contract>();
-  let shared: string | undefined;
+  let shared = within;
   for (const target of targets) {
     const { start, root, isDirectory } = await repository(target, signal);
     shared ??= root;
@@ -345,8 +446,7 @@ async function list(targets: readonly string[], signal?: AbortSignal): Promise<C
       }
     }
     if (!isDirectory && basename(start) !== "CONTRACTS") {
-      const extension = extname(start).toLowerCase();
-      if (extension === ".md" || extension === ".markdown") continue;
+      if (isMarkdown(start)) continue;
       for (const item of parseFile(
         relative(root, start),
         await readFile(start, { encoding: "utf8", signal }),
@@ -369,24 +469,32 @@ paths print relative to the repository root.
 exit codes: 0 clean, 1 findings, 2 usage or environment error
 global flags: --help --version`;
 
-type CommandFailure = { kind: "error"; scope: string | undefined; reason: string };
+// outsideGit marks a path in no git repository, where nothing can be checked.
+type CommandFailure = {
+  kind: "error";
+  scope: string | undefined;
+  reason: string;
+  outsideGit: boolean;
+};
 type CommandStatus = "ok" | "findings" | "error";
 export type CommandResult =
-  | { kind: "check" | "ledger"; scope: string | undefined; scan: ScanResult }
+  | { kind: "check" | "ledger"; scope: string | undefined; root: string; scan: ScanResult }
   | { kind: "list"; contracts: Contract[]; pathCount: number }
   | CommandFailure;
 
-/** Emit one result per scan target in order, or one result for a list. Scan errors take precedence over check findings. */
+/** Emit one result per scan target in order, or one result for a list. Scan errors take precedence
+ * over check findings. a list given within, a repository root, fails for a path outside it. */
 export async function runCommand(
   command: command,
   paths: readonly string[],
   emit: (result: CommandResult) => void,
   signal?: AbortSignal,
+  within?: string,
 ): Promise<CommandStatus> {
   signal?.throwIfAborted();
   if (command === "list") {
     try {
-      emit({ kind: "list", contracts: await list(paths, signal), pathCount: paths.length });
+      emit({ kind: "list", contracts: await list(paths, signal, within), pathCount: paths.length });
       return "ok";
     } catch (cause) {
       signal?.throwIfAborted();
@@ -394,6 +502,7 @@ export async function runCommand(
         kind: "error",
         scope: undefined,
         reason: cause instanceof Error ? cause.message : String(cause),
+        outsideGit: cause instanceof OutsideGit,
       });
       return "error";
     }
@@ -403,10 +512,12 @@ export async function runCommand(
   const explicit = paths.length > 0;
   for (const target of explicit ? paths : ["."]) {
     let scope = target;
+    let root: string;
     let result: ScanResult;
     try {
-      const { start, root } = await repository(target, signal);
-      scope = relative(root, start) || ".";
+      const found = await repository(target, signal);
+      root = found.root;
+      scope = relative(root, found.start) || ".";
       result = await scanPath(root, scope, signal);
     } catch (cause) {
       signal?.throwIfAborted();
@@ -414,12 +525,13 @@ export async function runCommand(
         kind: "error",
         scope: explicit ? scope : undefined,
         reason: cause instanceof Error ? cause.message : String(cause),
+        outsideGit: cause instanceof OutsideGit,
       });
       status = "error";
       continue;
     }
     if (command === "check" && result.findings.length && status === "ok") status = "findings";
-    emit({ kind: command, scope: explicit ? scope : undefined, scan: result });
+    emit({ kind: command, scope: explicit ? scope : undefined, root, scan: result });
   }
   return status;
 }

@@ -59,6 +59,23 @@ cp -n orchestrate-prompt/prompt.md ~/.omp/agent/extensions/orchestrate-prompt/pr
 
 use the profile's agent directory in place of the default path when `getAgentDir` resolves elsewhere.
 
+## bundled prompt
+
+the bundled template casts the model as the coordinator of the request: it plans the work, decides which slices go to `task` subagents, integrates their results, and verifies the finished whole. each guideline carries its reason, and the template tells the model to:
+
+- expand every referenced plan, audit, checklist, or file list into concrete items (in `todo` when that tool is active), so the finish line covers the whole request;
+- do small or tightly coupled work itself with `edit` or `write`, and dispatch a slice to a `task` subagent when its files are disjoint from every other slice's and the work outweighs writing its brief; when `task` is active but neither editing tool is, every change goes to a subagent instead, with tightly coupled changes kept in one slice and small changes folded into a related slice;
+- launch independent slices together, and serialize only when one slice consumes what another produces (types, a schema, a shared module), naming that dependency in the consuming brief;
+- write self-contained briefs with the target paths, the contract to keep, and observable acceptance criteria;
+- let subagents run checks scoped to their own files but not formatters, because concurrent formatter runs rewrite each other's files, and leave formatting to the end of the run;
+- treat subagent reports as claims to confirm against the diff and the checks, sending gaps back with the specific gap named (and fixing small gaps itself when it can edit);
+- check a phase early only when the next phase consumes its output (suggesting `lsp` diagnostics when that tool is active), and verify everything else once on the finished work with the repository's own check: its configured verify command, or the check and test scripts in its manifest. with `bash`, the model runs the repository's formatter, if it has one, once over the changed files and then the check itself; with `task` but no `bash`, it gives the formatting and the check to a subagent as one final slice. a red check is fixed before the work counts as done. with neither tool, it cannot run commands, so it says in its report that the changed files were neither formatted nor checked;
+- continue past a finished phase in the same turn, and stop when every requested item is done (and checked, when `bash` or `task` is active) or when it needs something only the user can provide;
+- do only the requested work and report unfinished work as unfinished rather than as a "follow-up", "v1", or "MVP";
+- commit only when the user asks or the repository's workflow expects it, one logical unit per commit and none while a check is red; this guideline renders only when `bash` or `task` is active.
+
+the template adapts to the active tools so it never asks for a dispatch, an edit, or a command the model cannot carry out: the delegation guidelines render only when `task` is active, the do-it-yourself instructions only when `edit` or `write` is active, running the check, formatting, and committing only when `bash` or `task` is active, and mentions of `edit`, `write`, `lsp`, and `todo` only when those tools are active. it gives no instructions on answer shape, which stays with the user's own instructions.
+
 ## activation
 
 the extension handles a standalone, lowercase prose `orchestrate` request when the `task` tool, `magicKeywords.enabled`, and `magicKeywords.orchestrate` are all enabled. a literal inline-code mention such as `` `orchestrate` `` does not trigger the extension.

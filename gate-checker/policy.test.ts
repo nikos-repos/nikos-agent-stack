@@ -34,7 +34,7 @@ test("applies the documented engagement policy at each level", () => {
   ).toEqual([
     ["off", false, false, "off", "off", "off", "off", "off", "off", "off", "off", "off"],
     ["lo", true, true, "warn", "warn", "off", "off", "warn", "warn", "warn", "off", "warn"],
-    ["med", true, true, "block", "block", "warn", "auto", "block", "block", "warn", "off", "block"],
+    ["med", true, true, "block", "block", "warn", "auto", "block", "auto", "warn", "off", "block"],
     [
       "hi",
       true,
@@ -44,7 +44,7 @@ test("applies the documented engagement policy at each level", () => {
       "block",
       "block",
       "block",
-      "block",
+      "auto",
       "warn",
       "block",
       "block",
@@ -71,14 +71,12 @@ test("a block family blocks only while every rule in it has current replay", () 
     ],
     unsettled: [],
   });
-  expect(full.unproven).toEqual(new Set(["completion", "subagentClaim", "verify", "runtime"]));
+  expect(full.unproven).toEqual(new Set(["completion", "subagentClaim", "runtime"]));
   expect(partial.settle([claim])).toMatchObject({
     state: "unknown",
     unsettled: [{ severity: "warn" }],
   });
-  expect(partial.unproven).toEqual(
-    new Set(["completion", "citation", "subagentClaim", "verify", "runtime"]),
-  );
+  expect(partial.unproven).toEqual(new Set(["completion", "citation", "subagentClaim", "runtime"]));
 });
 
 test("drops off findings, warns for warn, and keeps auto and risk severities", () => {
@@ -88,6 +86,8 @@ test("drops off findings, warns for warn, and keeps auto and risk severities", (
     { rule: "subagent_no_changed_files_list", detail: "no manifest", severity: "warn" },
     { rule: "subagent_no_changed_files_list", detail: "contradicted", severity: "block" },
     { rule: "subagent_no_changed_files_list", detail: "missing" },
+    { rule: "verify_command_failed", detail: "exited non-zero" },
+    { rule: "no_verify_command", detail: "no command", severity: "warn" },
     { rule: "risk.dependencies", detail: "dependency advisory", severity: "warn" },
     { rule: "risk.ownership", detail: "ownership advisory" },
   ]);
@@ -95,11 +95,13 @@ test("drops off findings, warns for warn, and keeps auto and risk severities", (
   expect(settlement.unsettled.map(({ detail, severity }) => [detail, severity])).toEqual([
     ["tag", "warn"],
     ["no manifest", "warn"],
+    ["no command", "warn"],
     ["dependency advisory", "warn"],
   ]);
   expect(settlement.blocking.map(({ detail }) => detail)).toEqual([
     "contradicted",
     "missing",
+    "exited non-zero",
     "ownership advisory",
   ]);
 });
@@ -112,7 +114,7 @@ test("only a satisfied stop has a pass status; unresolved stops show counts and 
   expect(policy.statusText(satisfied, { ...options, hasGit: false })).toBe(
     "✓ gates passed · low: no git",
   );
-  const unknown = policy.settle([claim, failed]);
+  const unknown = policy.settle([claim, { ...failed, severity: "warn" }]);
   expect(policy.statusText(unknown, options)).toBe(
     "⚠ 2 unsettled finding(s): claimed_edit_not_in_diff, verify_command_failed",
   );
@@ -158,7 +160,7 @@ test("describes nominal modes, missing commands, and the off level", () => {
       "  subagent manifest               warns or blocks by diff",
       "  subagent claims vs diff         blocks",
       "  snapshot tag references         warns",
-      "  test suite must pass            blocks until a verify command is configured",
+      "  test suite must pass            warns until a verify command is configured",
       "  complexity linter               unmeasured (no complexity command set)",
       "  work must be committed          off",
       "  gate integrity failures         blocks",
@@ -166,7 +168,7 @@ test("describes nominal modes, missing commands, and the off level", () => {
     ].join("\n"),
   );
   expect(med.describe("bun test", "node measure.js")).toContain(
-    "  test suite must pass            blocks (bun test)\n  complexity linter               warn (node measure.js)",
+    "  test suite must pass            blocks on failure (bun test); config problems warn\n  complexity linter               warn (node measure.js)",
   );
   expect(createPolicy("lo", toolStanding).describe(null, null)).toContain(
     "  test suite must pass            off (no verify command set)",

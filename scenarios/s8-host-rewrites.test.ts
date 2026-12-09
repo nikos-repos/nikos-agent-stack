@@ -41,7 +41,7 @@ test("reasoning locks rewrite invalid effort and orchestration renders the activ
       {
         ...notice,
         content: expect.stringContaining(
-          "Tools: planning reads; `task` dispatch; `write` trivial inline fixes only.",
+          "Do small or tightly coupled work yourself with `write`, and dispatch a slice to a `task` subagent when",
         ),
       },
     ],

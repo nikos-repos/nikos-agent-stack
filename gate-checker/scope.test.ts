@@ -1,6 +1,16 @@
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { workspace } from "../test-workspace.ts";
 import { isUnknown, type Unknown } from "./contract.ts";
@@ -290,10 +300,15 @@ test("a fingerprint holds while the bound tree is unchanged and never matches a 
   const scope = createScope();
   known(scope.bind([repo], requestId));
   writeFileSync(join(repo, "a.txt"), "two\n");
-  const unchanged = { key: "27aab174c2b6f7b5", error: null };
-  expect([scope.fingerprint(repo), scope.fingerprint(repo)]).toEqual([unchanged, unchanged]);
+  const unchanged = scope.fingerprint(repo);
+  expect(unchanged).toEqual({ key: expect.not.stringMatching(/^unknown:/), error: null });
+  expect(scope.fingerprint(repo)).toEqual(unchanged);
+  // git records the executable bit, so a mode-only change to an edited file changes the key.
+  chmodSync(join(repo, "a.txt"), 0o755);
+  const executable = scope.fingerprint(repo).key;
+  expect(executable).not.toBe(unchanged.key);
   writeFileSync(join(repo, "a.txt"), "three\n");
-  expect(scope.fingerprint(repo).key).not.toBe(unchanged.key);
+  expect(scope.fingerprint(repo).key).not.toBe(executable);
   expect(scope.fingerprint(plain)).toMatchObject({
     key: expect.stringMatching(/^unknown:/),
     error: expect.any(String),
@@ -303,6 +318,65 @@ test("a fingerprint holds while the bound tree is unchanged and never matches a 
   expect(loose.fingerprint(plain).key).not.toBe(loose.fingerprint(plain).key);
   loose.touch("notes.txt", plain);
   expect(loose.fingerprint(plain).key).toBe(loose.fingerprint(plain).key);
+});
+
+describe("with core.fileMode off", () => {
+  beforeEach(() => {
+    const fileModeOff = ["config", "core.fileMode", "false"];
+    execFileSync("git", fileModeOff, { cwd: repo, env: process.env, stdio: "ignore" });
+  });
+
+  test("a fingerprint ignores the executable bit of tracked and untracked files, as git does", () => {
+    const scope = createScope();
+    known(scope.bind([repo], requestId));
+    writeFileSync(join(repo, "a.txt"), "two\n");
+    const edited = scope.fingerprint(repo).key;
+    chmodSync(join(repo, "a.txt"), 0o755);
+    expect(scope.fingerprint(repo).key).toBe(edited);
+    writeFileSync(join(repo, "new.txt"), "new\n");
+    const untracked = scope.fingerprint(repo).key;
+    chmodSync(join(repo, "new.txt"), 0o755);
+    expect(scope.fingerprint(repo).key).toBe(untracked);
+  });
+});
+
+describe("after a bound request stages src/tool.ts moved to a file named src", () => {
+  let scope = createScope();
+  beforeEach(() => {
+    scope = createScope();
+    known(scope.bind([repo], requestId));
+    renameSync(join(repo, "src", "tool.ts"), join(repo, "tool.tmp"));
+    rmdirSync(join(repo, "src"));
+    renameSync(join(repo, "tool.tmp"), join(repo, "src"));
+    execFileSync("git", ["add", "-A"], { cwd: repo, env: process.env, stdio: "ignore" });
+  });
+
+  test("a fingerprint keeps the deleted path without reading under the file that replaced its directory", () => {
+    const moved = scope.fingerprint(repo);
+    expect(moved).toEqual({ key: expect.not.stringMatching(/^unknown:/), error: null });
+    expect(scope.fingerprint(repo)).toEqual(moved);
+  });
+});
+
+describe("with a symlink to a directory already dirty when the request binds", () => {
+  let scope = createScope();
+  beforeEach(() => {
+    for (const directory of ["one", "two"]) {
+      mkdirSync(join(repo, directory));
+      writeFileSync(join(repo, directory, "x.txt"), `${directory}\n`);
+    }
+    symlinkSync("one", join(repo, "link"));
+    scope = createScope();
+    known(scope.bind([repo], requestId));
+  });
+
+  test("a fingerprint counts the link text, so retargeting the link changes the key", () => {
+    const linked = scope.fingerprint(repo).key;
+    expect(scope.fingerprint(repo).key).toBe(linked);
+    unlinkSync(join(repo, "link"));
+    symlinkSync("two", join(repo, "link"));
+    expect(scope.fingerprint(repo).key).not.toBe(linked);
+  });
 });
 
 test("audit resolves a root commit against the empty tree and honours a folder filter", () => {

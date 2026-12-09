@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { outsideWorkTree } from "../ncm.ts";
 
 const unborn = "unborn";
 
@@ -71,12 +72,7 @@ function gitOutput(result: SpawnSyncReturns<string>, failure: string): string {
 /** Null means Git reported that cwd is outside a work tree, not that the lookup failed. */
 export function resolveGitRoot(cwd: string): string | null {
   const top = git(["rev-parse", "--show-toplevel"], cwd);
-  if (
-    top.status === 128 &&
-    (top.stderr.startsWith("fatal: not a git repository (or any ") ||
-      top.stderr.trimEnd() === "fatal: this operation must be run in a work tree")
-  )
-    return null;
+  if (outsideWorkTree(top.status, top.stderr)) return null;
   return gitOutput(top, "could not resolve the repository root");
 }
 

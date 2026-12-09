@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import type { Commands, Finding } from "./contract.ts";
+import type { Commands, Finding, VerifyRun } from "./contract.ts";
 import { git } from "./git.ts";
 
 const commandOutputLimit = 64 * 1024;
@@ -39,20 +39,30 @@ function parseGateCommand(command: string): { argv: string[] } | { refusal: stri
   return { argv };
 }
 
+const commandTimeoutMs = 15 * 60 * 1000;
+const commandTimeout = `${commandTimeoutMs / 60_000} minutes`;
+
+/**
+ * `started` is false when the program never ran (not found, not executable), as opposed to a run that failed;
+ * `timedOut` is true when the gate killed it at the time limit. `output` is only what the program printed;
+ * `status` says how it ended: the spawn error, the timeout, or its exit code or signal.
+ */
+type CommandResult = {
+  started: boolean;
+  timedOut: boolean;
+  passed: boolean;
+  stdout: string;
+  output: string;
+  status: string;
+};
+
 /**
  * @cc [label:architecture] gate.command-process-boundary
  * Gate commands run in detached POSIX process groups; a timed-out group is killed and reaped before a decision returns.
  * Output capture is capped at 64 KiB per stream, so verbosity cannot turn a successful exit into failure.
  */
-function runGateCommand(
-  cwd: string,
-  argv: string[],
-): Promise<{ passed: boolean; stdout: string; output: string }> {
-  const { promise, resolve } = Promise.withResolvers<{
-    passed: boolean;
-    stdout: string;
-    output: string;
-  }>();
+function runGateCommand(cwd: string, argv: string[]): Promise<CommandResult> {
+  const { promise, resolve } = Promise.withResolvers<CommandResult>();
   let child;
   try {
     child = spawn(argv[0], argv.slice(1), {
@@ -61,12 +71,14 @@ function runGateCommand(
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (error) {
-    resolve({ passed: false, stdout: "", output: String(error) });
+    const status = String(error);
+    resolve({ started: false, timedOut: false, passed: false, stdout: "", output: "", status });
     return promise;
   }
   let stdout: Buffer = Buffer.alloc(0);
   let stderr = stdout;
   let failure: string | null = null;
+  let timedOut = false;
   child.stdout.on("data", (chunk: Buffer) => {
     stdout = appendCommandTail(stdout, chunk);
   });
@@ -76,28 +88,27 @@ function runGateCommand(
   child.once("error", (error) => {
     failure = error.message;
   });
-  const timer = setTimeout(
-    () => {
-      failure = "command timed out after 15 minutes";
-      if (child.pid)
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          child.kill("SIGKILL");
-        }
-    },
-    15 * 60 * 1000,
-  );
+  const timer = setTimeout(() => {
+    timedOut = true;
+    failure = `command timed out after ${commandTimeout}`;
+    if (child.pid)
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
+  }, commandTimeoutMs);
   child.once("close", (code, signal) => {
     clearTimeout(timer);
     const stdoutText = stdout.toString("utf-8");
     resolve({
+      // a child that failed to spawn has no pid; its error event names the cause.
+      started: child.pid !== undefined,
+      timedOut,
       passed: code === 0 && failure === null,
       stdout: stdoutText,
-      output:
-        `${stdoutText}${stderr.toString("utf-8")}`.trim() ||
-        failure ||
-        `command exited with ${signal ?? code}`,
+      output: `${stdoutText}${stderr.toString("utf-8")}`.trim(),
+      status: failure ?? `command exited with ${signal ?? code}`,
     });
   });
   return promise;
@@ -109,18 +120,43 @@ function runGateCommand(
  * It starts directly in that root; no shell operator can redirect it or mask its exit status.
  * It is still trusted to test that root, since it can change directories or take flags such as -C.
  */
-async function runVerifyGate(cwd: string, command: string): Promise<Finding | null> {
+async function runVerifyGate(cwd: string, command: string): Promise<VerifyRun> {
+  // a refused or unstartable command is a configuration problem only the user can fix, so it warns.
   const parsed = parseGateCommand(command);
   if ("refusal" in parsed)
     return {
-      rule: "verify_command_failed",
-      detail: `configured verify command ${JSON.stringify(command)}: ${parsed.refusal}`,
+      failure: {
+        rule: "verify_command_failed",
+        severity: "warn",
+        detail: `configured verify command ${JSON.stringify(command)}: ${parsed.refusal}`,
+      },
+      kind: null,
+      tail: "",
     };
   const result = await runGateCommand(cwd, parsed.argv);
-  if (result.passed) return null;
+  const tail = result.output.split("\n").slice(-20).join("\n");
+  if (result.passed) return { failure: null, kind: null, tail };
+  if (!result.started)
+    return {
+      failure: {
+        rule: "verify_command_failed",
+        severity: "warn",
+        detail: `configured verify command ${JSON.stringify(command)} could not start: ${result.status}`,
+      },
+      kind: null,
+      tail,
+    };
+  const ended = result.timedOut ? `timed out after ${commandTimeout}` : "exited non-zero";
+  const shown = tail
+    ? `last output:\n   ${tail.replace(/\n/g, "\n   ")}`
+    : `no output; ${result.status}.`;
   return {
-    rule: "verify_command_failed",
-    detail: `\`${command}\` exited non-zero. the change is not verified. fix the failure, do not weaken the test.\n   last output:\n   ${result.output.split("\n").slice(-20).join("\n   ")}`,
+    failure: {
+      rule: "verify_command_failed",
+      detail: `\`${command}\` ${ended}. the change is not verified. fix the failure, do not weaken the test.\n   ${shown}`,
+    },
+    kind: result.timedOut ? "timeout" : "exit",
+    tail,
   };
 }
 
@@ -162,7 +198,7 @@ async function runComplexityGate(
     };
   for (const path of [...changedFiles].sort()) parsed.argv.push(path);
   const result = await runGateCommand(cwd, parsed.argv);
-  const detail = complexityOutput(result.passed ? result.stdout : result.output);
+  const detail = complexityOutput(result.passed ? result.stdout : result.output || result.status);
   if (!result.passed)
     return {
       rule: "complexity_check_failed",

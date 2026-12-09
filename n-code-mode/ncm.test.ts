@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { workspace } from "../test-workspace.ts";
-import { runCli } from "./ncm.ts";
+import { type CommandResult, runCli, runCommand } from "./ncm.ts";
 
 beforeEach(() => {
   execFileSync("git", ["init", "--quiet"], { cwd: workspace, env: process.env });
@@ -185,6 +187,40 @@ describe("list usage", () => {
         `ncm: list paths must share one repository; ${other} is outside ${realpathSync(workspace)}`,
       ],
     });
+  });
+
+  test("a list bound to one repository refuses a nested repository's path before reading any of its files", async () => {
+    // both files the listing would read fail when read: CONTRACTS is a directory, x.ts a socket.
+    mkdirSync(join(other, "CONTRACTS"));
+    const file = join(other, "x.ts");
+    const socket = createServer();
+    const listening = Promise.withResolvers<void>();
+    socket.listen(file, listening.resolve);
+    await listening.promise;
+    try {
+      const read = (path: string) =>
+        readFile(path).then(
+          () => "read",
+          () => "failed",
+        );
+      expect([await read(join(other, "CONTRACTS")), await read(file)]).toEqual([
+        "failed",
+        "failed",
+      ]);
+      const root = realpathSync(workspace);
+      const results: CommandResult[] = [];
+      await runCommand("list", [file], (result) => results.push(result), undefined, root);
+      expect(results).toEqual([
+        {
+          kind: "error",
+          scope: undefined,
+          reason: `list paths must share one repository; ${file} is outside ${root}`,
+          outsideGit: false,
+        },
+      ]);
+    } finally {
+      socket.close();
+    }
   });
 });
 

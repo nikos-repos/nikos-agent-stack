@@ -10,7 +10,7 @@ an omp plugin that adds delivery gates, a durable workflow engine, a questionnai
 | [orchestrate prompt](#orchestrate-prompt) | omp extension | replaces omp's orchestration notice with an editable template |
 | [reasoning locks](#reasoning-locks) | omp extension | keeps each subagent profile inside its allowed reasoning levels |
 | [terra advisor](#terra-advisor) | native omp advisor + `nikos-advisor` cli | sends source-backed notes through omp's advisor system |
-| [n-code-mode](#n-code-mode) | omp extension + `ncm` cli + claude code plugin | injects the coding standards and `@cc` contract rules, and checks contracts |
+| [n-code-mode](#n-code-mode) | omp extension + `ncm` cli + claude code plugin | injects the coding standards, plus the `@cc` contract rules where a repository uses them, and checks contracts |
 
 ## requirements
 
@@ -73,13 +73,16 @@ gate checker checks the agent's work when a session stops, and blocks or warns o
 
 | family | `lo` | `med` | `hi` |
 |---|---|---|---|
-| completion, citation, subagentClaim, verify, runtime | warn | block | block |
+| completion, citation, subagentClaim, runtime | warn | block | block |
+| verify | warn | auto | auto |
 | snapshot | off | warn | block |
 | manifest | off | auto | block |
 | complexity | warn | warn | warn |
 | commit | off | off | block |
 
-a `block` family only blocks once every rule in it has a current replay record. replay knows only `raw_commit` and `ncm_admit`, which are tool-call rules, so today every `block` family warns. `auto` keeps a finding's own severity, so at `med` a missing manifest still blocks when the subagent claims an edit the diff doesn't show.
+a `block` family only blocks once every rule in it has a current replay record. replay knows only `raw_commit` and `ncm_admit`, which are tool-call rules, so today every `block` family warns; `/gates` lists them under "blocks only after replay". `auto` keeps a finding's own severity and needs no replay record, so at `med` a missing manifest still blocks when the subagent claims an edit the diff doesn't show.
+
+verify is `auto` because its findings report the repository's own command, and a replay record can't capture a command's exit status. at `med` and `hi`, a configured verify command that exits non-zero, times out or changes the tree forces a continuation carrying the last 20 lines of its output. a command that is refused, can't start or can't be resolved, and `no_verify_command`, only warn, because only you can fix them: set the command with `/gates verify`.
 
 ### rules
 
@@ -106,7 +109,7 @@ risk advisories never block: `risk.auth_permissions`, `risk.dependencies`, `risk
 - without git, the gate falls back to first-touch content hashing. the commit gate can't apply.
 - the request journal restores request state after a restart, a branch switch or tree navigation. a broken journal or ledger never breaks the session.
 - the worktree lease serializes `write`, `edit` and bash `rm`, `rmdir`, `unlink` and `mv` across agents in one worktree. it waits 5 s to acquire and goes stale after 30 s. `OMP_GATE_MUTATION_LEASE=off` turns it off.
-- an identical block after a retry is released as a stalemate. forced continuations cap at three.
+- the same block after a retry is released as a stalemate; a verify failure counts as the same when the command, the tree and the kind of failure match, even if its output differs. forced continuations cap at three.
 - subagents are asked for a `<changed-files>` manifest, and commits are routed to the `git-commit` skill.
 
 ### `gate-checker` cli
@@ -195,6 +198,7 @@ orchestrate prompt replaces omp's orchestration notice with an editable template
 - omp raises the notice when it sees a lowercase `orchestrate` in prose; this extension only renders the replacement.
 - the template is `~/.omp/agent/extensions/orchestrate-prompt/prompt.md`, re-read on every request, with jinja-style `{% if "task" in tools %}` blocks.
 - a missing file falls back to the bundled template. an empty file or a render error stops the request.
+- the bundled template has the model plan from the sources and, when it can edit, do small or tightly coupled work itself, dispatching a slice to a `task` subagent when its files are disjoint from every other slice's and the work is worth its brief; with only `task` active, every change goes to a subagent. independent slices launch together. it verifies once on the finished work with the repository's own check (the configured verify command, or the manifest's check and test scripts); when it can't run commands, it hands that check to a subagent or reports it as not run. a phase is checked early only when the next phase consumes its output.
 
 ## reasoning locks
 
@@ -230,8 +234,8 @@ terra is a passive, read-only watchdog inside omp's native advisor system.
 
 n-code-mode makes agents write less code and state contracts for the code they keep.
 
-- the omp extension adds [`doctrine.md`](n-code-mode/doctrine.md) (coding standards and contract rules) to the system prompt.
-- after each `edit` or `write`, it reports findings, and the contracts that govern the file once per session.
+- the omp extension appends the coding standards from [`doctrine.md`](n-code-mode/doctrine.md) to the system prompt, and its contract rules too when the session's repository uses contracts: it tracks a `CONTRACTS` file, a non-markdown file that declares a contract as `ncm` parses it, or no code yet (markdown, license files and dotfiles don't count), so a new repository gets the contract rules from its first session. it decides once per session, so the appended text stays the same every turn; an edit that adds the repository's first contract brings the contract rules from the next agent start.
+- in such a repository, a successful `read` shows the contracts that govern the file omp says it read, selectors such as `:50-80` included. a symlink is listed as its real file, and a file in a nested repository gets none. after each `edit` or `write`, it reports findings, and the file's contracts unless a read or edit already showed them this session; an edit that adds a file's first contract lists it even after a read found none. an edit or write outside any git repository appends nothing.
 - `ncm check` validates `@cc` grammar, labels, ids and a ceiling's `until:` line. `ncm list <path>` shows the contracts that govern a path. `ncm ledger` lists every ceiling. the tool needs `paths`; the cli's `check` and `ledger` default to the current directory. exit 0 is clean, 1 findings, 2 a usage error.
 - the contract grammar is `@cc [label:<label>] id`, where the label is `product`, `security`, `architecture` or `ceiling`. a ceiling ends with `until:`; any contract may add `deletes:`.
 - the claude code plugin records the commit at turn start (`UserPromptSubmit`) and checks every changed file at `Stop`, exiting 2 on findings.
@@ -246,7 +250,7 @@ gate checker owns the only `session_stop` handler. it decides first, then asks t
 - `bun run check` runs typecheck, landmines and `oxfmt --check`. `bun run format` formats with a two-space indent.
 - `bun test` runs the suite, including the end-to-end scenarios s1–s10 in [`scenarios/`](scenarios/). [`docs/testing.md`](docs/testing.md) explains it; [`docs/test-map.md`](docs/test-map.md) names each module's test.
 - `bun run verify` runs check and the tests owning changed sources; `--full` runs the whole suite.
-- `token-efficiency/measure.ts` measures per-task token use and cost. it is dev only and not published.
+- `token-efficiency/measure.ts` measures per-task token use and cost, then scores the tasks by gate outcome: a task takes the last gate result recorded before the next user message. it prints count, share, and mean and median cost per outcome, the gate pass rate, the verify pass rate, and how many session files it couldn't read. it is dev only and not published.
 
 ## repository map
 

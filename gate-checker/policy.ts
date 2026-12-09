@@ -11,6 +11,13 @@ import type {
 
 type FamilyModes = Record<Family, Mode>;
 
+/**
+ * @cc [label:product] gate.verify-grade
+ * The verify family grades `auto` at med and hi, outside the replay requirement: its findings report the
+ * repository's own command, not a judgment predicate replay could prove. Each verify finding carries its severity
+ * by who can fix it. A run that fails, times out, or changes the tree blocks, so the agent gets the failure back;
+ * a refused, unstartable, unresolvable, or missing command warns, because only the user can configure it.
+ */
 const levelModes: Record<Level, FamilyModes> = {
   off: {
     completion: "off",
@@ -40,7 +47,7 @@ const levelModes: Record<Level, FamilyModes> = {
     snapshot: "warn",
     manifest: "auto",
     subagentClaim: "block",
-    verify: "block",
+    verify: "auto",
     complexity: "warn",
     commit: "off",
     runtime: "block",
@@ -51,7 +58,7 @@ const levelModes: Record<Level, FamilyModes> = {
     snapshot: "block",
     manifest: "block",
     subagentClaim: "block",
-    verify: "block",
+    verify: "auto",
     complexity: "warn",
     commit: "block",
     runtime: "block",
@@ -136,6 +143,13 @@ const modeText: Record<Mode, string> = {
   off: "off",
 };
 
+function describeVerify(mode: Mode, command: string | null): string {
+  if (mode === "warn") return command ? `warns (${command})` : "off (no verify command set)";
+  return command
+    ? `blocks on failure (${command}); config problems warn`
+    : "warns until a verify command is configured";
+}
+
 export const createPolicy: CreatePolicy = (level, standing) => {
   const modes = levelModes[level];
   const enabled = level !== "off";
@@ -186,13 +200,7 @@ export const createPolicy: CreatePolicy = (level, standing) => {
       `  subagent manifest               ${modeText[modes.manifest]}`,
       `  subagent claims vs diff         ${modeText[modes.subagentClaim]}`,
       `  snapshot tag references         ${modeText[modes.snapshot]}`,
-      `  test suite must pass            ${
-        verifyCommand
-          ? `${modeText[modes.verify]} (${verifyCommand})`
-          : modes.verify === "block"
-            ? "blocks until a verify command is configured"
-            : "off (no verify command set)"
-      }`,
+      `  test suite must pass            ${describeVerify(modes.verify, verifyCommand)}`,
       `  complexity linter               ${complexityCmd ? `warn (${complexityCmd})` : "unmeasured (no complexity command set)"}`,
       `  work must be committed          ${modeText[modes.commit]}`,
       `  gate integrity failures         ${modeText[modes.runtime]}`,

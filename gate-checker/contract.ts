@@ -71,7 +71,13 @@ export type GateConfig = {
 /** a risk advisory's id, such as `risk.dependencies`; it has no family and keeps its own severity. */
 export type RiskRule = `risk.${string}`;
 /** a gate finding before grading. */
-export type Finding = { rule: GateRule | RiskRule; detail: string; severity?: "block" | "warn" };
+export type Finding = {
+  rule: GateRule | RiskRule;
+  detail: string;
+  severity?: "block" | "warn";
+  /** what makes two findings the same failure for the stalemate check; when absent, rule and detail do. */
+  identity?: string;
+};
 
 /**
  * satisfied: no finding. contradicted: at least one finding grades to block.
@@ -372,13 +378,20 @@ export interface Rules {
 // ---------------------------------------------------------------------------------------------- commands
 
 /**
+ * One verify run. `failure` is null when the command exited 0. `kind` says how a run that started failed, a
+ * nonzero exit or a timeout, and is null otherwise. `tail` is the last 20 lines the run printed, kept for a
+ * passing run too, so a later check of the run can still show its output; it is empty when the run printed nothing.
+ */
+export type VerifyRun = { failure: Finding | null; kind: "exit" | "timeout" | null; tail: string };
+
+/**
  * @cc [label:security] gate.commands
  * Gate commands run without a shell, as one program with plain arguments, in a detached process group
  * that a timeout kills; output is capped. A command that needs a shell is refused, never wrapped.
  */
 export interface Commands {
   parse(command: string): { argv: string[] } | { refusal: string };
-  verify(cwd: string, command: string): Promise<Finding | null>;
+  verify(cwd: string, command: string): Promise<VerifyRun>;
   complexity(cwd: string, command: string, changed: ReadonlySet<string>): Promise<Finding | null>;
   /** uncommitted_changes when tracked files differ from HEAD; repo_state_unreadable when git fails. */
   commitState(cwd: string): Finding | null;

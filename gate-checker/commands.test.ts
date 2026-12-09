@@ -27,25 +27,41 @@ test.each([
   expect(commands.parse(command)).toEqual({ refusal: expect.stringContaining(reason) });
 });
 
+// a failed run blocks (no severity) and names how it ended; a refused or unstartable command is the user's to fix,
+// so it warns.
 test.each([
-  ["touch ../started missing/file", true, "exited non-zero. the change is not verified."],
-  ["touch ../started || true", false, '"||" needs a shell'],
-  ["cd .. && touch started", false, '"cd" needs a shell'],
-] as const)("verify fails for %p (started: %p)", async (command, started, detail) => {
-  const root = join(workspace, "repo");
-  mkdirSync(root);
-  expect(await commands.verify(root, command)).toEqual({
-    rule: "verify_command_failed",
-    detail: expect.stringContaining(detail),
-  });
-  expect(existsSync(join(workspace, "started"))).toBe(started);
-});
+  [
+    "touch ../started missing/file",
+    true,
+    undefined,
+    "exit",
+    "exited non-zero. the change is not verified.",
+  ],
+  ["false", false, undefined, "exit", "\n   no output; command exited with 1."],
+  ["touch ../started || true", false, "warn", null, '"||" needs a shell'],
+  ["cd .. && touch started", false, "warn", null, '"cd" needs a shell'],
+  ["missing-verify-program ../started", false, "warn", null, "could not start"],
+] as const)(
+  "verify fails for %p (started: %p)",
+  async (command, started, severity, kind, detail) => {
+    const root = join(workspace, "repo");
+    mkdirSync(root);
+    expect(await commands.verify(root, command)).toEqual({
+      failure: { rule: "verify_command_failed", severity, detail: expect.stringContaining(detail) },
+      kind,
+      tail: expect.any(String),
+    });
+    expect(existsSync(join(workspace, "started"))).toBe(started);
+  },
+);
 
-test("verify passes in the supplied repository root", async () => {
+test("verify passes in the supplied repository root and keeps only what the passing run printed", async () => {
   const root = join(workspace, "repo");
   mkdirSync(join(root, "src"), { recursive: true });
   writeFileSync(join(root, "src", "a.txt"), "two\n");
-  expect(await commands.verify(root, "ls src/a.txt")).toBeNull();
+  const passed = { failure: null, kind: null };
+  expect(await commands.verify(root, "ls src/a.txt")).toEqual({ ...passed, tail: "src/a.txt" });
+  expect(await commands.verify(root, "true")).toEqual({ ...passed, tail: "" });
 });
 
 test("verify keeps a 64 KiB tail per stream without failing a noisy success", async () => {
@@ -55,8 +71,8 @@ test("verify keeps a 64 KiB tail per stream without failing a noisy success", as
      process.stderr.write("Y".repeat(100_000) + "b".repeat(65_536));
      process.exitCode = Number(process.argv[2]);`,
   );
-  expect(await commands.verify(workspace, "bun noisy.js 0")).toBeNull();
-  expect(await commands.verify(workspace, "bun noisy.js 1")).toEqual({
+  expect((await commands.verify(workspace, "bun noisy.js 0")).failure).toBeNull();
+  expect((await commands.verify(workspace, "bun noisy.js 1")).failure).toEqual({
     rule: "verify_command_failed",
     detail: expect.stringMatching(/\n   a{65536}b{65536}$/),
   });
