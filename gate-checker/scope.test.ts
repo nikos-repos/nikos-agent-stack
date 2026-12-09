@@ -8,6 +8,7 @@ import {
   renameSync,
   rmdirSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -354,6 +355,27 @@ describe("after a bound request stages src/tool.ts moved to a file named src", (
     const moved = scope.fingerprint(repo);
     expect(moved).toEqual({ key: expect.not.stringMatching(/^unknown:/), error: null });
     expect(scope.fingerprint(repo)).toEqual(moved);
+  });
+});
+
+describe("with a symlink to a directory already dirty when the request binds", () => {
+  let scope = createScope();
+  beforeEach(() => {
+    for (const directory of ["one", "two"]) {
+      mkdirSync(join(repo, directory));
+      writeFileSync(join(repo, directory, "x.txt"), `${directory}\n`);
+    }
+    symlinkSync("one", join(repo, "link"));
+    scope = createScope();
+    known(scope.bind([repo], requestId));
+  });
+
+  test("a fingerprint counts the link text, so retargeting the link changes the key", () => {
+    const linked = scope.fingerprint(repo).key;
+    expect(scope.fingerprint(repo).key).toBe(linked);
+    unlinkSync(join(repo, "link"));
+    symlinkSync("two", join(repo, "link"));
+    expect(scope.fingerprint(repo).key).not.toBe(linked);
   });
 });
 
