@@ -73,13 +73,16 @@ gate checker checks the agent's work when a session stops, and blocks or warns o
 
 | family | `lo` | `med` | `hi` |
 |---|---|---|---|
-| completion, citation, subagentClaim, verify, runtime | warn | block | block |
+| completion, citation, subagentClaim, runtime | warn | block | block |
+| verify | warn | auto | auto |
 | snapshot | off | warn | block |
 | manifest | off | auto | block |
 | complexity | warn | warn | warn |
 | commit | off | off | block |
 
-a `block` family only blocks once every rule in it has a current replay record. replay knows only `raw_commit` and `ncm_admit`, which are tool-call rules, so today every `block` family warns. `auto` keeps a finding's own severity, so at `med` a missing manifest still blocks when the subagent claims an edit the diff doesn't show.
+a `block` family only blocks once every rule in it has a current replay record. replay knows only `raw_commit` and `ncm_admit`, which are tool-call rules, so today every `block` family warns; `/gates` lists them under "blocks only after replay". `auto` keeps a finding's own severity and needs no replay record, so at `med` a missing manifest still blocks when the subagent claims an edit the diff doesn't show.
+
+verify is `auto` because its findings report the repository's own command, and a replay record can't capture a command's exit status. at `med` and `hi`, a configured verify command that exits non-zero, times out or changes the tree forces a continuation carrying the last 20 lines of its output. a command that is refused, can't start or can't be resolved, and `no_verify_command`, only warn, because only you can fix them: set the command with `/gates verify`.
 
 ### rules
 
@@ -106,7 +109,7 @@ risk advisories never block: `risk.auth_permissions`, `risk.dependencies`, `risk
 - without git, the gate falls back to first-touch content hashing. the commit gate can't apply.
 - the request journal restores request state after a restart, a branch switch or tree navigation. a broken journal or ledger never breaks the session.
 - the worktree lease serializes `write`, `edit` and bash `rm`, `rmdir`, `unlink` and `mv` across agents in one worktree. it waits 5 s to acquire and goes stale after 30 s. `OMP_GATE_MUTATION_LEASE=off` turns it off.
-- an identical block after a retry is released as a stalemate. forced continuations cap at three.
+- the same block after a retry is released as a stalemate; a verify failure counts as the same when the command, the tree and the kind of failure match, even if its output differs. forced continuations cap at three.
 - subagents are asked for a `<changed-files>` manifest, and commits are routed to the `git-commit` skill.
 
 ### `gate-checker` cli
