@@ -602,13 +602,24 @@ class GateRoot implements GateHost {
       return null;
     }
     this.setStatus(context, `running verify: ${command}`);
-    let failure = await commands.verify(cwd, command);
+    const run = await commands.verify(cwd, command);
     if (this.request !== request) return null;
-    if (!failure && this.fingerprint(cwd) !== key)
+    let failure = run.failure;
+    let ended: "exit" | "timeout" | "tree" | null = run.kind;
+    if (!failure && this.fingerprint(cwd) !== key) {
+      ended = "tree";
+      const shown = run.tail
+        ? `last output:\n   ${run.tail.replace(/\n/g, "\n   ")}`
+        : "it printed no output.";
       failure = {
         rule: "verify_command_failed",
-        detail: `\`${command}\` did not verify an unchanged tree. make sure the verify command leaves files unchanged and the tree can be fingerprinted.`,
+        detail: `\`${command}\` did not verify an unchanged tree. make sure the verify command leaves files unchanged and the tree can be fingerprinted.\n   ${shown}`,
       };
+    }
+    // output can vary between runs (a pid, a timing), so the stalemate check compares the command, the tree it
+    // ran on and how it failed; an unchanged retry then releases, while a changed tree earns another attempt.
+    if (failure && ended)
+      failure = { ...failure, identity: `${failure.rule}::${command}::${key}::${ended}` };
     const passed = failure === null;
     const receipt = { verify_id: randomUUID(), root: cwd, tree_key: key, command, passed };
     request.verifyCache = passed ? { key } : null;
@@ -634,16 +645,17 @@ class GateRoot implements GateHost {
     evidence.setVerified(false);
     const verifyDue =
       changedCount > 0 || rules.claimsTestSuccess(assistantText, evidence.snapshot().subagents);
+    // an unresolvable or missing command is the user's to configure (`gate.verify-grade`), so it only warns.
     if (request.id && verifyMode !== "off" && verifyDue && error !== null) {
       const detail = `verify command could not be resolved: ${error}`;
-      failures.push({ rule: "verify_command_failed", detail });
+      failures.push({ rule: "verify_command_failed", severity: "warn", detail });
     } else if (request.id && verifyMode !== "off" && command && verifyDue) {
       const failure = await this.runVerify(context, gitCwd, command);
       if (this.request !== request) return;
       if (failure) failures.push(failure);
-    } else if (changedCount > 0 && verifyMode === "block" && !command) {
-      const detail = `changed ${changedCount} files, but this level requires a configured verify command. configure the repository with /gates verify.`;
-      failures.push({ rule: "no_verify_command", detail });
+    } else if (changedCount > 0 && verifyMode === "auto" && !command) {
+      const detail = `changed ${changedCount} files, but no verify command is configured for this repository. set one with /gates verify.`;
+      failures.push({ rule: "no_verify_command", severity: "warn", detail });
     }
     const { complexityCmd } = this.config;
     if (changedCount > 0 && this.policy.mode("complexity") !== "off" && complexityCmd) {
@@ -694,7 +706,9 @@ class GateRoot implements GateHost {
       this.notify(context, notice, "info");
     }
     const rules = blocking.map((failure) => failure.rule);
-    const keys = blocking.map((failure) => `${failure.rule}::${failure.detail}`);
+    const keys = blocking.map(
+      (failure) => failure.identity ?? `${failure.rule}::${failure.detail}`,
+    );
     const blockingKey = blocking.length ? hashContent(keys.sort().join("\n")) : null;
     if (blockingKey && continuationCount > 0 && blockingKey === request.lastBlockingKey) {
       const unique = [...new Set(rules)].join(", ");
@@ -761,13 +775,20 @@ class GateRoot implements GateHost {
       failures.push({ rule: "repo_state_unreadable", detail });
     }
     if (this.request !== request) return;
+    // a question-only turn skips adjudication, but a verify failure from its test-success claim that grades to
+    // blocking still settles, so the agent gets it back.
+    const verifyBlocks =
+      this.policy.settle(failures.filter(({ rule }) => rule === "verify_command_failed")).blocking
+        .length > 0;
     if (
       canAdjudicate &&
       askedUser &&
       changes?.files.size === 0 &&
+      !verifyBlocks &&
       !this.journalRecovery &&
       !failures.some(({ rule }) => rule === "hardcoded_home_path")
     ) {
+      this.setStatus(context, this.armingStatus());
       this.terminalJournal("skipped_user_question");
       return;
     }

@@ -127,9 +127,9 @@ source: [declared extension entries and package contents](../package.json)
 
 `/gates verify` shows the stored command for the session's repository, or says none is set, and shows the config path. pass a command to set it, or `off` to clear it. the command must name one program with plain arguments, and the session must be in a git work tree.
 
-`/gates enable med` selects the normal coding profile: it is set to block unfinished added lines, absolute home paths in added lines, unsupported file or test claims, contradicted subagent reports, missing test evidence, failing verification, and runtime or scope recovery failures. families marked `block` require [current replay evidence](#engagement-levels). med does not require a commit.
+`/gates enable med` selects the normal coding profile: it is set to block unfinished added lines, absolute home paths in added lines, unsupported file or test claims, contradicted subagent reports, missing test evidence, failing verification, and runtime or scope recovery failures. families marked `block` require [current replay evidence](#engagement-levels); a failing verification run blocks without it. med does not require a commit.
 
-`/gates enable hi` selects strict delivery checks. hi is set to block the completion, citation, snapshot, manifest, subagent-claim, verification, commit, and runtime families when they have current replay evidence. a configured complexity command stays warning-only at every level, and scope risk findings stay advisory at every level. `/gates enable lo` keeps delivery findings advisory.
+`/gates enable hi` selects strict delivery checks. hi is set to block the completion, citation, snapshot, manifest, subagent-claim, commit, and runtime families when they have current replay evidence, and blocks a failing verification run as med does. a configured complexity command stays warning-only at every level, and scope risk findings stay advisory at every level. `/gates enable lo` keeps delivery findings advisory.
 
 `/gates disable` stops enforcement. the extension still opens a `request_start` journal entry and a terminal journal entry for each request, and still records a `no_git` ledger entry when the working directory is not a git repository. `/gates lease` reports or changes the current session's cooperative lease.
 
@@ -159,7 +159,7 @@ source: [command registration](../gate-checker/host.ts), [live policy updates](.
 | snapshot tag references | off | off | warn | block |
 | missing subagent manifest | off | off | auto | block |
 | subagent claims against the diff | off | warn | block | block |
-| configured verification command | off | warn | block | block |
+| configured verification command | off | warn | auto | auto |
 | configured complexity command on changed paths (`complexity_check_failed`) | off | warn | warn | warn |
 | clean tracked working tree | off | off | off | block |
 | session-stop runtime findings, such as journal recovery or an unreadable scope | off | warn | block | block |
@@ -168,12 +168,19 @@ source: [command registration](../gate-checker/host.ts), [live policy updates](.
 
 `block` is the configured grade. a block-graded family warns instead unless every rule in it has a replay record matching the current source hash. each extension instance, including a subagent's, reads records and hashes at startup. if either cannot be read, the error goes to the omp log and the instance proceeds without replay evidence. restart the session to pick up new records. see [replay](#replay).
 
-med and hi report `no_verify_command` when files changed and no verification command is configured for the request's repository; it follows the verification family's replay grade. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a destructive operation, not at session stop: a live lease conflict blocks that operation at every enabled level, except when the holder is an ancestor session, independent of this warning and block matrix.
+med and hi report `no_verify_command` as a warning when files changed and no verification command is configured for the request's repository. scope risk findings (`risk.*`) stay advisory at every enabled level. the cooperative mutation lease acts before a destructive operation, not at session stop: a live lease conflict blocks that operation at every enabled level, except when the holder is an ancestor session, independent of this warning and block matrix.
 
-`auto` means:
+`auto` keeps the severity each finding carries. for the subagent manifest:
 
 - warn when the subagent omitted a manifest but its report does not contradict the observed diff.
 - block when the manifest is absent and a claimed changed file is not in the observed diff.
+
+for verification:
+
+- block when the configured command runs and exits nonzero, times out, or changes the tree. the agent receives the failure with the command's last 20 output lines; the stalemate release and the continuation cap bound the retries.
+- warn when the configured command is refused, cannot start, or cannot be resolved, and for `no_verify_command`. only the user can fix the configuration, so these never force a continuation.
+
+verification is graded `auto` rather than `block` because its findings report the repository's own command, not a judgment rule that replay could prove, so it needs no replay record to block.
 
 warnings appear in the user interface and ledger, but they never force another model turn. blocking failures can force a continuation.
 
@@ -223,7 +230,7 @@ at session stop, the plugin grades findings and renders the status line from one
 | `contradicted` | at least one blocking finding; the status shows the failure count and continuation progress, and the agent receives deterministic details to fix |
 | `released` | blocking findings remain after a stalemate or the continuation cap; the status shows the reason, count, and rule names, not a pass |
 
-an identical blocking result after one forced continuation is a stalemate. the plugin allows at most three forced continuations. warnings and unresolved releases are recorded in the ledger and journal; `passed_with_warnings` remains the journal outcome for `unknown`.
+an identical blocking result after one forced continuation is a stalemate. a verification failure counts as identical when the command, the tree it ran on, and how it failed (nonzero exit, timeout, or changed tree) all match, even if its output differs; a changed tree earns another attempt. the plugin allows at most three forced continuations. warnings and unresolved releases are recorded in the ledger and journal; `passed_with_warnings` remains the journal outcome for `unknown`.
 
 source: [settlement and status text](../gate-checker/policy.ts), [session-stop enforcement and runaway protection](../gate-checker/extension.ts)
 
@@ -239,7 +246,7 @@ final checks do not run when:
 
 - the active level is off.
 - no final assistant text exists, the request did not use the user-question tool, changed no file, had no tool error, and no journal recovery exists.
-- the request used the user-question tool, changed no file, and has no journal recovery, unavailable scope, or home-path finding.
+- the request used the user-question tool, changed no file, and has no journal recovery, unavailable scope, home-path finding, or verification failure from a test-success claim that blocks at the active level.
 
 a `write` or `edit`, or any failed tool call, keeps the final checks running even with no final assistant text.
 
@@ -272,8 +279,8 @@ source: [journal reducer](../gate-checker/journal.ts), [journal lifecycle and pr
 | `subagent_listed_file_not_in_diff` | a manifest lists a file outside the observed diff | correct the manifest or the work |
 | `subagent_claimed_edit_not_in_diff` | subagent prose claims a file changed outside the observed diff | verify and correct the report |
 | `subagent_test_claim_unverified` | a referenced subagent claims tests passed but the parent gate did not verify the current tree | configure verification with `/gates verify` or do not repeat the claim |
-| `verify_command_failed` | the configured verification command is refused, fails to start, exits nonzero, times out, or does not verify an unchanged tree | fix the failure; do not weaken the check or let it change the tree |
-| `no_verify_command` | med or hi sees changed files without a verifier for the request's repository | configure verification with `/gates verify`, or use lo outside a repository |
+| `verify_command_failed` | the configured verification command exits nonzero, times out, or does not verify an unchanged tree (blocks at med and hi); or it is refused, fails to start, or cannot be resolved (warning only) | fix the failure; do not weaken the check or let it change the tree. fix a refused or unstartable command with `/gates verify` |
+| `no_verify_command` | med or hi sees changed files without a verifier for the request's repository (warning only) | configure verification with `/gates verify`, or use lo outside a repository |
 | `complexity_check_failed` | the configured complexity command was refused, failed, or reported findings on the changed paths | warning only |
 | `uncommitted_changes` | hi mode finds tracked unstaged or staged changes | commit the logical unit or lower the engagement level |
 | `gate_state_unrecoverable` | the request journal is malformed, stale, policy-incompatible, or lacks a readable baseline snapshot blob | start a fresh request |
@@ -480,16 +487,16 @@ behavior:
 - timeout: 15 minutes; kills the whole process group and waits for it to close.
 - output capture: the last 64 kib per stream; large successful output does not fail verification.
 - standard input: closed.
-- `/gates verify` refuses shell syntax before saving. an invalid command set directly in the config file produces `verify_command_failed` with a refusal reason before any process starts. a spawn error, nonzero exit, or timeout produces `verify_command_failed` with error or output details (up to the last 20 lines). a successful exit does not count if the tree fingerprint differs before and after the run.
+- `/gates verify` refuses shell syntax before saving. an invalid command set directly in the config file produces a warning-only `verify_command_failed` with a refusal reason before any process starts, as does a program that cannot start, such as one not found on `PATH`. a nonzero exit or a timeout produces `verify_command_failed` that says which one happened, with output details (up to the last 20 lines), and blocks at med and hi. a successful exit does not count if the tree fingerprint differs before and after the run; that also blocks, with the run's output attached the same way. a run that printed nothing says so instead of showing an output block.
 - only passing results at an unchanged tree are cached, within the same request.
-- the cache key changes with the git tree state, including untracked status.
+- the cache key changes with the git tree state, including untracked status and each changed file's mode as git records it (symlink, executable, or plain); the executable bit counts only while `core.fileMode` is on.
 - git fingerprint errors are logged once per request within one session process, and the fingerprint stays unknown. a fresh process that resumes the request can log the error again. a watched-file fingerprint read error produces `repo_state_unreadable` at stop. fix the repository or file access and retry.
 - failures are not cached; the command is checked again after a continuation.
 - only a passing gate-run verification at the current tree backs a “tests passed” claim. a manual test run does not count.
 
 while the request remains current, each verification attempt records the same receipt in the request journal's `verify` entry and the ledger's `gate_eval` row: `verify_id`, `root`, `tree_key` (the fingerprint before the command), `command`, and `passed`. join the two records by `verify_id`; both report the same `passed` or `failed` outcome. older journal entries with `verify_id`, `outcome`, and `tree_fingerprint` remain readable.
 
-the plugin does not guess a default test command. when med or hi sees changed files and the request has no repository command, it emits `no_verify_command`, graded by the verification family.
+the plugin does not guess a default test command. when med or hi sees changed files and the request has no repository command, it emits a `no_verify_command` warning.
 
 source: [verification execution](../gate-checker/commands.ts), [verification cache](../gate-checker/extension.ts), [level display](../gate-checker/policy.ts)
 
@@ -858,7 +865,7 @@ source: [configuration precedence](../gate-checker/config.ts)
 
 ### hi reports no verification command
 
-hi does not invent a test command. with changed files and no configured repository command, med and hi report `no_verify_command` under the verification family's grade. in the repository, set a command with `/gates verify bun test` or name the program that verifies your project.
+hi does not invent a test command. with changed files and no configured repository command, med and hi report a `no_verify_command` warning; it never forces a continuation. in the repository, set a command with `/gates verify bun test` or name the program that verifies your project.
 
 source: [high-level description](../gate-checker/policy.ts), [no-verify-command check](../gate-checker/extension.ts)
 
@@ -889,7 +896,7 @@ source: [added-line derivation](../gate-checker/scope.ts), [whole-file write han
 
 inspect the status and ledger. the plugin releases when:
 
-- the exact blocking failure repeats after a forced continuation, which records `stalemate`.
+- the same blocking failure repeats after a forced continuation, which records `stalemate`. for verification, the same failure means the same command, tree, and kind of failure.
 - changing blocking failures exceed three forced continuations, which records `continuation_cap`.
 
 source: [runaway protection](../gate-checker/extension.ts)

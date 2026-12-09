@@ -113,18 +113,117 @@ function session(name: string, cwd = repo) {
   };
 }
 
-test("a med stop after a change reports verify_command_failed and test_claim_unverified when verification fails", async () => {
+test("a med stop after a failed verify run forces a continuation with the command's output, and the unverified test claim warns", async () => {
   configure("med", "touch ../started missing/file");
   const gate = session("main");
   await gate.start();
   writeFileSync(join(repo, "src/a.txt"), "two\n");
-  // The real replay catalog has no proof for these stop rules, so they warn instead of blocking.
-  expect(await gate.stop("tests passed")).toBeUndefined();
+  // "touch:" opens the subprocess's own error line; the echoed command reads "touch ../started".
+  expect(await gate.stop("tests passed")).toEqual({
+    continue: true,
+    additionalContext: expect.stringMatching(
+      /verify\/verify_command_failed[\s\S]*last output:\n\s+touch: /,
+    ),
+  });
+  // The real replay catalog has no proof for the citation rules, so the claim only warns.
   expect(gate.notices.at(-1)).toEqual({
-    message: "gate checker: 2 warning(s) — verify_command_failed, test_claim_unverified",
+    message: "gate checker: 1 warning(s) — test_claim_unverified",
     level: "info",
   });
   expect(existsSync(join(workspace, "started"))).toBe(true);
+});
+
+test("a failed verify run from a test-success claim still settles in a turn that asked the user", async () => {
+  configure("med", "touch ../started missing/file");
+  const gate = session("main");
+  await gate.start();
+  await gate.fire("tool_call", calls.ask);
+  expect(await gate.stop("tests passed")).toMatchObject({
+    continue: true,
+    additionalContext: expect.stringContaining("verify/verify_command_failed"),
+  });
+});
+
+test("at lo, where verify cannot block, a failed claim verify in a turn that asked the user is skipped", async () => {
+  configure("lo", "touch ../started missing/file");
+  const gate = session("main");
+  await gate.start();
+  await gate.fire("tool_call", calls.ask);
+  expect(await gate.stop("tests passed")).toBeUndefined();
+  expect(gate.journal.at(-1)).toMatchObject({ kind: "terminal", outcome: "skipped_user_question" });
+});
+
+test("a verify run that exits 0 but changes a file's mode forces a continuation with its output", async () => {
+  writeFileSync(
+    join(workspace, "chmod.js"),
+    `require("node:fs").chmodSync("src/a.txt", 0o755); console.log("made src/a.txt executable");`,
+  );
+  configure("med", "bun ../chmod.js");
+  const gate = session("main");
+  await gate.start();
+  writeFileSync(join(repo, "src/a.txt"), "two\n");
+  expect(await gate.stop("done")).toEqual({
+    continue: true,
+    additionalContext: expect.stringMatching(
+      /did not verify an unchanged tree[\s\S]*last output:\n\s+made src\/a\.txt executable/,
+    ),
+  });
+});
+
+test("a silent verify run that changes the tree says it printed no output", async () => {
+  configure("med", "chmod 755 src/a.txt");
+  const gate = session("main");
+  await gate.start();
+  writeFileSync(join(repo, "src/a.txt"), "two\n");
+  const decision = await gate.stop("done");
+  expect(decision).toEqual({
+    continue: true,
+    additionalContext: expect.stringMatching(/unchanged tree.*\n\s+it printed no output\./),
+  });
+  expect(JSON.stringify(decision)).not.toContain("last output:");
+});
+
+test("a verify failure whose output varies releases after one unchanged retry, and a changed tree retries", async () => {
+  writeFileSync(join(workspace, "fail.js"), "console.log(`pid ${process.pid}`); process.exit(1);");
+  configure("med", "bun ../fail.js");
+  const gate = session("main");
+  await gate.start();
+  writeFileSync(join(repo, "src/a.txt"), "two\n");
+  const blocked = { continue: true, additionalContext: expect.stringContaining("last output:") };
+  expect(await gate.stop("done")).toEqual(blocked);
+  writeFileSync(join(repo, "src/a.txt"), "three\n");
+  expect(await gate.stop("done")).toEqual(blocked);
+  expect(await gate.stop("done")).toBeUndefined();
+  expect(gate.journal.at(-1)).toMatchObject({
+    kind: "terminal",
+    outcome: "released_with_failures",
+    release_reason: "stalemate",
+  });
+});
+
+test("a configured verify command the gate refuses warns at med instead of forcing a continuation", async () => {
+  // shell syntax written straight into the config file, past /gates verify's refusal.
+  configure("med", "bun test && true");
+  const gate = session("main");
+  await gate.start();
+  writeFileSync(join(repo, "src/a.txt"), "two\n");
+  expect(await gate.stop("done")).toBeUndefined();
+  expect(gate.notices.at(-1)).toEqual({
+    message: "gate checker: 1 warning(s) — verify_command_failed",
+    level: "info",
+  });
+});
+
+test("hi warns with no_verify_command when files changed and no verify command is configured", async () => {
+  configure("hi");
+  const gate = session("main");
+  await gate.start();
+  writeFileSync(join(repo, "src/a.txt"), "two\n");
+  expect(await gate.stop("done")).toBeUndefined();
+  expect(gate.notices.at(-1)).toEqual({
+    message: expect.stringContaining("no_verify_command"),
+    level: "info",
+  });
 });
 
 test("a med stop after a change releases as passed when the verify command passes in the bound repository root", async () => {
