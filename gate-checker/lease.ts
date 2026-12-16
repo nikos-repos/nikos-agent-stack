@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   textOf,
@@ -33,6 +34,18 @@ const deadPidGraceMs = 2_000;
 
 type LeaseRequest = Parameters<WorktreeLease["acquire"]>[0];
 type AcquireResult = Awaited<ReturnType<WorktreeLease["acquire"]>>;
+
+/**
+ * @cc [label:product] gate.lease-inspect-hint
+ * Every lease message ends with a status command that runs this package's own `bin.ts` through `bun`, so it works
+ * on an omp plugin install, which puts no `gate-checker` command on PATH. Assumes `bun` is on PATH, as the README
+ * requires.
+ */
+const leaseStatusCommand = `bun ${shellQuote(fileURLToPath(new URL("./bin.ts", import.meta.url)))} lease status`;
+
+function shellQuote(text: string): string {
+  return `'${text.replace(/'/g, "'\\''")}'`;
+}
 type FormatOptions = NonNullable<Parameters<WorktreeLease["format"]>[1]>;
 /** the operation fields a holder stamps into its record. */
 type Operation = Pick<
@@ -264,8 +277,8 @@ function leaseFields(record: LeaseRecord): Record<string, unknown> {
 }
 
 function format(status: LeaseStatus, options: FormatOptions = {}): string {
-  const cwd = options.cwd === undefined ? "." : `'${options.cwd.replace(/'/g, "'\\''")}'`;
-  const inspect = `inspect with: gate-checker lease status --cwd ${cwd}`;
+  const cwd = options.cwd === undefined ? "." : shellQuote(options.cwd);
+  const inspect = `inspect with: ${leaseStatusCommand} --cwd ${cwd}`;
   if (status.status === "free") return `worktree mutation lease is free; ${inspect}`;
   if (status.status === "malformed")
     return `malformed lease record at ${displayStatus(status.data_path)}; ${inspect}; do not delete it`;

@@ -146,7 +146,7 @@ describe("lease status", () => {
   test("a free worktree reports free in text and json; release without a mode prints usage and exits 2", () => {
     expect(runs.map(({ code }) => code)).toEqual([0, 0, 2]);
     expect(runs[0].stdout).toBe(
-      `worktree mutation lease is free; inspect with: gate-checker lease status --cwd '${repo}'\n`,
+      `worktree mutation lease is free; inspect with: bun '${script}' lease status --cwd '${repo}'\n`,
     );
     expect(JSON.parse(runs[1].stdout)).toMatchObject({
       status: "free",
