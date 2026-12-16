@@ -211,7 +211,7 @@ reasoning locks keep each subagent profile inside its allowed reasoning levels.
 | agent | allowed |
 |---|---|
 | `task` | high, xhigh |
-| `astra-reviewer` | high, xhigh, max |
+| `astra-reviewer` | high |
 | `mythos-reviewer` | high |
 | `opus-coder` | xhigh |
 | `sol-coder` | xhigh, max |
