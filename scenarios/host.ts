@@ -101,6 +101,7 @@ export async function loadHost(cwd: string, sessionId: string, activeTools: stri
       getSessionFile: () => join(cwd, "session.jsonl"),
       getBranch: () => branch,
     },
+    models: { list: () => [] },
     ui: {
       notify: (message: string, level: string) => notices.push({ message, level }),
       setStatus: (key: string, text?: string) => statuses.set(key, text),
@@ -133,6 +134,7 @@ export async function loadHost(cwd: string, sessionId: string, activeTools: stri
     sendMessage: (...args: Parameters<ExtensionAPI["sendMessage"]>) => messages.push(args),
     getActiveTools: () => activeTools,
     events,
+    pi: { settings: { getGlobalSettings: () => ({}) } },
   } as unknown as ExtensionAPI;
 
   const emit = async (name: string, payload: Record<string, unknown> = {}) => {

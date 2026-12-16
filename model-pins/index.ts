@@ -13,8 +13,10 @@ type Pins = Record<string, unknown>;
  * levels on it, so a pinned `:level` and the reasoning lock's effort map (five-level-effort-map) keep their
  * meaning; the `:level` suffix is kept. Dated snapshots (an 8-digit run), `-latest` aliases, `@upstream`
  * routes, fallback lists and pins the registry doesn't list stay as written; project, overlay and
- * session-only values are never read or saved. Moves are saved through `omp config set` and named in one
- * notice. Only models loaded at session start count; a later release moves the next session.
+ * session-only values are never read or saved. Each record is saved with the host's own `omp config set`, and
+ * only a save that exits 0 counts: its moves are named in one notice, a failed save in a warning with its
+ * stderr, and its pins stay as they were. Only models loaded at session start count; a later release moves
+ * the next session.
  */
 export default function modelPins(pi: ExtensionAPI): void {
   pi.on("session_start", async (_event, ctx) => {
@@ -26,27 +28,42 @@ export default function modelPins(pi: ExtensionAPI): void {
     const ceiling = global.task?.maxEffort ?? "max";
     const models = ctx.models.list();
     const moved: string[] = [];
+    const failed: string[] = [];
     for (const [key, pins] of [
       ["task.agentModelOverrides", global.task?.agentModelOverrides],
       ["modelRoles", global.modelRoles],
     ] as const) {
       const next: Pins = { ...pins };
-      const before = moved.length;
+      const moves: string[] = [];
       for (const [name, spec] of Object.entries(next)) {
         if (typeof spec !== "string") continue;
         const latest = newest(spec, models, ceiling);
         if (!latest) continue;
         next[name] = latest;
-        moved.push(`${name} ${spec} → ${latest}`);
+        moves.push(`${name} ${spec} → ${latest}`);
       }
-      if (moved.length > before)
-        await pi.exec(process.execPath, ["config", "set", key, JSON.stringify(next)]);
+      if (!moves.length) continue;
+      const args = [...ompScript, "config", "set", key, JSON.stringify(next)];
+      const { code, stderr } = await pi.exec(process.execPath, args);
+      if (code === 0) moved.push(...moves);
+      else failed.push(`${key} (exit ${code}): ${stderr.trim()}`);
     }
-    if (!moved.length) return;
-    await settings.reloadFromDisk();
-    ctx.ui.notify(`model pins moved to the newest release: ${moved.join("; ")}`, "info");
+    if (moved.length) {
+      await settings.reloadFromDisk();
+      ctx.ui.notify(`model pins moved to the newest release: ${moved.join("; ")}`, "info");
+    }
+    if (failed.length) ctx.ui.notify(`model pins could not save: ${failed.join("; ")}`, "warning");
   });
 }
+
+/**
+ * @cc [label:architecture] host-omp-launcher
+ * `omp` is whatever runs this extension: a compiled omp is `process.execPath` alone, its entry embedded under
+ * `$bunfs` (`~BUN` on Windows), the markers omp's own `isCompiledBinary` checks; an interpreted omp
+ * (`bun dist/cli.js` from npm, `bun src/cli.ts` in development) is `process.execPath`, which is bun, plus the
+ * script in `Bun.main`. PATH is never consulted, so the saving omp is the running one.
+ */
+const ompScript = /\$bunfs|~BUN|%7EBUN/.test(Bun.main) ? [] : [Bun.main];
 
 const levelSuffix = /:(?:minimal|low|medium|high|xhigh|max)$/;
 
