@@ -51,6 +51,22 @@ bun add --global nikos-agent-stack@4.0.0   # only if you installed the clis
 
 then run `/advisor-install` again and restart the session.
 
+### optional: shared-lsp omp build (repository only)
+
+the [host patch](omp/shared-lsp.patch) lets concurrent subagent workers reuse the parent's language server for the same workspace and configuration. it keeps formatting and diagnostics on write. installing the plugin alone cannot change the compiled harness.
+
+from this clone on linux/wsl, with git, bash, tar, npm and bun available:
+
+```sh
+bun run omp:update 19.7.0
+```
+
+run `./omp/bin/omp` to use the patched build. the command doesn't install a launcher, change your PATH or replace the system `omp`. the [manager marker](omp/manager.json) prevents the repo build from automatically replacing itself with stock omp.
+
+after updating stock omp, run `bun run omp:update` without a version to follow `omp --version` on PATH. each run checks out the matching upstream tag, applies the patch, runs focused checks and builds before replacing the local binary. if a release conflicts or the build fails, the previous binary stays in place. use `OMP_SOURCE_REPO` to supply a trusted git mirror with release tags.
+
+baseline: upstream `v19.7.0`, shared-lsp change `0304628e68` plus worker write-fallback attribution fix `fda05dbd44`. the patch contains both changes; no fork required.
+
 ## remove
 
 ```sh

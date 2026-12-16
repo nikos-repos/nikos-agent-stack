@@ -1,4 +1,5 @@
 node_modules/
+/omp/bin/
 *.log
 .env
 .env.*
