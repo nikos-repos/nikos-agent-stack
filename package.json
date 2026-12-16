@@ -1,6 +1,6 @@
 {
   "name": "nikos-agent-stack",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "description": "niko's deterministic omp delivery gates, native orchestration engine, advisor, questionnaire tooling, orchestration prompt extension, subagent reasoning locks, and n-code-mode contract checker",
   "type": "module",
   "keywords": [

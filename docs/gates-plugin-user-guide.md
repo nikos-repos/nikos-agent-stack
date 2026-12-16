@@ -46,7 +46,7 @@ bun `>=1.3.14` is required, matching `engines.bun` in the package manifest. the 
 ### install
 
 ```sh
-omp plugin install nikos-agent-stack@3.0.0
+omp plugin install nikos-agent-stack@4.0.0
 ```
 
 `--scope user` is the default and installs for every project. use
@@ -75,10 +75,10 @@ omp plugin doctor
 ### update
 
 ```sh
-omp plugin install nikos-agent-stack@3.0.0
+omp plugin install nikos-agent-stack@4.0.0
 ```
 
-the update reinstalls the plugin at release 3.0.0. a linked
+the update reinstalls the plugin at release 4.0.0. a linked
 checkout does not need this command. update its source instead.
 
 ### enable or disable without removal
@@ -138,7 +138,7 @@ slash level changes apply in the current session and persist for later sessions.
 ### update the running plugin
 
 ```sh
-omp plugin install nikos-agent-stack@3.0.0
+omp plugin install nikos-agent-stack@4.0.0
 ```
 
 the manifest `files` list selects the complete runtime file set. test files are
@@ -634,7 +634,7 @@ not install shell commands.
 to install the published shell commands, run:
 
 ```sh
-bun add --global nikos-agent-stack@3.0.0
+bun add --global nikos-agent-stack@4.0.0
 ```
 
 to register shell commands from a local checkout, run `bun link` from the
@@ -651,9 +651,7 @@ running the bare commands:
 export PATH="$(bun pm bin -g):$PATH"
 ```
 
-both installations provide the gate cli and `omnipotence`. release 3.0.0 names
-the gate cli `nikos-gates`; this checkout names it `gate-checker`, so until the
-next release `gate-checker` comes only from `bun link`. run them from any
+both installations provide the gate cli and `omnipotence`. run them from any
 directory:
 
 ```sh
@@ -748,7 +746,7 @@ inspect a cooperative worktree operation lease:
 gate-checker lease status [--cwd path] [--json]
 ```
 
-the text result identifies the holder's agent, session, request, tool call and name, target, pid, age, heartbeat age, fence, relation, and a safe status command. an unproven relation is reported as `unknown`.
+the text result identifies the holder's agent, session, request, tool call and name, target, pid, age, heartbeat age, fence, relation, and a safe status command. that command runs the package's own `gate-checker/bin.ts` through `bun`, so it works on an omp plugin install that has no `gate-checker` shell command. an unproven relation is reported as `unknown`.
 
 recover a lease through the cli rather than deleting lease directories by hand:
 
@@ -850,10 +848,13 @@ source: [declared extension entries](../package.json)
 
 ### the gate-checker command is not found
 
-release 3.0.0 installs the gate cli as `nikos-gates`. `gate-checker` comes from
-`bun link` in a repository checkout until the next release. ensure the directory
-reported by `bun pm bin -g` is on your path. from a checkout, use
-`bun run gate-checker/bin.ts <command>` as the direct fallback.
+`gate-checker` is on your path only after `bun add --global
+nikos-agent-stack@4.0.0` or `bun link` in a checkout; `omp plugin install` alone
+does not add it. ensure the directory reported by `bun pm bin -g` is on your
+path. lease messages print a `bun …/gate-checker/bin.ts` command that works
+without it, and from a checkout `bun run gate-checker/bin.ts <command>` does the
+same. release 3.0.0 named this command `nikos-gates`; a `nikos-gates` link left
+by that release points at a removed file, so delete it.
 
 source: [declared executable](../package.json), [cli entry point](../gate-checker/bin.ts)
 

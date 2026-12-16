@@ -22,13 +22,13 @@ an omp plugin that adds delivery gates, a durable workflow engine, a questionnai
 ## install
 
 ```sh
-omp plugin install nikos-agent-stack@3.0.0
+omp plugin install nikos-agent-stack@4.0.0
 ```
 
-this registers the omp extensions only. for the shell commands, also install the package globally. release 3.0.0 names the gate cli `nikos-gates`; `gate-checker` comes from `bun link` until the next release.
+this registers the omp extensions only. for the shell commands (`gate-checker`, `omnipotence`, `ncm`, `nikos-advisor`), also install the package globally.
 
 ```sh
-bun add --global nikos-agent-stack@3.0.0
+bun add --global nikos-agent-stack@4.0.0
 export PATH="$(bun pm bin -g):$PATH"
 ```
 
@@ -45,8 +45,8 @@ then start an omp session, run `/advisor-install [model]`, restart, and run `/ad
 ## update
 
 ```sh
-omp plugin install nikos-agent-stack@3.0.0
-bun add --global nikos-agent-stack@3.0.0   # only if you installed the clis
+omp plugin install nikos-agent-stack@4.0.0
+bun add --global nikos-agent-stack@4.0.0   # only if you installed the clis
 ```
 
 then run `/advisor-install` again and restart the session.

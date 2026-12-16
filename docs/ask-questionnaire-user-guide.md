@@ -251,7 +251,7 @@ source: [pinned native settings schema](https://unpkg.com/@oh-my-pi/pi-coding-ag
 install the published plugin with omp:
 
 ```sh
-omp plugin install nikos-agent-stack@3.0.0
+omp plugin install nikos-agent-stack@4.0.0
 ```
 
 for a local checkout, run this from the repository root:
@@ -265,7 +265,7 @@ the package requires bun `>=1.3.14`. restart omp after install or link because o
 for package lifecycle operations, use:
 
 ```sh
-omp plugin install nikos-agent-stack@3.0.0
+omp plugin install nikos-agent-stack@4.0.0
 omp plugin uninstall nikos-agent-stack
 ```
 

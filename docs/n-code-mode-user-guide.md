@@ -24,7 +24,7 @@ The OMP extension injects doctrine, offers a read-only `ncm` tool, and appends r
 For the published package, install the OMP extension:
 
 ```sh
-omp plugin install nikos-agent-stack@3.0.0
+omp plugin install nikos-agent-stack@4.0.0
 ```
 
 Start a new OMP session after installing or updating. `n-code-mode/index.ts` activates automatically at `before_agent_start`; there is no separate activation command. it appends the doctrine's Coding Standards section to OMP's native `systemPrompt: string[]`, and its Contracts section too when the session's repository uses contracts. the git repository holding the session's working directory uses contracts when it tracks a `CONTRACTS` file, even an empty one; or a non-markdown file that declares a contract as `ncm` parses it (an `@cc` inside a string literal does not count); or no code yet. a repository without code has no convention of its own to match, so the doctrine's convention applies. code here is any tracked text file with content except documentation and repository metadata: markdown files, dotfiles and everything in dot-directories at any depth (`.gitignore`, `.editorconfig`, `.github/**`), and license files named `LICENSE*`, `LICENCE*`, `COPYING*`, or `NOTICE*` in any case. so a repository created with a README, a license, and a `.gitignore` still gets the contract rules. a repository with code but no contract, or a working directory outside git, gets the standards alone, so the extension does not push contract annotations into a codebase that has not adopted them, such as a third-party repository you contribute to.
