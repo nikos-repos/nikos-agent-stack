@@ -226,7 +226,7 @@ unlisted agents and the main session are untouched. the sets live in [`reasoning
 model pins keep the saved `task.agentModelOverrides` and `modelRoles` entries on the newest release of each model line.
 
 - at every session start, an entry written as `provider/id[:level]` in the global config.yml moves to the newest model omp lists for that provider whose id differs only in its version: `gpt-6.2-astra` becomes `gpt-6.3-astra`, `claude-opus-5` becomes `claude-opus-5-5`, but `gpt-6.3-astra` never becomes `gpt-6.3-astra-pro`. the `:level` suffix stays.
-- a newer release is skipped when it lacks any reasoning level the pinned model supports, so a pinned `:level` and the [reasoning locks](#reasoning-locks) effort map keep their meaning.
+- a newer release is skipped when it lacks any reasoning level the pinned model supports, or when a task `effort` of `lo`, `med` or `hi` would resolve to a different level on it under `task.maxEffort`, so a pinned `:level` and the [reasoning locks](#reasoning-locks) effort map keep their meaning.
 - each move is saved to config.yml and named in one notice. dated snapshots, `-latest` aliases, `@upstream` routes, fallback lists, models omp doesn't list, and project or session-only values stay as written.
 - only models omp has loaded when the session starts count; a release that appears later moves the next session.
 
