@@ -37,6 +37,7 @@ Each source file and the test file that owns it. A module's guards live in its o
 |`gate-checker/rules/subagent.ts`|`gate-checker/rules/rules.test.ts`|
 |`gate-checker/scope.ts`|`gate-checker/scope.test.ts`|
 |`landmines.mjs`|untested|
+|`model-pins/index.ts`|untested|
 |`n-code-mode/hooks/stop.ts`|`n-code-mode/hooks/stop.test.ts`|
 |`n-code-mode/hooks/turn-start.ts`|`n-code-mode/hooks/turn-start.test.ts`|
 |`n-code-mode/index.ts`|`n-code-mode/index.test.ts`|

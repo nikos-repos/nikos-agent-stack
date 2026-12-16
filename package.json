@@ -50,7 +50,8 @@
       "./orchestrate-prompt/index.ts",
       "./n-code-mode/index.ts",
       "./advisor/index.ts",
-      "./reasoning-locks/index.ts"
+      "./reasoning-locks/index.ts",
+      "./model-pins/index.ts"
     ]
   },
   "files": [
@@ -104,6 +105,7 @@
     "docs/omnipotence-user-guide.md",
     "ask-questionnaire/index.ts",
     "reasoning-locks/index.ts",
+    "model-pins/index.ts",
     "orchestrate-prompt/index.ts",
     "orchestrate-prompt/prompt.md",
     "docs/orchestrate-prompt-user-guide.md",

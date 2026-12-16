@@ -1,6 +1,6 @@
 # nikos agent stack
 
-an omp plugin that adds delivery gates, a durable workflow engine, a questionnaire gate, per-agent reasoning locks, a passive terra advisor and contract-driven coding rules to an omp installation. it loads seven omp extensions and ships four command-line tools.
+an omp plugin that adds delivery gates, a durable workflow engine, a questionnaire gate, per-agent reasoning locks, self-updating model pins, a passive terra advisor and contract-driven coding rules to an omp installation. it loads eight omp extensions and ships four command-line tools.
 
 | feature | ships as | does |
 |---|---|---|
@@ -9,6 +9,7 @@ an omp plugin that adds delivery gates, a durable workflow engine, a questionnai
 | [ask questionnaire](#ask-questionnaire) | omp extension | holds a session in question mode until the native `ask` succeeds |
 | [orchestrate prompt](#orchestrate-prompt) | omp extension | replaces omp's orchestration notice with an editable template |
 | [reasoning locks](#reasoning-locks) | omp extension | keeps each subagent profile inside its allowed reasoning levels |
+| [model pins](#model-pins) | omp extension | moves each saved model pin to the newest release of its line |
 | [terra advisor](#terra-advisor) | native omp advisor + `nikos-advisor` cli | sends source-backed notes through omp's advisor system |
 | [n-code-mode](#n-code-mode) | omp extension + `ncm` cli + claude code plugin | injects the coding standards, plus the `@cc` contract rules where a repository uses them, and checks contracts |
 
@@ -220,6 +221,15 @@ reasoning locks keep each subagent profile inside its allowed reasoning levels.
 
 unlisted agents and the main session are untouched. the sets live in [`reasoning-locks/index.ts`](reasoning-locks/index.ts); keep each pinned level inside its set.
 
+## model pins
+
+model pins keep the saved `task.agentModelOverrides` and `modelRoles` entries on the newest release of each model line.
+
+- at every session start, an entry written as `provider/id[:level]` in the global config.yml moves to the newest model omp lists for that provider whose id differs only in its version: `gpt-6.2-astra` becomes `gpt-6.3-astra`, `claude-opus-5` becomes `claude-opus-5-5`, but `gpt-6.3-astra` never becomes `gpt-6.3-astra-pro`. the `:level` suffix stays.
+- a newer release is skipped when it lacks any reasoning level the pinned model supports, so a pinned `:level` and the [reasoning locks](#reasoning-locks) effort map keep their meaning.
+- each move is saved to config.yml and named in one notice. dated snapshots, `-latest` aliases, `@upstream` routes, fallback lists, models omp doesn't list, and project or session-only values stay as written.
+- only models omp has loaded when the session starts count; a release that appears later moves the next session.
+
 ## terra advisor
 
 terra is a passive, read-only watchdog inside omp's native advisor system.
@@ -261,6 +271,7 @@ gate checker owns the only `session_stop` handler. it decides first, then asks t
 | [`ask-questionnaire/`](ask-questionnaire/) | questionnaire extension |
 | [`orchestrate-prompt/`](orchestrate-prompt/) | prompt extension and the bundled [`prompt.md`](orchestrate-prompt/prompt.md) |
 | [`reasoning-locks/`](reasoning-locks/) | reasoning lock extension |
+| [`model-pins/`](model-pins/) | model pin extension |
 | [`advisor/`](advisor/) | terra's [`WATCHDOG.yml`](advisor/WATCHDOG.yml), `/advisor-install` and the `nikos-advisor` cli |
 | [`n-code-mode/`](n-code-mode/) | omp extension, `ncm` checker, [`doctrine.md`](n-code-mode/doctrine.md), claude code hooks and the review skill |
 | [`stop-slot.ts`](stop-slot.ts) | shared per-session stop slots and their order |
