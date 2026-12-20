@@ -18,7 +18,7 @@ const allowedLevels: Record<string, readonly Level[]> = {
   "mythos-reviewer": ["high"],
   "opus-coder": ["xhigh"],
   "sol-coder": ["xhigh", "max"],
-  "luna-fixer": ["max"],
+  fixer: ["high"],
   librarian: ["medium", "high", "xhigh"],
 };
 

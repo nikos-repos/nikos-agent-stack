@@ -26,7 +26,7 @@ test("reasoning locks rewrite invalid effort and orchestration renders the activ
     additionalContext:
       'reasoning lock removed `effort` from your last task call before it spawned, so the transcript shows the revised call; each item below runs at its configured default level: task: effort "lo" would run task at low; allowed high/xhigh (effort med, or omit effort)',
   });
-  expect(await host.emit("before_subagent_spawn", { agent: "luna-fixer" })).toMatchObject({
+  expect(await host.emit("before_subagent_spawn", { agent: "fixer" })).toMatchObject({
     independentThinking: true,
   });
   expect(await host.emit("before_subagent_spawn", { agent: "scout" })).toBeUndefined();
