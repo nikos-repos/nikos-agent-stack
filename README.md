@@ -40,7 +40,7 @@ omp plugin link .
 bun link
 ```
 
-then start an omp session, run `/advisor-install [model]`, restart, and run `/advisor on`. `𓂀` in the status line means the omnipotence extension is running.
+then start an omp session, run `/advisor-install [model]` and restart. terra stays off until you run `/advisor on` in a session. `𓂀` in the status line means the omnipotence extension is running.
 
 ## update
 
@@ -255,6 +255,7 @@ terra is a passive, read-only watchdog inside omp's native advisor system.
 - `/advisor-install [model]` or `nikos-advisor install [model]` merges terra into `~/.omp/agent/WATCHDOG.yml` (or an existing `WATCHDOG.yaml`) in one atomic write, keeps other advisors, and backs up a changed file.
 - with no model, terra uses omp's `advisor` model role. a model argument pins terra's model instead.
 - omp owns `/advisor on|status`, routing, interruptions and the advisor ui.
+- terra is opt-in per session: `/advisor on` lasts until the session ends. keep omp's `advisor.enabled` at its default `false`; `true` runs terra, and bills its model, in every session.
 
 ## n-code-mode
 

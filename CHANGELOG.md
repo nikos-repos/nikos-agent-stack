@@ -1,5 +1,15 @@
 # changelog
 
+## unreleased
+
+### removed
+
+- token-efficiency: `advisor-off.yml` is gone. terra is now documented as opt-in per session with `/advisor on`, and omp's `advisor.enabled` defaults to `false`, so the overlay changed nothing.
+
+### changed
+
+- terra advisor: the README and user guide say terra is off in each new session until `/advisor on`, and warn that setting `advisor.enabled: true` runs it, and bills its model, in every session.
+
 ## 4.0.0 — 2026-12-15
 
 ### removed

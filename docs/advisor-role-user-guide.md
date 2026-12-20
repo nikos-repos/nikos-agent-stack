@@ -41,7 +41,7 @@ the command writes terra to the user watchdog configuration. start a new omp ses
 /advisor status
 ```
 
-`/advisor on` enables native passive monitoring. `/advisor status` reports native advisor state. `/advisor-install` accepts no argument or one optional nonblank model selector; it trims the full trailing text and passes nonblank text as the selector. whitespace-only trailing text behaves like no argument. on success it notifies `advisor install: installed terra at <path>` and `start a new omp session to activate the advisor`; on failure it notifies `advisor install: <error>` as an error.
+`/advisor on` enables native passive monitoring for the current session only. terra is off in every new session until you run it, because omp's `advisor.enabled` setting defaults to `false`; leave it there, since setting it `true` runs terra, and bills its model, in every session. `/advisor status` reports native advisor state. `/advisor-install` accepts no argument or one optional nonblank model selector; it trims the full trailing text and passes nonblank text as the selector. whitespace-only trailing text behaves like no argument. on success it notifies `advisor install: installed terra at <path>` and `start a new omp session to activate the advisor`; on failure it notifies `advisor install: <error>` as an error.
 
 for a linked local checkout, use this instead of the published plugin install:
 
