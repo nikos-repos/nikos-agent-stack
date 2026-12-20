@@ -65,7 +65,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
 +	sharedLspHost,
  	isRustAnalyzerClient,
  	type LspServerStatus,
- 	realPathOf,
+ 	openEditedDocuments,
 @@ -48,7 +49,7 @@ import {
  } from "./client";
  import { getLinterClient } from "./clients";

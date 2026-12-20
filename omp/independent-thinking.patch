@@ -1,0 +1,127 @@
+diff --git a/packages/coding-agent/src/extensibility/extensions/runner.ts b/packages/coding-agent/src/extensibility/extensions/runner.ts
+index da90ad4b173faa73ef1878bb287268f2acc2c4ef..b3777565591fbc2e953cdc80a5080146d0d65cbd 100644
+--- a/packages/coding-agent/src/extensibility/extensions/runner.ts
++++ b/packages/coding-agent/src/extensibility/extensions/runner.ts
+@@ -3219,6 +3219,7 @@ export class ExtensionRunner {
+ 		if (!this.hasHandlers("before_subagent_spawn")) return undefined;
+ 		const ctx = this.createContext();
+ 		let chosen: Pick<BeforeSubagentSpawnEventResult, "model" | "note"> | undefined;
++		let independentThinking = false;
+ 
+ 		for (const ext of this.extensions) {
+ 			const handlers = ext.handlers.get("before_subagent_spawn");
+@@ -3237,10 +3238,11 @@ export class ExtensionRunner {
+ 				if (!handlerResult) continue;
+ 				const result = handlerResult as BeforeSubagentSpawnEventResult;
+ 				if (result.block) return result;
++				if (result.independentThinking === true) independentThinking = true;
+ 				if (result.model !== undefined) chosen = { model: result.model, note: result.note };
+ 			}
+ 		}
+ 
+-		return chosen;
++		return independentThinking ? { ...chosen, independentThinking } : chosen;
+ 	}
+ }
+diff --git a/packages/coding-agent/src/extensibility/extensions/types.ts b/packages/coding-agent/src/extensibility/extensions/types.ts
+index ba989d6b23d279b643e2884b824d255791409d2a..bc2d333993713ffcb969979bae7fd16375eb93cf 100644
+--- a/packages/coding-agent/src/extensibility/extensions/types.ts
++++ b/packages/coding-agent/src/extensibility/extensions/types.ts
+@@ -2080,6 +2080,8 @@ export interface BeforeAgentStartEventResult {
+ }
+ 
+ export interface BeforeSubagentSpawnEventResult {
++	/** Ignore the parent's thinking level for this child only. Task and model limits still apply. */
++	independentThinking?: boolean;
+ 	/** Replacement model patterns in attempt order (selectors or role aliases). Role identity is preserved. */
+ 	model?: string | string[];
+ 	/** Refuse the spawn. */
+diff --git a/packages/coding-agent/src/task/structured-subagent.ts b/packages/coding-agent/src/task/structured-subagent.ts
+index aab047322401fa13985a923f7af11d5c8de33ce2..4c5d80eb1aceefca87ef2b7ce4a6cf6d57edd1ea 100644
+--- a/packages/coding-agent/src/task/structured-subagent.ts
++++ b/packages/coding-agent/src/task/structured-subagent.ts
+@@ -239,8 +239,8 @@ export interface EffectiveSubagentPolicy {
+ 	enableIrc: boolean;
+ 	/** Caller `effort` hint to apply; dropped when the agent's level comes from the user's `^model:level` tag. */
+ 	effort?: TaskEffort;
+-	/** The agent's level comes from the user's `^model:level` tag, which neither an `effort` hint nor the parent's effort lowers. */
+-	userTaggedEffort?: boolean;
++	/** A level-tagged model or an extension opted this spawn out of the parent ceiling. */
++	independentThinking?: boolean;
+ }
+ 
+ /** Settled child execution plus data needed by the frontends' own rendering. */
+@@ -644,7 +644,7 @@ export async function resolveEffectiveSubagentPolicy(
+ 			!planMode &&
+ 			(request.enableIrc ?? (request.session.enableIrc !== false && isSessionIrcEnabled(request.session))),
+ 		effort: userTaggedEffort ? undefined : request.effort,
+-		userTaggedEffort,
++		independentThinking: userTaggedEffort,
+ 	};
+ }
+ 
+@@ -681,6 +681,7 @@ async function applySpawnHook(
+ 	if (spawnResult?.block) {
+ 		throw new StructuredSubagentError("preflight", spawnResult.reason ?? "Subagent spawn blocked by extension.");
+ 	}
++	if (spawnResult?.independentThinking) policy.independentThinking = true;
+ 	if (spawnResult?.model === undefined) return policy;
+ 	const replacement = resolveConfiguredModelPatterns(spawnResult.model, request.session.settings);
+ 	if (replacement.length === 0) return policy;
+@@ -842,7 +843,7 @@ function buildExecutorOptions(
+ 			policy.modelOverride?.length === 1 &&
+ 			policy.modelOverride[0] === policy.taggedModel,
+ 		thinkingLevel: policy.effectiveAgent.thinkingLevel,
+-		parentThinkingLevel: policy.userTaggedEffort ? undefined : session.getThinkingLevel?.(),
++		parentThinkingLevel: policy.independentThinking ? undefined : session.getThinkingLevel?.(),
+ 		effort: policy.effort,
+ 		solutionSpace: request.solutionSpace?.trim() || undefined,
+ 		...(policy.schema.source === "none"
+diff --git a/packages/coding-agent/test/task/parent-effort-cap.test.ts b/packages/coding-agent/test/task/parent-effort-cap.test.ts
+index 064f454a9a9d1acaf37f4b721e1abe6804c2ff75..851cd56c47d46ca3e9f9ed1ec7d91eb328457baa 100644
+--- a/packages/coding-agent/test/task/parent-effort-cap.test.ts
++++ b/packages/coding-agent/test/task/parent-effort-cap.test.ts
+@@ -29,7 +29,7 @@ afterEach(async () => {
+ });
+ 
+ interface Spawn {
+-	parent: ThinkingLevel;
++	parent?: ThinkingLevel;
+ 	/** The child's selector from its agent definition (`auto` for the bundled `task` agent). */
+ 	level?: typeof AUTO_THINKING | Effort;
+ 	thinking?: typeof lowToHigh | typeof highAndMax;
+@@ -118,6 +118,14 @@ it("keeps the parent's cap after a revive from the stored session", async () =>
+ 	const applied = await revived.applyAgentModelChange({ effort: ThinkingLevel.High });
+ 
+ 	expect(applied.effort).toBe(Effort.Low);
++
++	// An independent dispatch supplies no parent level, including when the parent is off.
++	const independent = await spawn("Independent", { level: Effort.Max, thinking: highAndMax });
++	expect(independent.live.thinkingLevel).toBe(Effort.Max);
++	const restored = await independent.reviveFromStoredSession();
++	expect(restored.thinkingLevel).toBe(Effort.Max);
++	await restored.applyAgentModelChange({ effort: ThinkingLevel.High });
++	expect((await restored.applyAgentModelChange({ effort: ThinkingLevel.Max })).effort).toBe(Effort.Max);
+ }, 30_000);
+ 
+ it("spawns the child with thinking off under a parent thinking off", async () => {
+diff --git a/packages/coding-agent/test/task/structured-subagent.test.ts b/packages/coding-agent/test/task/structured-subagent.test.ts
+index 14fc0277fd46a3a22e8a02d57aa953c2cd39f5c4..b14e6b4b8c12dc9cbfbdcb8c27b5d43ad0a63d57 100644
+--- a/packages/coding-agent/test/task/structured-subagent.test.ts
++++ b/packages/coding-agent/test/task/structured-subagent.test.ts
+@@ -408,6 +408,15 @@ describe("structured subagent dispatch", () => {
+ 		expect(dispatched[0]?.parentThinkingLevel).toBeUndefined();
+ 		// A tag without a level picks only the model: the parent's effort still caps it.
+ 		expect(dispatched[1]?.parentThinkingLevel).toBe(ThinkingLevel.Low);
++
++		// A profile exemption, unlike a user tag, keeps the caller's effort hint.
++		for (const thinkingLevel of [ThinkingLevel.Off, ThinkingLevel.Low, ThinkingLevel.High]) {
++			const owner = session({ thinkingLevel });
++			owner.emitBeforeSubagentSpawn = async () => ({ independentThinking: true });
++			await settle({ session: owner, effort: "hi" });
++			expect(dispatched.at(-1)?.parentThinkingLevel).toBeUndefined();
++			expect(dispatched.at(-1)?.effort).toBe("hi");
++		}
+ 	});
+ 
+ 	it("pins a tagged agent to its model until an operator override or a spawn hook replaces it", async () => {

@@ -1,13 +1,14 @@
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import type { BeforeSubagentSpawnEventResult, ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 
 type Level = "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
  * @cc [label:product] allowed-levels
  * Reasoning levels each subagent profile may run at. A `task` item whose `effort` would put a
- * listed agent outside its set loses that `effort` before anything spawns, so it runs at the
- * `:level` pinned in `task.agentModelOverrides`, and the model gets a note naming each drop.
- * Allowed efforts, unlisted agents and the main session are untouched. Assumes, unchecked, that
+ * listed agent outside its set loses that `effort` before anything spawns, and the model gets a
+ * note naming each drop. On the managed host, listed profiles use their pin or an allowed hint
+ * independently of the parent's thinking level. Stock omp still applies its parent ceiling.
+ * Unlisted agents and the main session are untouched. Assumes, unchecked, that
  * every pinned level sits inside its agent's set, and that a blank `agent` spawns `task`: omp's
  * default unless the session's spawn list names another agent first.
  */
@@ -37,6 +38,13 @@ const effortLevels: Record<string, Level> = { lo: "low", med: "high", hi: "max" 
  * `effort` needs no own-key guard because omp validates it against its `lo|med|hi` enum before the hook.
  */
 export default function reasoningLocks(pi: ExtensionAPI): void {
+  const independent: BeforeSubagentSpawnEventResult & { independentThinking: true } = {
+    independentThinking: true,
+  };
+  pi.on("before_subagent_spawn", ({ agent }) => {
+    if (Object.hasOwn(allowedLevels, agent)) return independent;
+  });
+
   pi.on("tool_call", (event) => {
     if (event.toolName !== "task") return;
     const dropped: string[] = [];

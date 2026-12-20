@@ -51,21 +51,35 @@ bun add --global nikos-agent-stack@4.0.0   # only if you installed the clis
 
 then run `/advisor-install` again and restart the session.
 
-### optional: shared-lsp omp build (repository only)
+### managed omp build
 
-the [host patch](omp/shared-lsp.patch) lets concurrent subagent workers reuse the parent's language server for the same workspace and configuration. it keeps formatting and diagnostics on write. installing the plugin alone cannot change the compiled harness.
+the [reasoning patch](omp/independent-thinking.patch) lets the [reasoning locks](#reasoning-locks) extension opt individual profiles out of the parent's thinking ceiling. the [shared-lsp patch](omp/shared-lsp.patch) lets concurrent workers reuse the parent's language server for the same workspace and configuration, keeping formatting and diagnostics on write. installing the plugin alone cannot change the compiled host.
 
-from this clone on linux/wsl, with git, bash, tar, npm and bun available:
+from a permanent clone on linux/wsl with git, bash, tar, npm and bun, follow the local development install above to link the plugin, then build:
 
 ```sh
-bun run omp:update 19.7.0
+bun run omp:update 19.8.6
 ```
 
-run `./omp/bin/omp` to use the patched build. the command doesn't install a launcher, change your PATH or replace the system `omp`. the [manager marker](omp/manager.json) prevents the repo build from automatically replacing itself with stock omp.
+run `./omp/bin/omp` to try it. building doesn't change your shell. to make it the default in every repository, **only for a standalone stock binary at `~/.local/bin/omp`**, preserve stock first and point the command at this clone:
 
-after updating stock omp, run `bun run omp:update` without a version to follow `omp --version` on PATH. each run checks out the matching upstream tag, applies the patch, runs focused checks and builds before replacing the local binary. if a release conflicts or the build fails, the previous binary stays in place. use `OMP_SOURCE_REPO` to supply a trusted git mirror with release tags.
+```sh
+bin="$HOME/.local/bin"
+mkdir "$bin/.omp-stock" &&
+  ln "$bin/omp" "$bin/.omp-stock/omp" &&
+  ln -s .omp-stock/omp "$bin/omp-stock" &&
+  ln -sfnT "$PWD/omp/bin/omp" "$bin/omp"
+```
 
-baseline: upstream `v19.7.0`, shared-lsp change `0304628e68` plus worker write-fallback attribution fix `fda05dbd44`. the patch contains both changes; no fork required.
+restart sessions to use the new binary. `omp-stock` still runs the original. switch back with `ln -sfnT .omp-stock/omp "$HOME/.local/bin/omp"` before moving or removing this clone. the [manager marker](omp/manager.json) keeps the managed build from replacing itself with stock.
+
+to update, put stock first on PATH for its updater, then rebuild from this clone:
+
+```sh
+PATH="$HOME/.local/bin/.omp-stock:$PATH" omp update && bun run omp:update
+```
+
+without a version, the build follows `omp-stock --version` or, before activation, stock `omp` on PATH. each run checks out the matching upstream tag, applies both patches and runs focused checks before replacing the binary. a conflict or failed build leaves the previous binary in place. `OMP_SOURCE_REPO` selects a trusted git mirror with release tags.
 
 ## remove
 
@@ -219,9 +233,9 @@ orchestrate prompt replaces omp's orchestration notice with an editable template
 
 ## reasoning locks
 
-reasoning locks keep each subagent profile inside its allowed reasoning levels.
+on the [managed build](#managed-omp-build), listed profiles start at their own `task.agentModelOverrides` level or an allowed effort, even if the parent is thinking `off` or `auto` resolves lower. the exemption follows that child through later effort changes and revival. existing children keep the policy they spawned with. stock omp 19.8.5 and 19.8.6 still apply the parent ceiling after the extension runs.
 
-- a `task` item whose `effort` would put a listed agent outside its set loses that `effort` before it spawns. the agent then runs at the level pinned in `task.agentModelOverrides`, and the model gets a note naming each drop.
+- a `task` item whose `effort` would put a listed agent outside its set loses that `effort` before it spawns. the configured pin then applies, and the model gets a note naming each drop. model capabilities and operator limits (`task.maxEffort` and `task.maxEffortByModel` on hints) still apply.
 - `lo` maps to `low`, `med` to `high`, `hi` to `max`. `medium` and `xhigh` are reachable only as a pinned level.
 - the hook rewrites the call and never blocks it, because a blocked `task` call crashes omp's task card ([can1357/oh-my-pi#20544](https://github.com/can1357/oh-my-pi/issues/20544)).
 

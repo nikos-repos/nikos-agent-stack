@@ -8,6 +8,7 @@
 
 ### changed
 
+- reasoning locks: with the managed omp build, listed profiles now use their own reasoning settings even when the parent thinks less or turns thinking off. unlisted agents retain omp's parent ceiling. see the [build and rollback instructions](README.md#managed-omp-build).
 - terra advisor: the README and user guide say terra is off in each new session until `/advisor on`, and warn that setting `advisor.enabled: true` runs it, and bills its model, in every session.
 
 ## 4.0.0 — 2026-12-15
