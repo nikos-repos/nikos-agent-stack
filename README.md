@@ -79,7 +79,7 @@ to update, put stock first on PATH for its updater, then rebuild from this clone
 PATH="$HOME/.local/bin/.omp-stock:$PATH" omp update && bun run omp:update
 ```
 
-without a version, the build follows `omp-stock --version` or, before activation, stock `omp` on PATH. each run checks out the matching upstream tag, applies both patches and runs focused checks before replacing the binary. a conflict or failed build leaves the previous binary in place. `OMP_SOURCE_REPO` selects a trusted git mirror with release tags.
+without a version, the build follows `omp-stock --version` or, before activation, stock `omp` on PATH. unchanged installs report `Already up to date` without rebuilding. the first run after upgrading the updater builds once to record the installed patches. new builds show progress, reuse downloaded git objects under `omp/bin/`, and run focused checks in a disposable checkout before replacing the binary. a conflict or failed build leaves the previous binary in place. `OMP_SOURCE_REPO` selects a trusted git mirror with immutable release tags.
 
 ## remove
 
