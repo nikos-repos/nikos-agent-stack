@@ -202,7 +202,7 @@ required breakpoints always wait. omnipotence is not a daemon: host shutdown pau
 
 - `/omnipotence`, `/omnipotence-plan`, `/omnipotence-yolo` and `/omnipotence-forever` start a run: `<process-id> [json-input]`.
 - `/omnipotence-resume`, `/omnipotence-status` and `/omnipotence-stop [reason]` act on the session's run.
-- `/factory <plan-file | project-folder>` or `/factory --idea <text>` runs `factory.new-project`, resuming an active run for the same project; a stuck run is reported instead. `--fresh` always starts a new run. `--preview` plans a new run only, so use `--preview --fresh` to plan without resuming.
+- `/factory <plan-file | project-folder>` or `/factory --idea <text>` runs `factory.new-project`, resuming an active run for the same project; a stuck run is reported instead. `--fresh` starts a new run and detaches the project's old run from the session, keeping it stored. `--preview` plans a new run only, so use `--preview --fresh` to plan without resuming.
 - the `omnipotence_result` tool posts an effect result. it checks the root run, fence and input hash.
 - the `omnipotence` cli runs one operation per call: `run`, `effect`, `session`, `process`, `profile`, `blueprint`, `hook`, `doctor` and `repair`. `--json` prints one envelope; exit 2 is a usage or validation error, 3 a state conflict, 1 an operational error. `--dry-run` previews a mutation and writes nothing; `effect post` and `effect resolve-uncertain` previews make every check the live command makes.
 

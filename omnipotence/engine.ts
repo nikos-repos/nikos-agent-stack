@@ -212,6 +212,7 @@ class OrchestrationEngine implements Engine {
     const policy = this.modes.policy(input.mode);
     const run = this.store.createRun({
       runid: input.runid,
+      detachrunid: input.detachrunid,
       processid: process.id,
       processversion: process.version,
       processhash: processHash(process),

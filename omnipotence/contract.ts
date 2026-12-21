@@ -252,6 +252,8 @@ export interface EffectRecord {
 
 export interface CreateRunInput {
   runid?: string;
+  /** the run this one takes the session from, detached with its status kept; any other occupant still refuses. */
+  detachrunid?: string;
   processid: string;
   processversion: string;
   processhash: string;
@@ -354,6 +356,7 @@ export interface RepairResult {
 
 export interface StartInput {
   runid?: string;
+  detachrunid?: string;
   processid: string;
   processversion?: string;
   blueprintname?: string;

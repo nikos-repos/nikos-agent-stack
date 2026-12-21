@@ -239,7 +239,7 @@ the command requires an explicit target. a relative path resolves against the cu
 
 without `--idea`, the target must be an existing file or folder. no target, a missing path, or a folder without `.factory/state.json` is refused with an error that names these three forms. the command does not search a folder for a plan file.
 
-`--preview` starts a plan-mode run. without it, the factory uses babysit mode. `--fresh` skips the newest non-terminal root run whose input `projectRoot` matches the selected root and starts a new run. the old run remains stored. without `--fresh`, a blocked matching run is not resumed; the command reports its reason and tells you to rerun the same target with `--fresh`. an active matching run is resumed and can be rebound to the current session.
+`--preview` starts a plan-mode run. without it, the factory uses babysit mode. `--fresh` skips the newest non-terminal root run whose input `projectRoot` matches the selected root and starts a new run. if the current session holds a run of the same project, `--fresh` detaches it first. the old run remains stored with its status; `omnipotence session bind <session-id> <run-id>` picks it up again. `--fresh` refuses when the session's run belongs to another project, or has an effect that was handed out or is uncertain; settle it or halt it with `/omnipotence-stop` first. without `--fresh`, a blocked matching run is not resumed; the command reports its reason and tells you to rerun the same target with `--fresh`. an active matching run is resumed and can be rebound to the current session.
 
 source: [factory.ts](../omnipotence/factory.ts), [extension.ts](../omnipotence/extension.ts), and [store/index.ts](../omnipotence/store/index.ts).
 

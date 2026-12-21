@@ -113,9 +113,12 @@ class OrchestrationStore extends StoreRegistry implements Store {
     }
     return transact(this.data, () => {
       const occupied = input.sessionid ? this.getSessionRun(input.sessionid) : null;
-      if (occupied) {
-        const message = `session ${input.sessionid} already has active run`;
-        throw new OmnipotenceError("session_occupied", message, { runId: occupied.id });
+      if (input.sessionid && occupied) {
+        if (occupied.id !== input.detachrunid) {
+          const message = `session ${input.sessionid} already has active run`;
+          throw new OmnipotenceError("session_occupied", message, { runId: occupied.id });
+        }
+        this.detachInside(input.sessionid, occupied);
       }
       const id = input.runid ?? randomUUID();
       if (this.getRun(id)) throw new Error(`run ${id} already exists`);
@@ -266,19 +269,23 @@ class OrchestrationStore extends StoreRegistry implements Store {
     });
   }
 
+  // refences a session's run and leaves it stored without a session, its status unchanged.
+  private detachInside(sessionId: string, bound: RunRecord): RunRecord {
+    const run = this.refenceInside(bound);
+    this.data.query("delete from sessions where session_id = ?").run(sessionId);
+    this.data
+      .query("update runs set session_id = null, updated_at = ? where id = ?")
+      .run(now(), run.id);
+    const detached = this.requiredRun(run.id);
+    appendEvent(this.data, run.id, "run_status", jsonValueOf(detached));
+    appendEvent(this.data, run.id, "session_unbound", { sessionid: sessionId, runid: run.id });
+    return detached;
+  }
+
   unbindSession(sessionId: string): RunRecord | null {
     return transact(this.data, () => {
       const bound = this.getSessionRun(sessionId);
-      if (!bound) return null;
-      const run = this.refenceInside(bound);
-      this.data.query("delete from sessions where session_id = ?").run(sessionId);
-      this.data
-        .query("update runs set session_id = null, updated_at = ? where id = ?")
-        .run(now(), run.id);
-      const detached = this.requiredRun(run.id);
-      appendEvent(this.data, run.id, "run_status", jsonValueOf(detached));
-      appendEvent(this.data, run.id, "session_unbound", { sessionid: sessionId, runid: run.id });
-      return detached;
+      return bound ? this.detachInside(sessionId, bound) : null;
     });
   }
 

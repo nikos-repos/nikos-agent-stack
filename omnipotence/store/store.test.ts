@@ -82,7 +82,7 @@ function rawWrite(sql: string, ...params: string[]): void {
   raw.close();
 }
 
-test("a session holds one active run until that run ends", () => {
+test("a session holds one active run until that run ends or the next one detaches it by id", () => {
   const store = open();
   const first = newRun(store, { sessionid: "s1" });
   expect(failure(() => newRun(store, { sessionid: "s1" }))).toEqual({
@@ -93,7 +93,23 @@ test("a session holds one active run until that run ends", () => {
   expect(store.getSessionRun("s1")?.id).toBe(first.id);
   store.transitionRun(first.id, "completed", { done: true });
   expect(store.getSessionRun("s1")).toBeNull();
-  expect(newRun(store, { sessionid: "s1" }).sessionid).toBe("s1");
+  const second = newRun(store, { sessionid: "s1" });
+  store.transitionRun(second.id, "running");
+  store.transitionRun(second.id, "blocked", null, "stuck");
+  expect(failure(() => newRun(store, { sessionid: "s1", detachrunid: first.id }))).toMatchObject({
+    code: "session_occupied",
+  });
+  expect(() =>
+    newRun(store, { sessionid: "s1", detachrunid: second.id, runid: second.id }),
+  ).toThrow(`run ${second.id} already exists`);
+  expect(store.getSessionRun("s1")?.id).toBe(second.id);
+  const third = newRun(store, { sessionid: "s1", detachrunid: second.id });
+  expect(store.getSessionRun("s1")?.id).toBe(third.id);
+  expect(store.getRun(second.id)).toMatchObject({
+    status: "blocked",
+    blockedreason: "stuck",
+    sessionid: null,
+  });
 });
 
 test("runs and effects written through the store read back from a reopened database", () => {

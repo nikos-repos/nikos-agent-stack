@@ -282,10 +282,11 @@ test("shutdown releases the stop decision and recovery blocks on dispatched work
   expect(await reopened.stop()).toBeUndefined();
 });
 
-test("a failed hidden send blocks factory without claiming dispatch; another session can start fresh", async () => {
+test("a failed hidden send blocks factory without claiming dispatch; another session and the stuck one can start fresh", async () => {
   await installWorkflow();
+  let refuseSend = true;
   await using original = host("original-session", () => {
-    throw new Error("host cannot schedule");
+    if (refuseSend) throw new Error("host cannot schedule");
   });
   await original.emit("session_start");
   await expectFailure(original.command("factory", "--idea build it"), /host cannot schedule/u);
@@ -329,6 +330,17 @@ test("a failed hidden send blocks factory without claiming dispatch; another ses
     "omnipotence",
     `𓂀 ${basename(workspace)} · review · working`,
   ]);
+
+  refuseSend = false;
+  await original.command("factory", "--fresh --idea build it");
+  expect(original.messages).toHaveLength(1);
+  const after = createStore({ path: dbPath, readonly: true });
+  try {
+    expect(after.getRun(blockedRunId)).toMatchObject({ status: "blocked", sessionid: null });
+    expect(after.getSessionRun("original-session")).toMatchObject({ status: "waiting_effect" });
+  } finally {
+    after.close();
+  }
 });
 
 test("status tells the user when a run failed or is waiting for their decision", async () => {

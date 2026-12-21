@@ -150,6 +150,7 @@ function registerFactory(
         await host.ensureLoaded();
         const { preview, fresh, idea, target } = factoryCommand.flags(args);
         const request = factoryCommand.request(context.cwd, target, idea);
+        const sessionId = sessionIdOf(context);
         const existing = fresh
           ? null
           : store.findActiveRunByInput("projectRoot", request.projectroot);
@@ -162,26 +163,36 @@ function registerFactory(
           return;
         }
         if (existing) {
-          if (existing.sessionid !== sessionIdOf(context))
-            store.bindSession(sessionIdOf(context), existing.id, true);
+          if (existing.sessionid !== sessionId) store.bindSession(sessionId, existing.id, true);
           const resumed = await host.engine.resume(existing.id);
           host.present(context, resumed, "continuing");
           return;
         }
         const entry: Record<string, string> = { kind: request.entry.kind };
         if (request.entry.value !== undefined) entry.value = request.entry.value;
-        const result = await host.engine.start(
-          host.engine.prepare(
-            {
-              processid: factoryCommand.processId,
-              sessionid: sessionIdOf(context),
-              mode: preview ? "plan" : "babysit",
-              input: jsonValueOf({ projectRoot: request.projectroot, entry }, "factory input"),
-              cwd: context.cwd,
-            },
-            (defaults) => profiles.snapshot(context.cwd, defaults, emptyProfile()),
-          ),
+        const input = host.engine.prepare(
+          {
+            processid: factoryCommand.processId,
+            sessionid: sessionId,
+            mode: preview ? "plan" : "babysit",
+            input: jsonValueOf({ projectRoot: request.projectroot, entry }, "factory input"),
+            cwd: context.cwd,
+          },
+          (defaults) => profiles.snapshot(context.cwd, defaults, emptyProfile()),
         );
+        // the store detaches the old run and creates the new one in one transaction, so a refused start keeps
+        // the binding. a run of another project is not named here, so the occupied session refuses the start.
+        const held = fresh ? store.getSessionRun(sessionId) : null;
+        const heldInput = held?.input;
+        const sameProject =
+          heldInput &&
+          typeof heldInput === "object" &&
+          !Array.isArray(heldInput) &&
+          heldInput.projectRoot === request.projectroot;
+        const result = await host.engine.start({
+          ...input,
+          detachrunid: sameProject ? held?.id : undefined,
+        });
         host.present(context, result, `${request.entry.kind} · ${basename(request.projectroot)}`);
       }),
   });
