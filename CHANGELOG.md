@@ -9,7 +9,8 @@
 ### changed
 
 - managed omp: `bun run omp:update` shows download and build progress, reuses source downloads and skips unchanged builds.
-- reasoning locks: `luna-fixer` is now `fixer`, locked to high instead of max. use `anthropic/claude-sonnet-5-5:high` for `task.agentModelOverrides.fixer`.
+- reasoning locks: `luna-fixer` is now `fixer`, locked to high instead of max. use `anthropic/claude-sonnet-5-6:high` for `task.agentModelOverrides.fixer`.
+- reasoning locks: a profile with one allowed level (`fixer`, `opus-coder`, `astra-reviewer`, `mythos-reviewer`) now drops every `effort` and runs at its pin. before, `med` passed for the high-only profiles, which on a model with a `minimal` level, such as sonnet 5.6, would have run them at medium.
 - reasoning locks: with the managed omp build, listed profiles now use their own reasoning settings even when the parent thinks less or turns thinking off. unlisted agents retain omp's parent ceiling. see the [build and rollback instructions](README.md#managed-omp-build).
 - terra advisor: the README and user guide say terra is off in each new session until `/advisor on`, and warn that setting `advisor.enabled: true` runs it, and bills its model, in every session.
 

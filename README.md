@@ -235,8 +235,9 @@ orchestrate prompt replaces omp's orchestration notice with an editable template
 
 on the [managed build](#managed-omp-build), listed profiles start at their own `task.agentModelOverrides` level or an allowed effort, even if the parent is thinking `off` or `auto` resolves lower. the exemption follows that child through later effort changes and revival. existing children keep the policy they spawned with. stock omp 19.8.5 and 19.8.6 still apply the parent ceiling after the extension runs.
 
-- a `task` item whose `effort` would put a listed agent outside its set loses that `effort` before it spawns. the configured pin then applies, and the model gets a note naming each drop. model capabilities and operator limits (`task.maxEffort` and `task.maxEffortByModel` on hints) still apply.
-- `lo` maps to `low`, `med` to `high`, `hi` to `max`. `medium` and `xhigh` are reachable only as a pinned level.
+- a profile with one allowed level always runs at its pin: any `effort` on its `task` item is dropped before it spawns, whatever levels its model has.
+- a profile with several allowed levels loses an `effort` that would put it outside its set, and its pin applies. for these, `lo` maps to `low`, `med` to `high`, `hi` to `max`; `medium` and `xhigh` are reachable only as a pinned level. the map assumes a model with exactly the five levels `low` to `max`.
+- the model gets a note naming each drop. model capabilities and operator limits (`task.maxEffort` and `task.maxEffortByModel` on hints) still apply.
 - the hook rewrites the call and never blocks it, because a blocked `task` call crashes omp's task card ([can1357/oh-my-pi#20544](https://github.com/can1357/oh-my-pi/issues/20544)).
 
 | agent | allowed |
