@@ -274,7 +274,10 @@ export interface Scope {
    */
   touch(path: string, cwd: string): void | (Unknown & { key: string });
   changes(cwd: string): ChangeSet | Unknown;
-  /** equal while the bound tree's content is unchanged; `error` when it could not be read, with a one-off key. */
+  /**
+   * equal while the bound tree and the first-touched files are unchanged; `error` when they could not be read,
+   * with a one-off key.
+   */
   fingerprint(cwd: string): { key: string; error: string | null };
   saved(): ScopeSave | null;
   /** rebuild a binding from the journal, including first-touch snapshots that were unreadable, which stay failed. */

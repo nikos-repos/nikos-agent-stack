@@ -89,11 +89,15 @@ type Baseline = {
 };
 /** a path's bytes before the request first wrote it: null when it did not exist, or why it could not be read. */
 type FirstTouch = string | null | { error: string };
-/** the active request's binding: its baseline, the journaled snapshot map's hash and first-touch snapshots. */
+/**
+ * the active request's binding: its baseline, the journaled snapshot map's hash and first-touch snapshots, whose
+ * relative keys resolve against `touchedFrom`.
+ */
 type Binding = Baseline & {
   requestId: string | undefined;
   snapshotsHash: string | null;
   firstTouch: Map<string, FirstTouch>;
+  touchedFrom: string | null;
 };
 /** a scope to resolve; a request scope also leaves out the baseline dirt it is handed. */
 type ResolveOptions = AuditOptions & { dirty?: ReadonlySet<string>; snapshots?: Snapshots };
@@ -122,6 +126,7 @@ const freshBinding = (): Binding => ({
   requestId: undefined,
   snapshotsHash: null,
   firstTouch: new Map(),
+  touchedFrom: null,
 });
 
 function isInside(root: string, path: string): boolean {
@@ -720,6 +725,7 @@ class RequestScope implements Scope {
     const outside = repoRoot !== null && !isInside(repoRoot, absolute);
     const key = isInside(cwd, absolute) ? normalizePath(relative(cwd, absolute)) : absolute;
     if ((sha !== null && !outside) || firstTouch.has(key)) return;
+    this.binding.touchedFrom = cwd;
     try {
       firstTouch.set(key, readSnapshot(absolute));
     } catch (error) {
@@ -759,14 +765,16 @@ class RequestScope implements Scope {
     }
   }
   fingerprint(cwd: string): { key: string; error: string | null } {
-    const { sha, firstTouch } = this.binding;
+    const { sha, firstTouch, touchedFrom } = this.binding;
     try {
-      if (sha !== null) return { key: treeKey(cwd, sha), error: null };
-      // without git, no core.fileMode applies, so the executable bit counts.
+      // no core.fileMode applies outside the bound repository, so the executable bit counts.
       const parts = [...firstTouch.keys()].sort().map((path) => {
-        const absolute = isAbsolute(path) ? path : resolve(cwd, path);
-        return `${path}:${untrackedMode(absolute, true)}:${hashContent(readSnapshot(absolute) ?? "")}`;
+        const absolute = isAbsolute(path) ? path : resolve(touchedFrom ?? cwd, path);
+        // hashed whole: the snapshot reader skips large files and decodes the rest as text.
+        const isFile = statSync(absolute, { throwIfNoEntry: false })?.isFile();
+        return `${path}:${untrackedMode(absolute, true)}:${isFile ? hashFile(absolute).hash : "none"}`;
       });
+      if (sha !== null) parts.push(treeKey(cwd, sha));
       return { key: parts.length ? hashContent(parts.join("\n")) : unknownKey(), error: null };
     } catch (error) {
       return { key: unknownKey(), error: String(error) };

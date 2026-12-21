@@ -313,6 +313,16 @@ test("a fingerprint holds while the bound tree is unchanged and never matches a 
     key: expect.stringMatching(/^unknown:/),
     error: expect.any(String),
   });
+  const outside = join(root, "outside.ts");
+  scope.touch(outside, root);
+  // larger than the snapshot reader takes, and changed without changing size.
+  const large = "x".repeat(2 * 1024 * 1024 + 1);
+  const keys = ["small", large, `${large.slice(1)}y`].map((content) => {
+    writeFileSync(outside, content);
+    return scope.fingerprint(repo);
+  });
+  expect(keys.map(({ error }) => error)).toEqual([null, null, null]);
+  expect(new Set(keys.map(({ key }) => key)).size).toBe(3);
   const loose = createScope();
   expect(loose.bind([plain], requestId)).toBeNull();
   expect(loose.fingerprint(plain).key).not.toBe(loose.fingerprint(plain).key);
