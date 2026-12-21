@@ -5,13 +5,16 @@
 ### removed
 
 - token-efficiency: `advisor-off.yml` is gone. terra is now documented as opt-in per session with `/advisor on`, and omp's `advisor.enabled` defaults to `false`, so the overlay changed nothing.
+- reasoning locks: the `sol-coder` and `mythos-reviewer` entries are gone. agents with those names are no longer locked.
 
 ### changed
 
 - managed omp: `bun run omp:update` shows download and build progress, reuses source downloads and skips unchanged builds.
 - reasoning locks: `luna-fixer` is now `fixer`, locked to high instead of max. use `anthropic/claude-sonnet-5-6:high` for `task.agentModelOverrides.fixer`.
-- reasoning locks: a profile with one allowed level (`fixer`, `opus-coder`, `astra-reviewer`, `mythos-reviewer`) now drops every `effort` and runs at its pin. before, `med` passed for the high-only profiles, which on a model with a `minimal` level, such as sonnet 5.6, would have run them at medium.
-- reasoning locks: `task`, `sol-coder` and `librarian` are checked against the levels their pinned model really has, instead of an assumed `low` to `max`. on sonnet 5.6, `med` runs `librarian` at medium. a profile with no `task.agentModelOverrides` pin in the global config.yml, or pinned to a model omp doesn't list, loses every `effort`.
+- reasoning locks (breaking): the lock for `opus-coder` is now `coder`, and the one for `astra-reviewer` is now `reviewer`. rename the agent files and their `task.agentModelOverrides` keys to match. an agent file named `reviewer` also replaces omp's bundled one, which `/review` uses.
+- reasoning locks: a profile with one allowed level (`fixer`, `coder`, `reviewer`) now drops every `effort` and runs at its pin. before, `med` passed for the high-only profiles, which on a model with a `minimal` level, such as sonnet 5.6, would have run them at medium.
+- reasoning locks: `task` and `librarian` are checked against the levels their pinned model really has, instead of an assumed `low` to `max`. on sonnet 5.6, `med` runs `librarian` at medium. a profile with no `task.agentModelOverrides` pin in the global config.yml, or pinned to a model omp doesn't list, loses every `effort`.
+- model pins: a pin now always moves to the newest release that has its `:level`, even when that release changes what a task `effort` resolves to. a newer release without the level is named in a warning; before, held-back releases were skipped silently.
 - reasoning locks: with the managed omp build, listed profiles now use their own reasoning settings even when the parent thinks less or turns thinking off. unlisted agents retain omp's parent ceiling. see the [build and rollback instructions](README.md#managed-omp-build).
 - terra advisor: the README and user guide say terra is off in each new session until `/advisor on`, and warn that setting `advisor.enabled: true` runs it, and bills its model, in every session.
 

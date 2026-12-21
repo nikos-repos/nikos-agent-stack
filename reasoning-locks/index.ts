@@ -17,10 +17,8 @@ type Level = "low" | "medium" | "high" | "xhigh" | "max";
  */
 const allowedLevels: Record<string, readonly Level[]> = {
   task: ["high", "xhigh"],
-  "astra-reviewer": ["high"],
-  "mythos-reviewer": ["high"],
-  "opus-coder": ["xhigh"],
-  "sol-coder": ["xhigh", "max"],
+  reviewer: ["high"],
+  coder: ["xhigh"],
   fixer: ["high"],
   librarian: ["medium", "high", "xhigh"],
 };

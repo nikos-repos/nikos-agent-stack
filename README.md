@@ -243,10 +243,8 @@ on the [managed build](#managed-omp-build), listed profiles start at their own `
 | agent | allowed |
 |---|---|
 | `task` | high, xhigh |
-| `astra-reviewer` | high |
-| `mythos-reviewer` | high |
-| `opus-coder` | xhigh |
-| `sol-coder` | xhigh, max |
+| `reviewer` | high |
+| `coder` | xhigh |
 | `fixer` | high |
 | `librarian` | medium, high, xhigh |
 
