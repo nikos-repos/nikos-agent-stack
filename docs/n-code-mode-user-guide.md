@@ -106,7 +106,7 @@ a directory-wide security contract in a `CONTRACTS` file:
 webhook payloads under this directory are untrusted until validated at the HTTP boundary.
 ```
 
-a ceiling in python, c#, typescript, and html. the checker reads comment text, so any comment style works:
+a ceiling in python, c#, typescript, and html. the checker reads comment text in these forms: lines that start with `//`, `///`, `//!`, `#` or `--`, and blocks that start a line with `/*`, `/**`, `/*!`, `<!--`, `"""`, `'''`, or jsx's `{/*` when the comment is alone in its braces. a contract in any other form, such as a comment after code on the same line, a `;` or `%` comment, or a python `r"""` string, is not seen:
 
 ```python
 # @cc [label:ceiling] all-pairs-dedup
@@ -164,13 +164,13 @@ the cli exits 0 on a clean check or successful list or ledger, 1 when a check fi
 
 - an invalid directive
 - a missing label or a label other than `product`, `security`, `architecture`, or `ceiling`
-- a missing prose body
-- a ceiling without an `until:` last line
+- a missing prose body; a ceiling's `until:` line alone doesn't count as one
+- a ceiling without an `until:` last line; doc tags such as `@returns` may follow it
 - a duplicate id inside a file, or across `CONTRACTS` files; when a scoped path contains a `CONTRACTS` file, a cross-file duplicate is reported on the in-scope side
 
 `check` scans the text files in which `git grep --untracked` finds `@cc`, tracked and untracked but not ignored, so it needs a git repository. git skips binaries and never enters a nested repository. `check` skips markdown examples; `list` includes directory-wide `CONTRACTS` but skips a markdown file's own examples. `ncm` does not judge prose or verify that code complies; the review skill does that. the exported `scan` and `runCli` functions are async and accept an optional `AbortSignal`; cancellation rejects rather than returning findings or a CLI status. the OMP `ncm` tool forwards its abort signal, and each checker git call has a 10 s timeout.
 
-source: [async checker and git deadline](../n-code-mode/ncm.ts#L198-L209), [contract detection](../n-code-mode/ncm.ts#L301-L355), [scan](../n-code-mode/ncm.ts#L365-L370), [cli cancellation](../n-code-mode/ncm.ts#L600-L629), [doctrine scoping, tool, and notice lifecycle](../n-code-mode/index.ts#L23-L245), [turn-start hook](../n-code-mode/hooks/turn-start.ts), [stop gate](../n-code-mode/hooks/stop.ts)
+source: [async checker and git deadline](../n-code-mode/ncm.ts#L203-L214), [contract detection](../n-code-mode/ncm.ts#L306-L360), [scan](../n-code-mode/ncm.ts#L370-L375), [cli cancellation](../n-code-mode/ncm.ts#L605-L634), [doctrine scoping, tool, and notice lifecycle](../n-code-mode/index.ts#L23-L245), [turn-start hook](../n-code-mode/hooks/turn-start.ts), [stop gate](../n-code-mode/hooks/stop.ts)
 
 ## review
 

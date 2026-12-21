@@ -29,8 +29,8 @@ const directivePattern = new RegExp(
   "u",
 );
 const directiveStart = /^@cc\b/u;
-const lineMarker = /^\s*(?:\/\/+|#+|--)\s?/u;
-const blockOpener = /^\s*(\/\*+|"""|'''|<!--)\s?/u;
+const lineMarker = /^\s*(?:\/\/+!?|#+|--)\s?/u;
+const blockOpener = /^\s*(\{?\/\*(?:\*+(?!\/))?!?|"""|'''|<!--)\s?/u;
 const blockDecoration = /^\s*\*+(?!\/)\s?/u;
 const closers: Record<string, string> = { '"""': '"""', "'''": "'''", "<!--": "-->" };
 const knownLabels = { product: true, security: true, architecture: true, ceiling: true } as const;
@@ -85,28 +85,31 @@ export interface ScanResult {
 function commentText(source: string, everyLine: boolean): Array<string | null> {
   const out: Array<string | null> = [];
   let closer: string | null = null;
+  // the output index where an open `{/*` block began, or -1. such a block is a jsx comment only when it is alone
+  // in its braces: `{/* note */ limit: 1}` is code, so its lines are taken back when the closer shows it.
+  let brace = -1;
   for (const raw of source.split("\n")) {
     if (everyLine) {
       out.push(raw.trim());
       continue;
     }
-    if (closer) {
-      const end = raw.indexOf(closer);
-      if (end >= 0) closer = null;
-      out.push((end < 0 ? raw : raw.slice(0, end)).replace(blockDecoration, "").trim());
-      continue;
-    }
-    const open = blockOpener.exec(raw);
-    if (open) {
-      const want = open[1].startsWith("/*") ? "*/" : closers[open[1]];
-      const rest = raw.slice(open[0].length);
-      const end = rest.indexOf(want);
-      if (end < 0) closer = want;
-      out.push((end < 0 ? rest : rest.slice(0, end)).trim());
-      continue;
-    }
-    const line = lineMarker.exec(raw);
-    out.push(line ? raw.slice(line[0].length).trim() : null);
+    let rest = raw;
+    if (!closer) {
+      const open = blockOpener.exec(raw);
+      if (!open) {
+        const line = lineMarker.exec(raw);
+        out.push(line ? raw.slice(line[0].length).trim() : null);
+        continue;
+      }
+      closer = open[1].includes("/*") ? "*/" : closers[open[1]];
+      brace = open[1].startsWith("{") ? out.length : -1;
+      rest = raw.slice(open[0].length);
+    } else if (!rest.trimStart().startsWith(closer)) rest = rest.replace(blockDecoration, "");
+    const end = rest.indexOf(closer);
+    out.push((end < 0 ? rest : rest.slice(0, end)).trim());
+    if (end < 0) continue;
+    if (brace >= 0 && !/^\*\/\s*\}\s*$/u.test(rest.slice(end))) out.fill(null, brace);
+    closer = null;
   }
   return out;
 }
@@ -135,13 +138,14 @@ function parseFile(file: string, source: string): Pick<ScanResult, "contracts" |
       .filter(([key]) => key === "label")
       .map(([, value]) => value);
 
-    // prose runs until the comment ends, a blank comment line, or the next directive.
-    // inside CONTRACTS a blank line is allowed; only the next directive or the end stops it.
+    // prose runs until the comment ends, a blank comment line, the next directive, or a doc tag
+    // (`@returns`) under the trailer. inside CONTRACTS a blank line is allowed.
     const prose: string[] = [];
     let j = i + 1;
     for (; j < lines.length; j++) {
       const next = lines[j];
       if (next === null || directiveStart.test(next) || (next === "" && !isContracts)) break;
+      if (/^@[a-z]/iu.test(next) && prose[prose.length - 1]?.startsWith("until:")) break;
       prose.push(next);
     }
     while (prose.length && prose[prose.length - 1] === "") prose.pop();
@@ -160,7 +164,8 @@ function parseFile(file: string, source: string): Pick<ScanResult, "contracts" |
         line,
         message: `contract ${id}: label must be product, security, architecture, or ceiling`,
       });
-    if (!prose.length) findings.push({ file, line, message: `contract ${id}: no prose body` });
+    if (!(trailer ? prose.slice(0, -1) : prose).some(Boolean))
+      findings.push({ file, line, message: `contract ${id}: no prose body` });
     else if (want && !trailer)
       findings.push({
         file,

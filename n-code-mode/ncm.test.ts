@@ -44,6 +44,8 @@ test("check reports malformed directives, invalid labels, missing prose and inco
       "// @cc [label:ceiling] early-ending",
       "// until: an index exists.",
       "// More prose.",
+      "// @cc [label:ceiling] only-ending",
+      "// until: an index exists.",
     ].join("\n"),
   );
   expect(await cli("check", file)).toEqual({
@@ -59,7 +61,8 @@ test("check reports malformed directives, invalid labels, missing prose and inco
       "broken.ts:10: ceiling no-ending: needs a until: trailer as its last line",
       "broken.ts:12: ceiling empty-ending: needs a until: trailer as its last line",
       "broken.ts:15: ceiling early-ending: needs a until: trailer as its last line",
-      "ncm: broken.ts: 9 findings in 1 files",
+      "broken.ts:18: contract only-ending: no prose body",
+      "ncm: broken.ts: 10 findings in 1 files",
     ],
   });
 });
@@ -99,6 +102,19 @@ describe("standalone check with no explicit path", () => {
       join(workspace, "page.html"),
       "<!-- @cc [label:ceiling,owner:web] text-only\nRender plain text.\nuntil: previews are supported. -->\n",
     );
+    writeFileSync(
+      join(workspace, "sort.ts"),
+      "/*//////\n * @cc [label:product] banner\n * Kept.\n */\n/**\n * @cc [label:ceiling] all-pairs\n * Compares every pair.\n * until: lists grow.\n * @returns the pairs\n */\n",
+    );
+    writeFileSync(
+      join(workspace, "view.tsx"),
+      "  {/**/}\n  {/* @cc [label:product] rows\n  Sorted. */}\n",
+    );
+    writeFileSync(join(workspace, "lib.rs"), "//! @cc [label:security] input\n//! Untrusted.\n");
+    writeFileSync(
+      join(workspace, "limits.ts"),
+      "// @cc [label:ceiling] limit\n// One page.\n// until: paging exists.\n{/* default */ limit: 1},\n// @cc [label:ceiling] size\n// Small.\n// until: rows grow.\n{/* default size\n   for everyone */ size: 2},\n",
+    );
     result = Bun.spawnSync([process.execPath, join(import.meta.dir, "ncm.ts"), "check"], {
       cwd: workspace,
       env: process.env,
@@ -114,7 +130,7 @@ describe("standalone check with no explicit path", () => {
       stderr: result.stderr.toString(),
     }).toEqual({
       exitCode: 0,
-      stdout: "ncm: clean. 1 contracts in 1 files (1 ceilings)\n",
+      stdout: "ncm: clean. 7 contracts in 5 files (4 ceilings)\n",
       stderr: "",
     });
   });
