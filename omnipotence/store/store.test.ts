@@ -314,17 +314,24 @@ test("a finished run refuses new effects, session binds and further moves", () =
   expect(store.getRun(run.id)).toMatchObject({ status: "completed", output: { done: true } });
 });
 
-test("a second dispatch claim on an already-claimed effect is not granted, and a dispatched effect blocks session moves", () => {
+test("a dispatch claim is not granted on an already-claimed effect or in a blocked run, and a dispatched effect blocks session moves", () => {
   const first = open();
   const second = open();
   const run = newRun(first, { sessionid: "s1" });
   const effect = first.requestEffect(run.id, review);
-  expect(first.claimEffectDispatching(run.id, effect.id, 1).claimed).toBe(true);
-  expect(second.claimEffectDispatching(run.id, effect.id, 1).claimed).toBe(false);
+  expect(first.claimEffectDispatching(run.id, effect.id, 1, run.id).claimed).toBe(true);
+  expect(second.claimEffectDispatching(run.id, effect.id, 1, run.id).claimed).toBe(false);
   first.markEffectDispatched(run.id, effect.id, 1);
   expect(() => second.bindSession("s2", run.id)).toThrow(
     `run ${run.id} has dispatched effect ${effect.id}; resolve it before session ownership changes`,
   );
+  const other = newRun(first, { sessionid: "s3" });
+  const waiting = first.requestEffect(other.id, review);
+  second.transitionRun(other.id, "blocked", null, "stuck");
+  expect(first.claimEffectDispatching(other.id, waiting.id, 1, other.id)).toMatchObject({
+    claimed: false,
+    effect: { status: "requested", dispatchingat: null },
+  });
 });
 
 test("expiry alone never takes a lease from a live engine, but a dead engine's expired lease is reclaimed", () => {

@@ -165,20 +165,21 @@ export class OmnipotenceHost {
     this.pi.appendEntry(stateEntry, { runid: run.id, status: run.status });
   }
 
+  // records the stored state that superseded a waiting result, which its own snapshot can predate.
   private appendSupersededState(result: AdvanceResult): void {
-    if (waiting(result) && (result.run.status === "blocked" || isTerminal(result.run.status))) {
-      this.appendState(result.run);
-    }
+    const run = waiting(result) ? this.store.getRun(result.run.id) : null;
+    if (run && (run.status === "blocked" || isTerminal(run.status))) this.appendState(run);
   }
 
   stale(result: AdvanceResult): boolean {
+    if (this.closed || result.run.sessionid !== this.activeSessionId) return true;
+    if (isTerminal(result.status)) return false;
+    const current = this.store.getRun(result.run.id)?.status;
     return (
-      this.closed ||
-      result.run.sessionid !== this.activeSessionId ||
+      isTerminal(current) ||
       (result.status === "waiting" &&
-        result.run.status !== "waiting_effect" &&
-        result.run.status !== "waiting_for_user") ||
-      (!isTerminal(result.status) && isTerminal(this.store.getRun(result.run.id)?.status))
+        (current === "blocked" ||
+          (result.run.status !== "waiting_effect" && result.run.status !== "waiting_for_user")))
     );
   }
 
@@ -260,7 +261,12 @@ export class OmnipotenceHost {
     let claimed = false;
     if (isUndispatched(effect)) {
       try {
-        const claim = this.store.claimEffectDispatching(effect.runid, effect.id, effect.fence);
+        const claim = this.store.claimEffectDispatching(
+          effect.runid,
+          effect.id,
+          effect.fence,
+          rootRunId,
+        );
         if (!claim.claimed) return false;
         claimed = true;
       } catch (error) {
@@ -361,7 +367,12 @@ export class OmnipotenceHost {
       };
       for (const effect of external) {
         try {
-          const claim = this.store.claimEffectDispatching(effect.runid, effect.id, effect.fence);
+          const claim = this.store.claimEffectDispatching(
+            effect.runid,
+            effect.id,
+            effect.fence,
+            result.run.id,
+          );
           if (claim.claimed) claimed.push(claim.effect);
         } catch (error) {
           if (!this.effectStillPending(result.run.id, effect)) continue;
@@ -370,6 +381,11 @@ export class OmnipotenceHost {
           if (!blockDispatch(`hidden-turn dispatch intent failed: ${message}`)) return scheduled;
           throw error;
         }
+      }
+      // the run can be blocked between two claims; none of the batch is sent then.
+      if (this.stale(result)) {
+        revertClaims();
+        return scheduled;
       }
       if (claimed.length > 0) {
         try {
@@ -400,7 +416,7 @@ export class OmnipotenceHost {
         scheduled = true;
       }
     }
-    this.appendState(result.run, result.status);
+    if (!this.stale(result)) this.appendState(result.run, result.status);
     return scheduled;
   }
 
@@ -448,9 +464,16 @@ export class OmnipotenceHost {
       if (!run) return;
       await this.ensureLoaded();
       const result = await this.current.advance(run.id);
+      // another process can block the run at any point after the advance.
+      const blockedSince = (): StopDecision => {
+        const current = this.store.getRun(run.id);
+        if (event.stop_hook_active || !waiting(result) || current?.status !== "blocked") return;
+        if (this.closed || current.sessionid !== this.activeSessionId) return;
+        return { decision: "block", reason: current.blockedreason ?? "run blocked" };
+      };
       if (this.stale(result)) {
         this.appendSupersededState(result);
-        return;
+        return blockedSince();
       }
       if (!waiting(result) || result.run.status === "waiting_for_user") {
         this.appendState(result.run, result.status);
@@ -474,7 +497,7 @@ export class OmnipotenceHost {
         };
       }
       if (this.schedule(result)) return;
-      if (this.stale(result)) return;
+      if (this.stale(result)) return blockedSince();
       if (event.stop_hook_active) return;
       const missing = result.effects.find(
         (effect) => effect.status === "requested" && !isControl(effect),

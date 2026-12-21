@@ -389,10 +389,17 @@ class OrchestrationStore extends StoreRegistry implements Store {
     return effect;
   }
 
-  claimEffectDispatching(runId: string, effectId: string, fence: number): DispatchClaim {
+  claimEffectDispatching(
+    runId: string,
+    effectId: string,
+    fence: number,
+    rootRunId: string,
+  ): DispatchClaim {
     return transact(this.data, () => {
       const effect = this.pendingEffect(runId, effectId, fence);
-      if (effect.dispatchedat || effect.dispatchingat) return { effect, claimed: false };
+      // blocking moves no fence, so the caller's older snapshot can still name an effect of a blocked run.
+      const blocked = this.requiredRun(rootRunId).status === "blocked";
+      if (blocked || effect.dispatchedat || effect.dispatchingat) return { effect, claimed: false };
       const dispatchingat = now();
       this.data
         .query("update effects set dispatching_at = ?, updated_at = ? where id = ?")

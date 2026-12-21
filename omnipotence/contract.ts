@@ -504,8 +504,16 @@ export interface Store {
   getEffectByKey(runId: string, key: string): EffectRecord | null;
   /** Idempotent per key: a replay with the same kind and input returns the stored effect. */
   requestEffect(runId: string, request: EffectRequest): EffectRecord;
-  /** `claimed` is false when another dispatcher already marked the effect. */
-  claimEffectDispatching(runId: string, effectId: string, fence: number): DispatchClaim;
+  /**
+   * `rootRunId` is the run the caller is advancing. `claimed` is false when another dispatcher already marked the
+   * effect, or when that run was blocked after the caller read it.
+   */
+  claimEffectDispatching(
+    runId: string,
+    effectId: string,
+    fence: number,
+    rootRunId: string,
+  ): DispatchClaim;
   markEffectDispatched(runId: string, effectId: string, fence: number): EffectRecord;
   revertEffectDispatch(runId: string, effectId: string, fence: number): EffectRecord;
   /** Every check `postEffect` makes, without writing; works on a readonly store. Returns the effect it would post to. */
