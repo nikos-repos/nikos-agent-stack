@@ -1,6 +1,6 @@
 import type { Model } from "@oh-my-pi/pi-ai";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { supportedLevels, taskEfforts } from "../task-effort.ts";
+import { supportedLevels } from "../task-effort.ts";
 
 type Pins = Record<string, unknown>;
 
@@ -9,27 +9,26 @@ type Pins = Record<string, unknown>;
  * At every session start, each `task.agentModelOverrides` and `modelRoles` entry in the global config.yml
  * written as `provider/id[:level]` moves to the newest authenticated model of its line: the same provider
  * and the same id once the version number is cut out (`gpt-6.2-astra` → `gpt-6.3-astra`, `claude-opus-5`
- * → `claude-opus-5-5`, never `-astra` → `-astra-pro`). A newer model qualifies only when it supports every
- * reasoning level the pinned one does and a task `effort` of `lo`, `med` and `hi` resolves to the same
- * levels on it, so a pinned `:level` and an `effort` hint keep their meaning; the `:level` suffix is
- * kept. Dated snapshots (an 8-digit run), `-latest` aliases, `@upstream`
- * routes, fallback lists and pins the registry doesn't list stay as written; project, overlay and
- * session-only values are never read or saved. Each record is saved with the host's own `omp config set`, and
- * only a save that exits 0 counts: its moves are named in one notice, a failed save in a warning with its
- * stderr, and its pins stay as they were. Only models loaded at session start count; a later release moves
- * the next session.
+ * → `claude-opus-5-5`, never `-astra` → `-astra-pro`). The `:level` suffix is kept, so a release that lacks
+ * that level is passed over for the newest one that has it, and named in a warning at every session start
+ * until then. A release may change what a task `effort` of `lo`, `med` or `hi` resolves to. Dated snapshots
+ * (an 8-digit run), `-latest` aliases, `@upstream` routes, fallback lists and pins the registry doesn't list
+ * stay as written; project, overlay and session-only values are never read or saved. Each record is saved
+ * with the host's own `omp config set`, and only a save that exits 0 counts: its moves are named in one
+ * notice, a failed save in a warning with its stderr, and its pins stay as they were. Only models loaded at
+ * session start count; a later release moves the next session.
  */
 export default function modelPins(pi: ExtensionAPI): void {
   pi.on("session_start", async (_event, ctx) => {
     const { settings } = pi.pi;
     const global = settings.getGlobalSettings() as {
-      task?: { agentModelOverrides?: Pins; maxEffort?: string };
+      task?: { agentModelOverrides?: Pins };
       modelRoles?: Pins;
     };
-    const ceiling = global.task?.maxEffort ?? "max";
     const models = ctx.models.list();
     const moved: string[] = [];
     const failed: string[] = [];
+    const held: string[] = [];
     for (const [key, pins] of [
       ["task.agentModelOverrides", global.task?.agentModelOverrides],
       ["modelRoles", global.modelRoles],
@@ -38,8 +37,12 @@ export default function modelPins(pi: ExtensionAPI): void {
       const moves: string[] = [];
       for (const [name, spec] of Object.entries(next)) {
         if (typeof spec !== "string") continue;
-        const latest = newest(spec, models, ceiling);
-        if (!latest) continue;
+        const level = levelSuffix.exec(spec)?.[0] ?? "";
+        const releases = newerReleases(spec.slice(0, spec.length - level.length), models);
+        const best = releases.find((m) => !level || supportedLevels(m).includes(level.slice(1)));
+        if (releases[0] !== best) held.push(`${name} ${spec}: ${releases[0].id} has no ${level}`);
+        if (!best) continue;
+        const latest = `${best.provider}/${best.id}${level}`;
         next[name] = latest;
         moves.push(`${name} ${spec} → ${latest}`);
       }
@@ -54,6 +57,8 @@ export default function modelPins(pi: ExtensionAPI): void {
       ctx.ui.notify(`model pins moved to the newest release: ${moved.join("; ")}`, "info");
     }
     if (failed.length) ctx.ui.notify(`model pins could not save: ${failed.join("; ")}`, "warning");
+    if (held.length)
+      ctx.ui.notify(`newer releases without the pinned level: ${held.join("; ")}`, "warning");
   });
 }
 
@@ -68,29 +73,22 @@ const ompScript = /\$bunfs|~BUN|%7EBUN/.test(Bun.main) ? [] : [Bun.main];
 
 const levelSuffix = /:(?:minimal|low|medium|high|xhigh|max)$/;
 
-function newest(spec: string, models: readonly Model[], ceiling: string): string | undefined {
-  const level = levelSuffix.exec(spec)?.[0] ?? "";
-  const ref = spec.slice(0, spec.length - level.length);
+/** Newer releases of the model `ref` (`provider/id`) names, newest first; none when omp doesn't list it. */
+function newerReleases(ref: string, models: readonly Model[]): Model[] {
   const slash = ref.indexOf("/");
-  const provider = ref.slice(0, slash);
   const id = ref.slice(slash + 1);
   const pinned = line(id);
-  const current = models.find((m) => m.provider === provider && m.id === id);
-  if (slash < 0 || !pinned || !current) return undefined;
-  const needs = supportedLevels(current);
-  const hints = (model: Model) => Object.values(taskEfforts(model, ceiling)).join("/");
-  let best = current;
-  let bestVersion = pinned.version;
-  for (const model of models) {
-    const candidate = model.provider === provider ? line(model.id) : undefined;
-    if (!candidate || candidate.key !== pinned.key || !newer(candidate.version, bestVersion))
-      continue;
-    const has = supportedLevels(model);
-    if (!needs.every((e) => has.includes(e)) || hints(model) !== hints(current)) continue;
-    best = model;
-    bestVersion = candidate.version;
-  }
-  return best === current ? undefined : `${provider}/${best.id}${level}`;
+  const siblings = models.filter((m) => m.provider === ref.slice(0, slash));
+  if (!pinned || !siblings.some((m) => m.id === id)) return [];
+  return siblings
+    .flatMap((model) => {
+      const release = line(model.id);
+      return release?.key === pinned.key && compare(release.version, pinned.version) > 0
+        ? [{ model, version: release.version }]
+        : [];
+    })
+    .sort((a, b) => compare(b.version, a.version))
+    .map(({ model }) => model);
 }
 
 /** The id split around its first version number: `claude-opus-5-5` → key `claude-opus-#`, version [5, 5]. */
@@ -101,10 +99,10 @@ function line(id: string): { key: string; version: number[] } | undefined {
   return { key: `${match[1]}#${match[3]}`, version: match[2].split(/[.-]/).map(Number) };
 }
 
-function newer(a: readonly number[], b: readonly number[]): boolean {
+function compare(a: readonly number[], b: readonly number[]): number {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     const diff = (a[i] ?? 0) - (b[i] ?? 0);
-    if (diff) return diff > 0;
+    if (diff) return diff;
   }
-  return false;
+  return 0;
 }

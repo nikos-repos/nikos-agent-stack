@@ -257,7 +257,8 @@ unlisted agents and the main session are untouched. the sets live in [`reasoning
 model pins keep the saved `task.agentModelOverrides` and `modelRoles` entries on the newest release of each model line.
 
 - at every session start, an entry written as `provider/id[:level]` in the global config.yml moves to the newest model omp lists for that provider whose id differs only in its version: `gpt-6.2-astra` becomes `gpt-6.3-astra`, `claude-opus-5` becomes `claude-opus-5-5`, but `gpt-6.3-astra` never becomes `gpt-6.3-astra-pro`. the `:level` suffix stays.
-- a newer release is skipped when it lacks any reasoning level the pinned model supports, or when a task `effort` of `lo`, `med` or `hi` would resolve to a different level on it under `task.maxEffort`, so a pinned `:level` and an `effort` hint keep their meaning. sonnet 5.5 therefore never moves to 5.6 by itself: 5.6 adds `minimal`, which makes `med` medium instead of high.
+- a newer release that lacks the pinned `:level` is passed over for the newest one that has it, and a warning names it at each session start. nothing else holds a pin back.
+- a release can change what a task `effort` means: sonnet 5.6 adds `minimal`, so `med` is medium there and high on 5.5. the [reasoning locks](#reasoning-locks) read the new model's levels, so locked profiles stay inside their sets.
 - each move is saved to config.yml and named in one notice. dated snapshots, `-latest` aliases, `@upstream` routes, fallback lists, models omp doesn't list, and project or session-only values stay as written.
 - only models omp has loaded when the session starts count; a release that appears later moves the next session.
 
