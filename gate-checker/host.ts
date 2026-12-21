@@ -1,6 +1,15 @@
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { StopDecision, StopEvent } from "../stop-slot.ts";
-import type { FrustrationInput, Level, MutationLease, ToolCall, ToolResult } from "./contract.ts";
+import type {
+  FrustrationInput,
+  Level,
+  MutationLease,
+  ToolCall,
+  ToolInput,
+  ToolResult,
+} from "./contract.ts";
 
 // omp's zod validates each untrusted host event before a handler reads it.
 type Schema<T> = { safeParse(value: unknown): { success: true; data: T } | { success: false } };
@@ -64,6 +73,22 @@ function extractText(content: string | ContentBlock[] | null | undefined): strin
     .map((item) => item.text ?? "")
     .join("\n");
 }
+const patchHeader = /^[ \t]*\[(.+)#[0-9a-f]{4}\][ \t]*\r?$/gim;
+const expandHome = (path: string): string =>
+  path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+/** a write or edit call's input with its target files spelled out; any other call's input as it came. */
+function namedTargets(
+  toolName: string,
+  { input: patch, _input, ...input }: ToolInput & { input?: string; _input?: string },
+): ToolInput {
+  if (toolName === "write" && input.path) return { ...input, path: expandHome(input.path) };
+  if (toolName !== "edit") return input;
+  const headers = [...(patch ?? _input ?? "").matchAll(patchHeader)].map(([, path]) =>
+    path.trim().replace(/^(?:'([^']*)'|"([^"]*)")$/, "$1$2"),
+  );
+  const paths = input.paths ?? (input.path ? [input.path] : headers);
+  return paths.length ? { ...input, paths: paths.map(expandHome) } : input;
+}
 /** the text blocks of the last assistant message on the session branch, or null when there is none. */
 export function lastAssistantText(context: ExtensionContext): string | null {
   const branch = context.sessionManager.getBranch();
@@ -82,7 +107,6 @@ function hostSchemas(zod: ExtensionAPI["zod"]) {
     path: zod.string().optional(),
     paths: zod.array(zod.string()).optional(),
     content: zod.string().optional(),
-    newText: zod.string().optional(),
     input: zod.string().optional(),
     _input: zod.string().optional(),
     command: zod.string().optional(),
@@ -107,8 +131,10 @@ function hostSchemas(zod: ExtensionAPI["zod"]) {
     output: zod.string().optional(),
     structuredOutput: zod.object({ data: manifestData.optional() }).optional(),
   });
+  const editedFile = { path: zod.string().optional(), diff: zod.string().optional() };
   const details = zod.object({
-    diff: zod.string().optional(),
+    ...editedFile,
+    perFileResults: zod.array(zod.object(editedFile)).optional(),
     results: zod.array(resultItem).optional(),
   });
   return {
@@ -312,14 +338,17 @@ export function registerHost(pi: ExtensionAPI, gate: GateHost, taxonomy: Taxonom
   });
   pi.on("tool_call", async (event, context) => {
     const parsed = parseEvent(schemas.toolCall, event);
-    const reason = parsed && (await gate.toolCall(parsed, context));
+    if (!parsed) return;
+    const input = namedTargets(parsed.toolName, parsed.input);
+    const reason = await gate.toolCall({ ...parsed, input }, context);
     if (reason) return { block: true, reason };
   });
   pi.on("tool_result", (event, context) => {
     const parsed = parseEvent(schemas.toolResult, event);
     if (!parsed) return;
-    const { toolName, toolCallId, input, details, isError } = parsed;
+    const { toolName, toolCallId, details, isError } = parsed;
     const text = extractText(parsed.content);
+    const input = namedTargets(toolName, parsed.input);
     const result = { toolName, toolCallId, input, text, details, isError };
     const notice = gate.toolResult(result, context);
     // append to the host's own content so non-text blocks such as images survive the notice.

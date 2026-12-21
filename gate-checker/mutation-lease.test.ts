@@ -83,10 +83,8 @@ test("one turn's write and destructive bash share one worktree lease, held until
 
 test("a multi-file edit takes the lease for its path inside the repository even when its first path lies outside", async () => {
   const gate = session("main");
-  const patch = "[../outside.txt#1a2b]\nPUT 1:\n+x\n[src/a.txt#3c4d]\nPUT 1:\n+y\n";
-  expect(
-    await gate.call({ toolName: "edit", toolCallId: "edit-1", input: { input: patch } }),
-  ).toBeNull();
+  const input = { paths: ["../outside.txt", "src/a.txt"] };
+  expect(await gate.call({ toolName: "edit", toolCallId: "edit-1", input })).toBeNull();
   expect(worktreeLease.inspect(repo)).toMatchObject({
     status: "held",
     record: { tool_call_id: "edit-1", target: "src/a.txt" },

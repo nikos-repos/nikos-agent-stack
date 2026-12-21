@@ -5,20 +5,16 @@ import { calls, findings, fixtureRepo, homePathLine, results, subagents } from "
 
 test("observes asks and resolves write and edit targets against the tool cwd", () => {
   const evidence = createEvidence();
-  expect(evidence.observeCall(calls.ask, fixtureRepo)).toEqual({ writes: null });
-  expect(evidence.observeCall({ ...calls.write, input: {} }, fixtureRepo)).toEqual({
-    writes: null,
-  });
+  expect(evidence.observeCall(calls.ask, fixtureRepo)).toEqual({ writes: [] });
+  expect(evidence.observeCall({ ...calls.write, input: {} }, fixtureRepo)).toEqual({ writes: [] });
   expect(evidence.snapshot()).toMatchObject({ askedUser: true, wroteFiles: false });
   expect(evidence.observeCall(calls.write, fixtureRepo)).toEqual({
-    writes: join(fixtureRepo, "src/new.ts"),
+    writes: [join(fixtureRepo, "src/new.ts")],
   });
-  expect(
-    evidence.observeCall(
-      { ...results.edit, input: { ...results.edit.input, cwd: "pkg" } },
-      fixtureRepo,
-    ),
-  ).toEqual({ writes: join(fixtureRepo, "pkg/src/parser.ts") });
+  const input = { cwd: "pkg", paths: ["src/parser.ts", "/elsewhere/tool.ts"] };
+  expect(evidence.observeCall({ ...results.edit, input }, fixtureRepo)).toEqual({
+    writes: [join(fixtureRepo, "pkg/src/parser.ts"), "/elsewhere/tool.ts"],
+  });
   expect(evidence.snapshot().wroteFiles).toBe(true);
 });
 
@@ -48,36 +44,27 @@ test("returns only successful write and edit additions with new-file line number
       ],
     ]),
   );
-  expect(
-    evidence.observeResult({
-      ...results.edit,
-      input: {
-        path: "src/parser.ts",
-        newText: "do not use replacement text when a diff is present",
-      },
-      details: {
-        diff: "--- a/src/parser.ts\n+++ b/src/parser.ts\n@@ -8,3 +8,4 @@\n same\n-old\n+new\n+extra\n same again\n@@ -21 +22 @@\n-old\n+newer\n",
-      },
-    }).added,
-  ).toEqual(
+  const parser = {
+    path: "src/parser.ts",
+    diff: "  8|same\n- 9|old\n+ 9|new\n+10|extra | kept\n 11|same again\n-21|old\n+22|newer",
+  };
+  const parserLines = [
+    { line: 9, text: "new" },
+    { line: 10, text: "extra | kept" },
+    { line: 22, text: "newer" },
+  ];
+  expect(evidence.observeResult({ ...results.edit, details: parser }).added).toEqual(
+    new Map([["src/parser.ts", parserLines]]),
+  );
+  const perFileResults = [parser, { path: "/elsewhere/tool.ts", diff: "+1|first" }];
+  const several = { diff: `${parser.diff}\n+1|first`, perFileResults };
+  expect(evidence.observeResult({ ...results.edit, details: several }).added).toEqual(
     new Map([
-      [
-        "src/parser.ts",
-        [
-          { line: 9, text: "new" },
-          { line: 10, text: "extra" },
-          { line: 22, text: "newer" },
-        ],
-      ],
+      ["src/parser.ts", parserLines],
+      ["/elsewhere/tool.ts", [{ line: 1, text: "first" }]],
     ]),
   );
-  expect(
-    evidence.observeResult({
-      ...results.edit,
-      details: undefined,
-      input: { path: "src/parser.ts", newText: "replacement" },
-    }).added,
-  ).toEqual(new Map([["src/parser.ts", [{ line: 1, text: "replacement" }]]]));
+  expect(evidence.observeResult({ ...results.edit, details: undefined }).added).toBeNull();
 });
 
 test("merges successful task results and replaces child reports when given a new list", () => {

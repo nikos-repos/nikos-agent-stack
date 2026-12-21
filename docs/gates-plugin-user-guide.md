@@ -215,7 +215,7 @@ source: [extension hooks](../gate-checker/host.ts), [lifecycle handlers](../gate
 
 ### inline marker feedback
 
-successful `write` and `edit` results receive an inline notice when that call adds a forbidden marker. the check examines only text introduced by the current tool call. the final session check remains a backstop for bash edits and subagent edits.
+successful `write` and `edit` results receive an inline notice when that call adds a forbidden marker. the check examines only text introduced by the current tool call. an `edit` is read from the per-file paths and numbered diffs in omp's result, so one call that edits several files is checked file by file. the final session check remains a backstop for bash edits and subagent edits.
 
 source: [inline additions](../gate-checker/evidence.ts), [tool-result handler](../gate-checker/extension.ts), [completion predicate](../gate-checker/rules/completion.ts)
 
@@ -451,7 +451,7 @@ source: [baseline, diff derivation, and request scope](../gate-checker/scope.ts)
 when the working directory is outside every git work tree (including a bare repository or a path inside a `.git` directory), the directory or the git binary is missing, or the repository has no commit yet, the extension:
 
 - shows `gate: <policy> · low: no git`.
-- snapshots a file before its first `write` or `edit` call.
+- snapshots a file before its first `write` or `edit` call. an `edit` names its files only in its patch headers (`[path#1A2B]`), and each of them is snapshotted; a leading `~/` means the home directory. the destination of an `MV` is not watched.
 - compares the first-touch snapshot with final content.
 - judges only watched paths.
 - uses a 2 mib snapshot-reader limit and skips non-regular or oversized files before reading.

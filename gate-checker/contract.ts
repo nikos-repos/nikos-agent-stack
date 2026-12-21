@@ -138,14 +138,12 @@ export type ReplayStanding = { current: ReadonlySet<ReplayRule> };
 
 /** shapes the root validates from untrusted host events before any module sees them. */
 export type TaskInput = { task?: string; context?: string; tasks?: TaskInput[] };
+/** `paths` holds every file an `edit` names: omp sends them only as patch headers, which the host layer reads. */
 export type ToolInput = {
   cwd?: string;
   path?: string;
   paths?: string[];
   content?: string;
-  newText?: string;
-  input?: string;
-  _input?: string;
   command?: string;
   task?: string;
   context?: string;
@@ -162,7 +160,10 @@ export type AgentResult = {
   output?: string;
   structuredOutput?: { data?: StructuredManifest };
 };
-export type ToolDetails = { diff?: string; results?: AgentResult[] };
+/** omp prints each line an edit added as `+<line in the new file>|<text>`. */
+export type EditedFile = { path?: string; diff?: string };
+/** an edit of one file carries that file's `path` and `diff` itself; `perFileResults` lists several. */
+export type ToolDetails = EditedFile & { perFileResults?: EditedFile[]; results?: AgentResult[] };
 /** `sessionId` when the event names one; otherwise the session comes from the host context. */
 export type ToolCall = {
   toolName: string;
@@ -302,13 +303,14 @@ export type EvidenceSnapshot = {
 /**
  * @cc [label:product] gate.evidence-tools
  * Evidence knows which tool names count as asking the user, writing files, reading snapshots and running
- * sub agents; no other module names a tool. A write or edit result returns the lines it added, so the
+ * sub agents. The host layer names `write` and `edit` only to read their target files from omp's arguments, and
+ * the mutation lease only to pick the calls it covers. A write or edit result returns the lines it added, so the
  * root can check them inline; a finding already flagged in this request is not flagged again.
  */
 export interface Evidence {
   reset(): void;
-  /** the path a call is about to write, resolved against cwd; null for calls that write nothing. */
-  observeCall(call: ToolCall, cwd: string): { writes: string | null };
+  /** the files a call is about to write, resolved against cwd; empty for calls that write nothing. */
+  observeCall(call: ToolCall, cwd: string): { writes: string[] };
   observeResult(result: ToolResult): { added: AddedMap | null };
   /** replace the request's child reports with this list, already merged by `Provenance.merge`. */
   setSubagents(reports: readonly SubagentReport[]): void;

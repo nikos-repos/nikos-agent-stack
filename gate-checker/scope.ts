@@ -739,8 +739,10 @@ class RequestScope implements Scope {
       const files = new Set(scope?.files.map((file) => file.path));
       const added = new Map<string, readonly AddedLine[]>(Object.entries(scope?.added ?? {}));
       const external = firstTouchDiff(firstTouch, cwd);
-      for (const path of external.changed) files.add(path);
-      for (const [path, lines] of external.added) added.set(path, lines);
+      // a bound request's own paths are repository-relative, so a first-touched path is named absolutely.
+      const named = (path: string): string => (repoRoot === null ? path : resolve(cwd, path));
+      for (const path of external.changed) files.add(named(path));
+      for (const [path, lines] of external.added) added.set(named(path), lines);
       // without git, only the paths the request first-touched can be judged.
       const watched = new Set([...firstTouch.keys()].map(normalizePath));
       return {

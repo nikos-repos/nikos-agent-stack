@@ -539,10 +539,10 @@ class GateRoot implements GateHost {
     if (this.sessionId === null) this.rememberSessionId(context);
     this.bindRepository(call.input, context);
     this.reportRepositoryLimit(call.input, context);
-    const { writes } = evidence.observeCall(call, context.cwd);
-    const touched = writes === null ? undefined : scope.touch(writes, context.cwd);
-    if (touched) {
-      this.logFailure(`first-touch snapshot could not be read for ${writes}`, touched.reason);
+    for (const path of evidence.observeCall(call, context.cwd).writes) {
+      const touched = scope.touch(path, context.cwd);
+      if (!touched) continue;
+      this.logFailure(`first-touch snapshot could not be read for ${path}`, touched.reason);
       this.appendJournal("snapshot_unreadable", { path: touched.key, error: touched.reason });
     }
     // block rather than rewrite: rewriting a shell command changes its meaning (`||`, `-a`, `-F`).
@@ -564,7 +564,7 @@ class GateRoot implements GateHost {
     }
     const fresh = evidence.unflagged(findings);
     if (!fresh.length) return null;
-    const path = result.input.path ?? "";
+    const path = [...added.keys()].join(", ");
     const tool = result.toolName;
     for (const { rule, detail } of fresh) this.record("inline_flag", { rule, path, detail, tool });
     return `\n[GATE CHECKER — inline]\n${fresh.map((hit) => `  • ${hit.detail}`).join("\n")}\nFix this now, while you are in the file. The completion gate checks it again at session stop.`;

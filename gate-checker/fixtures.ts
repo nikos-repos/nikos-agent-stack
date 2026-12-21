@@ -75,9 +75,9 @@ export const results: Record<string, ToolResult> = {
   edit: {
     toolName: "edit",
     toolCallId: "call-edit",
-    input: { path: "src/parser.ts" },
+    input: { paths: ["src/parser.ts"] },
     text: "edited src/parser.ts",
-    details: { diff: "--- a/src/parser.ts\n+++ b/src/parser.ts\n@@ -1,0 +2,1 @@\n+  return 1;\n" },
+    details: { path: "src/parser.ts", diff: "+2|  return 1;" },
     isError: false,
   },
   write: {

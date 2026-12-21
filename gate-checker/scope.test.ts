@@ -258,26 +258,26 @@ test("a claim matches the diff from the repository root, the tool cwd or an abso
   ).toEqual([true, true, true, false, false]);
 });
 
-test("a bound request first-touches only paths outside its repository, including a sibling sharing its name prefix", () => {
+test("a bound request first-touches only paths outside its repository and names them absolutely, so a same-named file inside stays separate", () => {
   const scope = createScope();
   known(scope.bind([repo], requestId));
   mkdirSync(join(root, "repo-other"));
-  scope.touch(join(repo, "c.txt"), root);
-  scope.touch(join(root, "repo-other", "tool.ts"), root);
-  writeFileSync(join(repo, "c.txt"), "inside\n");
-  writeFileSync(join(root, "repo-other", "tool.ts"), "outside\n");
+  const sibling = join(root, "repo-other", "tool.ts");
+  const namesake = join(root, "c.txt");
+  for (const path of [join(repo, "c.txt"), sibling, namesake]) scope.touch(path, root);
+  writeFileSync(join(repo, "c.txt"), "inside");
+  writeFileSync(sibling, "sibling");
+  writeFileSync(namesake, "outside");
   const changes = known(scope.changes(root));
-  expect([...changes.files]).toEqual(["c.txt", "repo-other/tool.ts"]);
+  expect([...changes.files]).toEqual(["c.txt", sibling, namesake]);
   expect(Object.fromEntries(changes.added)).toEqual({
-    "c.txt": [
-      { line: 1, text: "inside" },
-      { line: 2, text: "" },
-    ],
-    "repo-other/tool.ts": [
-      { line: 1, text: "outside" },
-      { line: 2, text: "" },
-    ],
+    "c.txt": [{ line: 1, text: "inside" }],
+    [sibling]: [{ line: 1, text: "sibling" }],
+    [namesake]: [{ line: 1, text: "outside" }],
   });
+  expect(changes.has("repo-other/tool.ts")).toBe(true);
+  expect(changes.has(sibling)).toBe(true);
+  expect(changes.has("repo-other/absent.ts")).toBe(false);
 });
 
 test("candidates list the declared cwd, the written paths and the session cwd, each at its nearest existing directory", () => {

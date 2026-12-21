@@ -339,7 +339,7 @@ test("the questionnaire stop decision wins over omnipotence's when the gate has 
   }
 });
 
-test("a write that adds a forbidden marker gets an inline notice appended after the host's own result blocks", async () => {
+test("a write or edit that adds a forbidden marker gets an inline notice appended after the host's own result blocks", async () => {
   const gate = session("main");
   const image = { type: "image", data: "aGk=", mimeType: "image/png" };
   const result = await gate.fire("tool_result", {
@@ -351,6 +351,34 @@ test("a write that adds a forbidden marker gets an inline notice appended after 
   });
   expect(result).toEqual({
     content: [image, { type: "text", text: expect.stringContaining("src/b.ts") }],
+  });
+  const edited = await gate.fire("tool_result", {
+    toolName: "edit",
+    toolCallId: "edit-1",
+    input: { input: `[src/c.ts#1a2b]\nPUT >6:\n+// ${marker}\n` },
+    content: [image],
+    details: { path: join(repo, "src/c.ts"), diff: ` 6|one\n+7|// ${marker}` },
+    isError: false,
+  });
+  expect(edited).toEqual({
+    content: [image, { type: "text", text: expect.stringContaining("src/c.ts` line 7") }],
+  });
+});
+
+test("an edit is judged by the files its patch headers name, outside the bound repository too", async () => {
+  const gate = session("main");
+  await gate.start();
+  const outside = join(workspace, "outside#1.ts");
+  await gate.fire("tool_call", {
+    toolName: "edit",
+    toolCallId: "edit-1",
+    input: { input: `[src/a.txt#1a2b]\nPUT 1.=1:\n+two\n["${outside}"#3c4d]\nPUT >$:\n+x\n` },
+  });
+  writeFileSync(outside, "/nonexistent-home/x\n");
+  await gate.stop("done");
+  expect(gate.notices).toContainEqual({
+    message: expect.stringContaining("hardcoded_home_path"),
+    level: "info",
   });
 });
 

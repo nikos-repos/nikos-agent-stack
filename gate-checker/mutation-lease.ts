@@ -13,7 +13,6 @@ import type {
   LeaseStatus,
   MutationLeaseGate,
   ToolCall,
-  ToolInput,
   WorktreeLease,
 } from "./contract.ts";
 
@@ -72,20 +71,6 @@ function isInternalUri(value: string): boolean {
   const trimmed = value.trim();
   return /^[A-Za-z][A-Za-z0-9+.-]*:/.test(trimmed) && !/^[A-Za-z]:[\\/]/.test(trimmed);
 }
-function effectiveLeaseInput(toolName: string, input: ToolInput): ToolInput {
-  if (toolName !== "edit" || input.path || input.paths) return input;
-  const patch = input.input ?? input._input ?? "";
-  if (!patch) return input;
-  const paths: string[] = [];
-  for (const line of patch.split(/\r?\n/)) {
-    const match = /^\s*\[([^#\r\n]+)#[0-9a-f]{4}\]\s*$/i.exec(line);
-    if (!match) continue;
-    const path = match[1].trim().replace(/^(?:'([^']*)'|"([^"]*)")$/, "$1$2");
-    if (path) paths.push(path);
-  }
-  if (!paths.length) return input;
-  return paths.length === 1 ? { ...input, path: paths[0], paths } : { ...input, paths };
-}
 /**
  * @cc [label:ceiling] destructive-bash-words
  * a bash call takes the lease only when `rm`, `rmdir`, `unlink` or `mv` appears as a word, also after a
@@ -108,10 +93,10 @@ function leaseScope(
     return null;
   const root = canonicalPath(repoRoot);
   if (!root) return null;
-  const input = effectiveLeaseInput(call.toolName, call.input);
+  const { input } = call;
   const contextCwd = context.cwd || ".";
   if (editsFile) {
-    const declaredPaths = call.toolName === "edit" && input.paths ? input.paths : [input.path];
+    const declaredPaths = input.paths ?? [input.path];
     if (input.cwd && isInternalUri(input.cwd)) return null;
     const declaredCwd = input.cwd ? absolutePathPreserving(contextCwd, input.cwd) : contextCwd;
     const targets: string[] = [];

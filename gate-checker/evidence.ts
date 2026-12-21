@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { AddedLine, AddedMap, CreateEvidence, EvidenceSnapshot } from "./contract.ts";
 import { SNAPSHOT_TAG } from "./contract.ts";
 import { provenance } from "./provenance.ts";
@@ -7,31 +7,11 @@ function isWriteTool(toolName: string): toolName is "write" | "edit" {
   return toolName === "write" || toolName === "edit";
 }
 
-function diffAdditions(diff: string, fallbackPath: string): AddedMap {
-  let lines: AddedLine[] | undefined = [];
-  const added: AddedMap = new Map([[fallbackPath, lines]]);
-  let newLine = 0;
-  for (const raw of diff.split("\n")) {
-    if (raw.startsWith("+++ ")) {
-      const header = raw.slice(4).trim();
-      const path = header === "/dev/null" ? "" : header.replace(/^b\//, "");
-      lines = path ? added.get(path) : undefined;
-      if (path && !lines) {
-        lines = [];
-        added.set(path, lines);
-      }
-      continue;
-    }
-    if (raw.startsWith("@@")) {
-      const match = raw.match(/@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-      if (match) newLine = Number(match[1]);
-      continue;
-    }
-    if (!lines) continue;
-    if (raw.startsWith("+")) lines.push({ line: newLine++, text: raw.slice(1) });
-    else if (raw.startsWith(" ")) newLine++;
-  }
-  return added;
+function diffAdditions(diff: string): AddedLine[] {
+  return [...diff.matchAll(/^\+\s*(\d+)\|(.*)$/gm)].map(([, line, text]) => ({
+    line: Number(line),
+    text,
+  }));
 }
 
 function freshEvidence(): EvidenceSnapshot & {
@@ -59,10 +39,10 @@ export const createEvidence: CreateEvidence = () => {
     },
     observeCall({ toolName, input }, cwd) {
       if (toolName === "ask") state.askedUser = true;
-      const { path } = input;
-      if (!isWriteTool(toolName) || !path) return { writes: null };
-      state.wroteFiles = true;
-      return { writes: isAbsolute(path) ? path : resolve(cwd, input.cwd ?? "", path) };
+      if (!isWriteTool(toolName)) return { writes: [] };
+      const paths = input.paths ?? (input.path ? [input.path] : []);
+      if (paths.length) state.wroteFiles = true;
+      return { writes: paths.map((path) => resolve(cwd, input.cwd ?? "", path)) };
     },
     observeResult({ toolName, input, text, details, isError }) {
       if (toolName === "read" || toolName === "edit") {
@@ -79,11 +59,14 @@ export const createEvidence: CreateEvidence = () => {
           state.subagents = provenance.merge(state.subagents, report);
         return { added: null };
       }
-      const { path } = input;
-      if (!isWriteTool(toolName) || !path) return { added: null };
-      if (toolName === "edit" && details?.diff) return { added: diffAdditions(details.diff, path) };
-      const content = toolName === "edit" ? input.newText : input.content;
-      if (content === undefined) return { added: null };
+      if (toolName === "edit") {
+        const added: AddedMap = new Map();
+        for (const { path, diff } of details?.perFileResults ?? (details ? [details] : []))
+          if (path && diff) added.set(path, [...(added.get(path) ?? []), ...diffAdditions(diff)]);
+        return { added: added.size ? added : null };
+      }
+      const { path, content } = input;
+      if (toolName !== "write" || !path || content === undefined) return { added: null };
       const lines = content.split("\n").map((text, index) => ({ line: index + 1, text }));
       return { added: new Map([[path, lines]]) };
     },
