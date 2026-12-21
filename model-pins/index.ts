@@ -1,5 +1,6 @@
 import type { Model } from "@oh-my-pi/pi-ai";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { supportedLevels, taskEfforts } from "../task-effort.ts";
 
 type Pins = Record<string, unknown>;
 
@@ -10,8 +11,8 @@ type Pins = Record<string, unknown>;
  * and the same id once the version number is cut out (`gpt-6.2-astra` → `gpt-6.3-astra`, `claude-opus-5`
  * → `claude-opus-5-5`, never `-astra` → `-astra-pro`). A newer model qualifies only when it supports every
  * reasoning level the pinned one does and a task `effort` of `lo`, `med` and `hi` resolves to the same
- * levels on it, so a pinned `:level` and the reasoning lock's effort map (five-level-effort-map) keep their
- * meaning; the `:level` suffix is kept. Dated snapshots (an 8-digit run), `-latest` aliases, `@upstream`
+ * levels on it, so a pinned `:level` and an `effort` hint keep their meaning; the `:level` suffix is
+ * kept. Dated snapshots (an 8-digit run), `-latest` aliases, `@upstream`
  * routes, fallback lists and pins the registry doesn't list stay as written; project, overlay and
  * session-only values are never read or saved. Each record is saved with the host's own `omp config set`, and
  * only a save that exits 0 counts: its moves are named in one notice, a failed save in a warning with its
@@ -76,16 +77,16 @@ function newest(spec: string, models: readonly Model[], ceiling: string): string
   const pinned = line(id);
   const current = models.find((m) => m.provider === provider && m.id === id);
   if (slash < 0 || !pinned || !current) return undefined;
-  const needs = efforts(current);
-  const effortMap = taskEfforts(needs, ceiling);
+  const needs = supportedLevels(current);
+  const hints = (model: Model) => Object.values(taskEfforts(model, ceiling)).join("/");
   let best = current;
   let bestVersion = pinned.version;
   for (const model of models) {
     const candidate = model.provider === provider ? line(model.id) : undefined;
     if (!candidate || candidate.key !== pinned.key || !newer(candidate.version, bestVersion))
       continue;
-    const has = efforts(model);
-    if (!needs.every((e) => has.includes(e)) || taskEfforts(has, ceiling) !== effortMap) continue;
+    const has = supportedLevels(model);
+    if (!needs.every((e) => has.includes(e)) || hints(model) !== hints(current)) continue;
     best = model;
     bestVersion = candidate.version;
   }
@@ -106,26 +107,4 @@ function newer(a: readonly number[], b: readonly number[]): boolean {
     if (diff) return diff > 0;
   }
   return false;
-}
-
-/** omp's own rule (getSupportedEfforts): a non-reasoning model offers no levels, whatever its metadata says. */
-function efforts(model: Model): readonly string[] {
-  return model.reasoning ? (model.thinking?.efforts ?? []) : [];
-}
-
-const effortOrder = ["minimal", "low", "medium", "high", "xhigh", "max", "persistent"];
-
-/**
- * @cc [label:ceiling] mirrored-task-effort
- * What `lo`, `med` and `hi` resolve to on a ladder, mirroring omp's `resolveTaskEffortLevel`: lowest, lower
- * middle and highest, each clamped to the highest ladder level at or under `task.maxEffort`. Ignores
- * `task.maxEffortByModel`.
- * until: omp exposes its task-effort resolver to extensions.
- */
-function taskEfforts(ladder: readonly string[], ceiling: string): string {
-  const cap =
-    ladder.findLast((l) => effortOrder.indexOf(l) <= effortOrder.indexOf(ceiling)) ?? ceiling;
-  return [ladder[0], ladder[(ladder.length - 1) >> 1], ladder[ladder.length - 1]]
-    .map((l) => (effortOrder.indexOf(l) > effortOrder.indexOf(cap) ? cap : l))
-    .join("/");
 }

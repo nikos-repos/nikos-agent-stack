@@ -4,7 +4,7 @@
  * setup: manifest extensions, a synthetic task call and a custom notice; task and write are active tools.
  * steps: request a low-effort task and send the orchestration notice through the context hook.
  * pass when:
- * - j8.1: only listed profiles opt out of parent thinking; invalid effort is removed with a note (`allowed-levels`, `rewrite-not-block`).
+ * - j8.1: only listed profiles opt out of parent thinking; an effort outside a profile's set on its pinned model is removed with a note (`allowed-levels`, `rewrite-not-block`).
  * - j8.2: the notice is replaced by a rendered orchestration prompt that names the active dispatch/edit tools.
  */
 import { expect, test } from "bun:test";
@@ -35,6 +35,19 @@ test("reasoning locks rewrite invalid effort and orchestration renders the activ
   ).toEqual({
     input: { agent: "fixer", task: "repair the sample" },
     additionalContext: expect.stringContaining("fixer: fixer always runs at high; omit effort"),
+  });
+  const librarian = (effort: string) =>
+    host.emit("tool_call", {
+      toolName: "task",
+      toolCallId: `s8-six-levels-${effort}`,
+      input: { agent: "librarian", effort, task: "check the sample" },
+    });
+  expect(await librarian("med")).toBeUndefined();
+  expect(await librarian("lo")).toEqual({
+    input: { agent: "librarian", task: "check the sample" },
+    additionalContext: expect.stringContaining(
+      'effort "lo" would run librarian at minimal; allowed medium/high/xhigh (effort med, or omit effort)',
+    ),
   });
   expect(await host.emit("before_subagent_spawn", { agent: "fixer" })).toMatchObject({
     independentThinking: true,

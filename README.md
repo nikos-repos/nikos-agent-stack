@@ -235,8 +235,8 @@ orchestrate prompt replaces omp's orchestration notice with an editable template
 
 on the [managed build](#managed-omp-build), listed profiles start at their own `task.agentModelOverrides` level or an allowed effort, even if the parent is thinking `off` or `auto` resolves lower. the exemption follows that child through later effort changes and revival. existing children keep the policy they spawned with. stock omp 19.8.5 and 19.8.6 still apply the parent ceiling after the extension runs.
 
-- a profile with one allowed level always runs at its pin: any `effort` on its `task` item is dropped before it spawns, whatever levels its model has.
-- a profile with several allowed levels loses an `effort` that would put it outside its set, and its pin applies. for these, `lo` maps to `low`, `med` to `high`, `hi` to `max`; `medium` and `xhigh` are reachable only as a pinned level. the map assumes a model with exactly the five levels `low` to `max`.
+- a profile with one allowed level always runs at its pin: any `effort` on its `task` item is dropped before it spawns.
+- a profile with several allowed levels loses an `effort` that would put it outside its set, and its pin applies. the lock reads the levels of the model pinned in the global config.yml: `lo` is its lowest, `med` its lower middle, `hi` its highest. on a model with `low` to `max`, `med` is `high`; on one that also has `minimal`, such as sonnet 5.6, `med` is `medium`. with no pin, or a pinned model omp doesn't list, every `effort` is dropped.
 - the model gets a note naming each drop. model capabilities and operator limits (`task.maxEffort` and `task.maxEffortByModel` on hints) still apply.
 - the hook rewrites the call and never blocks it, because a blocked `task` call crashes omp's task card ([can1357/oh-my-pi#20544](https://github.com/can1357/oh-my-pi/issues/20544)).
 
@@ -257,7 +257,7 @@ unlisted agents and the main session are untouched. the sets live in [`reasoning
 model pins keep the saved `task.agentModelOverrides` and `modelRoles` entries on the newest release of each model line.
 
 - at every session start, an entry written as `provider/id[:level]` in the global config.yml moves to the newest model omp lists for that provider whose id differs only in its version: `gpt-6.2-astra` becomes `gpt-6.3-astra`, `claude-opus-5` becomes `claude-opus-5-5`, but `gpt-6.3-astra` never becomes `gpt-6.3-astra-pro`. the `:level` suffix stays.
-- a newer release is skipped when it lacks any reasoning level the pinned model supports, or when a task `effort` of `lo`, `med` or `hi` would resolve to a different level on it under `task.maxEffort`, so a pinned `:level` and the [reasoning locks](#reasoning-locks) effort map keep their meaning.
+- a newer release is skipped when it lacks any reasoning level the pinned model supports, or when a task `effort` of `lo`, `med` or `hi` would resolve to a different level on it under `task.maxEffort`, so a pinned `:level` and an `effort` hint keep their meaning. sonnet 5.5 therefore never moves to 5.6 by itself: 5.6 adds `minimal`, which makes `med` medium instead of high.
 - each move is saved to config.yml and named in one notice. dated snapshots, `-latest` aliases, `@upstream` routes, fallback lists, models omp doesn't list, and project or session-only values stay as written.
 - only models omp has loaded when the session starts count; a release that appears later moves the next session.
 
@@ -307,6 +307,7 @@ gate checker owns the only `session_stop` handler. it decides first, then asks t
 | [`advisor/`](advisor/) | terra's [`WATCHDOG.yml`](advisor/WATCHDOG.yml), `/advisor-install` and the `nikos-advisor` cli |
 | [`n-code-mode/`](n-code-mode/) | omp extension, `ncm` checker, [`doctrine.md`](n-code-mode/doctrine.md), claude code hooks and the review skill |
 | [`stop-slot.ts`](stop-slot.ts) | shared per-session stop slots and their order |
+| [`task-effort.ts`](task-effort.ts) | the level a task `effort` runs a model at, shared by reasoning locks and model pins |
 | [`scenarios/`](scenarios/) | end-to-end scenarios s1–s10 |
 | [`package.json`](package.json) | extension entry points, exports, bins and packaged files |
 

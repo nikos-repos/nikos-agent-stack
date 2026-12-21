@@ -79,6 +79,14 @@ export function writeBlueprint(root: string) {
   return source;
 }
 
+/** The pinned models the reasoning locks look up: one with omp's usual five levels, one with `minimal` too. */
+const fiveLevels = ["low", "medium", "high", "xhigh", "max"];
+const pinnedModels: Record<string, unknown> = {
+  "fixture/five:xhigh": { reasoning: true, thinking: { efforts: fiveLevels } },
+  "fixture/six:xhigh": { reasoning: true, thinking: { efforts: ["minimal", ...fiveLevels] } },
+};
+const pins = { task: "fixture/five:xhigh", librarian: "fixture/six:xhigh" };
+
 /** A host lifecycle per synthetic session; an empty result lets subsequent handlers run. */
 export async function loadHost(cwd: string, sessionId: string, activeTools: string[] = []) {
   const handlers = new Map<string, Handler[]>();
@@ -101,7 +109,7 @@ export async function loadHost(cwd: string, sessionId: string, activeTools: stri
       getSessionFile: () => join(cwd, "session.jsonl"),
       getBranch: () => branch,
     },
-    models: { list: () => [] },
+    models: { list: () => [], resolve: (spec: string) => pinnedModels[spec] },
     ui: {
       notify: (message: string, level: string) => notices.push({ message, level }),
       setStatus: (key: string, text?: string) => statuses.set(key, text),
@@ -134,7 +142,7 @@ export async function loadHost(cwd: string, sessionId: string, activeTools: stri
     sendMessage: (...args: Parameters<ExtensionAPI["sendMessage"]>) => messages.push(args),
     getActiveTools: () => activeTools,
     events,
-    pi: { settings: { getGlobalSettings: () => ({}) } },
+    pi: { settings: { getGlobalSettings: () => ({ task: { agentModelOverrides: pins } }) } },
   } as unknown as ExtensionAPI;
 
   const emit = async (name: string, payload: Record<string, unknown> = {}) => {

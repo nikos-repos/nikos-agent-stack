@@ -1,17 +1,19 @@
 import type { BeforeSubagentSpawnEventResult, ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { taskEfforts } from "../task-effort.ts";
 
 type Level = "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
  * @cc [label:product] allowed-levels
  * Reasoning levels each subagent profile may run at. An agent with one allowed level always runs at its
- * pin: any `effort` on its `task` item is dropped, whatever levels its model has. An agent with several
- * loses an `effort` that would put it outside its set. Drops happen before anything spawns, and the model
- * gets a note naming each one. On the managed host, listed profiles use their pin or an allowed hint
- * independently of the parent's thinking level. Stock omp still applies its parent ceiling.
- * Unlisted agents and the main session are untouched. Assumes, unchecked, that
- * every pinned level sits inside its agent's set, and that a blank `agent` spawns `task`: omp's
- * default unless the session's spawn list names another agent first.
+ * pin: any `effort` on its `task` item is dropped. An agent with several loses an `effort` that would put it
+ * outside its set on the model its pin names, or whose level can't be known because the global config.yml
+ * has no `task.agentModelOverrides` pin for it or omp doesn't list that model. Drops happen before anything
+ * spawns, and the model gets a note naming each one. On the managed host, listed profiles use their pin or an
+ * allowed hint independently of the parent's thinking level. Stock omp still applies its parent ceiling.
+ * Unlisted agents and the main session are untouched. Project and session-only pins are not read. Assumes,
+ * unchecked, that every pinned level sits inside its agent's set, and that a blank `agent` spawns `task`:
+ * omp's default unless the session's spawn list names another agent first.
  */
 const allowedLevels: Record<string, readonly Level[]> = {
   task: ["high", "xhigh"],
@@ -22,15 +24,6 @@ const allowedLevels: Record<string, readonly Level[]> = {
   fixer: ["high"],
   librarian: ["medium", "high", "xhigh"],
 };
-
-/**
- * @cc [label:ceiling] five-level-effort-map
- * omp maps `effort` onto the model's supported levels: lo = lowest, med = lower middle, hi = highest.
- * Every agent with several allowed levels is pinned to a model with exactly the five levels low to max,
- * so lo = low, med = high, hi = max. Agents with one allowed level never use this map.
- * until: an agent with several allowed levels is pinned to a model with any other set of levels.
- */
-const effortLevels: Record<string, Level> = { lo: "low", med: "high", hi: "max" };
 
 /**
  * @cc [label:architecture] rewrite-not-block
@@ -47,23 +40,30 @@ export default function reasoningLocks(pi: ExtensionAPI): void {
     if (Object.hasOwn(allowedLevels, agent)) return independent;
   });
 
-  pi.on("tool_call", (event) => {
+  pi.on("tool_call", (event, ctx) => {
     if (event.toolName !== "task") return;
+    const { task } = pi.pi.settings.getGlobalSettings() as {
+      task?: { agentModelOverrides?: Record<string, unknown>; maxEffort?: string };
+    };
     const dropped: string[] = [];
     const clamp = (item: unknown): unknown => {
       const agent = text(item, "agent")?.trim() || "task";
       const effort = text(item, "effort");
-      const allowed = Object.hasOwn(allowedLevels, agent) ? allowedLevels[agent] : undefined;
-      const level = effort && effortLevels[effort];
-      if (!allowed || !level) return item;
+      const allowed: readonly string[] | undefined = Object.hasOwn(allowedLevels, agent)
+        ? allowedLevels[agent]
+        : undefined;
+      if (!allowed || !effort) return item;
       const name = text(item, "name") ?? agent;
       if (allowed.length === 1) {
         dropped.push(`${name}: ${agent} always runs at ${allowed[0]}; omit effort`);
       } else {
-        if (allowed.includes(level)) return item;
-        const ok = Object.keys(effortLevels).filter((e) => allowed.includes(effortLevels[e]));
+        const pin = text(task?.agentModelOverrides, agent);
+        const model = pin && ctx.models.resolve(pin);
+        const levels = model ? taskEfforts(model, task?.maxEffort) : {};
+        if (allowed.includes(levels[effort])) return item;
+        const ok = Object.keys(levels).filter((e) => allowed.includes(levels[e]));
         dropped.push(
-          `${name}: effort "${effort}" would run ${agent} at ${level}; allowed ${allowed.join("/")} (effort ${ok.join("/")}, or omit effort)`,
+          `${name}: effort "${effort}" would run ${agent} at ${levels[effort] ?? "an unknown level"}; allowed ${allowed.join("/")} (effort ${ok.join("/") || "none"}, or omit effort)`,
         );
       }
       const { effort: _, ...rest } = item as Record<string, unknown>;

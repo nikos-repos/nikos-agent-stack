@@ -81,6 +81,7 @@
     "gate-checker/rules/subagent.ts",
     "gate-checker/scope.ts",
     "stop-slot.ts",
+    "task-effort.ts",
     "omnipotence/api.ts",
     "omnipotence/bin.ts",
     "omnipotence/blueprints.ts",
