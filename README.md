@@ -1,6 +1,6 @@
 # nikos agent stack
 
-an omp plugin that adds delivery gates, a durable workflow engine, a questionnaire gate, per-agent reasoning locks, self-updating model pins, a passive terra advisor and contract-driven coding rules to an omp installation. it loads eight omp extensions and ships four command-line tools.
+an omp plugin that adds delivery gates, a durable workflow engine, a questionnaire gate, per-agent reasoning locks, self-updating model pins, a slow-command reminder, a passive terra advisor and contract-driven coding rules to an omp installation. it loads nine omp extensions and ships four command-line tools.
 
 | feature | ships as | does |
 |---|---|---|
@@ -10,6 +10,7 @@ an omp plugin that adds delivery gates, a durable workflow engine, a questionnai
 | [orchestrate prompt](#orchestrate-prompt) | omp extension | replaces omp's orchestration notice with an editable template |
 | [reasoning locks](#reasoning-locks) | omp extension | keeps each subagent profile inside its allowed reasoning levels |
 | [model pins](#model-pins) | omp extension | moves each saved model pin to the newest release of its line |
+| [slow commands](#slow-commands) | omp extension | reminds the model to speed up after a command it waited on for over 15 seconds |
 | [terra advisor](#terra-advisor) | native omp advisor + `nikos-advisor` cli | sends source-backed notes through omp's advisor system |
 | [n-code-mode](#n-code-mode) | omp extension + `ncm` cli + claude code plugin | injects the coding standards, plus the `@cc` contract rules where a repository uses them, and checks contracts |
 
@@ -282,6 +283,16 @@ model pins keep the saved `task.agentModelOverrides` and `modelRoles` entries on
 - each move is saved to config.yml and named in one notice. dated snapshots, `-latest` aliases, `@upstream` routes, fallback lists, models omp doesn't list, and project or session-only values stay as written.
 - only models omp has loaded when the session starts count; a release that appears later moves the next session.
 
+## slow commands
+
+slow commands reminds the model to speed up after a command that took long.
+
+- when the model waited more than 15 seconds on a `bash` call, one hidden reminder follows the result: split slow work into independent parts and run them together, keep measuring scripts to about a minute, and still run every check. it comes at most once a minute, and each subagent is counted on its own.
+- the text is [anthropic's reminder for opus 5.6](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-6#slow-commands), word for word. it cut average time by about 15 percent in their tests. it runs on every model here, but its effect on the others is unmeasured.
+- it never blocks, shortens or stops a command. stopping a command yourself never sends a reminder or restarts the agent.
+- `bun token-efficiency/slow-commands.ts --since 2026-12-22` shows whether it helps. the 30 days before it, to compare with: 1.9% of 61,026 commands were slow and took 42.6% of command time; on opus 5.5 it was 4.9%, and on opus 5.6 11.4% of only 263.
+- to turn it off, remove `./slow-commands/index.ts` from `omp.extensions` in `package.json` and restart the session.
+
 ## terra advisor
 
 terra is a passive, read-only watchdog inside omp's native advisor system.
@@ -314,6 +325,7 @@ gate checker owns the only `session_stop` handler. it decides first, then asks t
 - `bun test` runs the suite, including the end-to-end scenarios s1–s10 in [`scenarios/`](scenarios/). [`docs/testing.md`](docs/testing.md) explains it; [`docs/test-map.md`](docs/test-map.md) names each module's test.
 - `bun run verify` runs check and the tests owning changed sources; `--full` runs the whole suite.
 - `token-efficiency/measure.ts` measures per-task token use and cost, then scores the tasks by gate outcome: a task takes the last gate result recorded before the next user message. it prints count, share, and mean and median cost per outcome, the gate pass rate, the verify pass rate, and how many session files it couldn't read. it is dev only and not published.
+- `token-efficiency/slow-commands.ts` counts the commands over 15 seconds and their share of command time, per model, and the reminders sent. it is dev only and not published.
 
 ## repository map
 
@@ -325,6 +337,7 @@ gate checker owns the only `session_stop` handler. it decides first, then asks t
 | [`orchestrate-prompt/`](orchestrate-prompt/) | prompt extension and the bundled [`prompt.md`](orchestrate-prompt/prompt.md) |
 | [`reasoning-locks/`](reasoning-locks/) | reasoning lock extension |
 | [`model-pins/`](model-pins/) | model pin extension |
+| [`slow-commands/`](slow-commands/) | slow-command reminder extension |
 | [`advisor/`](advisor/) | terra's [`WATCHDOG.yml`](advisor/WATCHDOG.yml), `/advisor-install` and the `nikos-advisor` cli |
 | [`n-code-mode/`](n-code-mode/) | omp extension, `ncm` checker, [`doctrine.md`](n-code-mode/doctrine.md), claude code hooks and the review skill |
 | [`stop-slot.ts`](stop-slot.ts) | shared per-session stop slots and their order |

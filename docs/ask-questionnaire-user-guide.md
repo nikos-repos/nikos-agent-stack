@@ -273,7 +273,7 @@ the manifest exposes this package surface:
 
 | manifest field | current behavior |
 |---|---|
-| `omp.extensions` | loads `./gate-checker/index.ts`, `./omnipotence/index.ts`, `./ask-questionnaire/index.ts`, `./orchestrate-prompt/index.ts`, `./n-code-mode/index.ts`, `./advisor/index.ts`, `./reasoning-locks/index.ts`, and `./model-pins/index.ts` |
+| `omp.extensions` | loads `./gate-checker/index.ts`, `./omnipotence/index.ts`, `./ask-questionnaire/index.ts`, `./orchestrate-prompt/index.ts`, `./n-code-mode/index.ts`, `./advisor/index.ts`, `./reasoning-locks/index.ts`, `./model-pins/index.ts`, and `./slow-commands/index.ts` |
 | `files` | publishes `ask-questionnaire/index.ts` and `stop-slot.ts` among the package files |
 | `bin` | provides `gate-checker`, `omnipotence`, `ncm`, and `nikos-advisor`; none is questionnaire-specific |
 | `exports` | provides only `./gate-cli` and `./omnipotence` |

@@ -73,8 +73,10 @@ Each source file and the test file that owns it. A module's guards live in its o
 |`scenarios/fixtures/state/blueprints/pack/1.0.0/5c63761b1da71de24b823bea7e12c87ae0e616828b6a91ebf819be6f96239685/processes/main.js`|`scenarios/s10-legacy-state.test.ts`|
 |`scenarios/generate-s10.ts`|`scenarios/s10-legacy-state.test.ts`|
 |`scenarios/host.ts`|untested|
+|`slow-commands/index.ts`|untested|
 |`stop-slot.ts`|`gate-checker/index.test.ts`|
 |`task-effort.ts`|`scenarios/s8-host-rewrites.test.ts`|
 |`test-workspace.ts`|untested|
 |`token-efficiency/measure.ts`|untested|
+|`token-efficiency/slow-commands.ts`|untested|
 |`verify.ts`|untested|

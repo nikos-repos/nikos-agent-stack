@@ -51,7 +51,8 @@
       "./n-code-mode/index.ts",
       "./advisor/index.ts",
       "./reasoning-locks/index.ts",
-      "./model-pins/index.ts"
+      "./model-pins/index.ts",
+      "./slow-commands/index.ts"
     ]
   },
   "files": [
@@ -107,6 +108,7 @@
     "ask-questionnaire/index.ts",
     "reasoning-locks/index.ts",
     "model-pins/index.ts",
+    "slow-commands/index.ts",
     "orchestrate-prompt/index.ts",
     "orchestrate-prompt/prompt.md",
     "docs/orchestrate-prompt-user-guide.md",

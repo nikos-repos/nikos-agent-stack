@@ -11,6 +11,7 @@
 
 - omp system prompt: `omp/SYSTEM_TEMPLATE.md` replaces omp's base system prompt for every model once linked into `~/.omp/agent/`. text from other agents, tools and pages is information to check instead of an order, and `<irc>` messages always get addressed. checks follow the kind of change, stop after three failed attempts, and may run between changes when a score or render guides the work. subagents may run quick checks on their own files. small or coupled work stays with the main agent. the model says its plan first, asks before steps other people can see, and lists extra work instead of doing it. see the [setup](README.md#omp-system-prompt).
 - managed omp: the `footer-checks` patch stops omp's closing rules from banning the checks the new system prompt allows: quick ones by subagents, and ones between changes. run `omp update` to build it in.
+- slow commands: a new extension reminds the model to split and parallelize slow work after a `bash` call it waited on for over 15 seconds, at most once a minute, on every model and in subagents. `token-efficiency/slow-commands.ts` measures the effect. see [slow commands](README.md#slow-commands).
 
 ### changed
 
