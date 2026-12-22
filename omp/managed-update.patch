@@ -95,3 +95,33 @@ index 043fc87643e6e002afe6fea32eafbe21f8c38acf..aaa4da721384d6c4a17eba83a3eaea4b
  				await updateCli.runUpdateCommand({
  					force: flags.force,
  					check: flags.check,
+diff --git a/packages/coding-agent/src/main.ts b/packages/coding-agent/src/main.ts
+index 85abaf426c11fbab2adaa5ad97498943ef9c42c4..277f911692db7f8c36531424ca4e6165f138b81f 100644
+--- a/packages/coding-agent/src/main.ts
++++ b/packages/coding-agent/src/main.ts
+@@ -45,7 +45,7 @@ import type * as BuildService from "./cli/build-service";
+ import type * as AutoUpdate from "./cli/auto-update";
+ import type * as UpdateCli from "./cli/update-cli";
+ import { applyStartupCwd } from "./cli/startup-cwd";
+-import { isSourceCheckout, managedInstallName } from "./cli/managed-install";
++import { isSourceCheckout, managedInstallName, managedUpdate } from "./cli/managed-install";
+ import { cfgNoJudge, cfgNoSpotlight, cfgOffline } from "./config/auxiliary-model-policy";
+ import { type HydrateStartupModelCaches, ModelRegistry } from "./config/model-registry";
+ import {
+@@ -318,12 +318,13 @@ async function checkForNewVersion(currentVersion: string): Promise<string | unde
+ 		return;
+ 	}
+ 	try {
+-		// Checkouts update through git and a manager (Tern) updates its own omp.
+-		if (isSourceCheckout() || (await managedInstallName(process.execPath))) return;
++		// Checkouts update through git and a manager (Tern) updates its own omp, unless `omp update` runs its updater.
++		const updater = await managedUpdate(process.execPath);
++		if (isSourceCheckout() || (!updater && (await managedInstallName(process.execPath)))) return;
+ 		const channel = cfgUpdateChannel.get(settings);
+ 		// Naming the running version lets the build service prepare the patch `omp update` will use.
+ 		let version: string;
+-		if (isCompiledBinary()) {
++		if (isCompiledBinary() && !updater) {
+ 			const { fetchBuild } = require("./cli/build-service") as typeof BuildService;
+ 			({ version } = await fetchBuild({ channel }, { timeoutMs: 5_000, fromVersion: currentVersion }));
+ 		} else {
