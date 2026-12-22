@@ -1,4 +1,5 @@
 {
   "manager": "nikos-agent-stack",
-  "name": "nikos-agent-stack (bun run omp:update)"
+  "name": "nikos-agent-stack (bun run omp:update)",
+  "update": ["bun", "run", "omp:update"]
 }

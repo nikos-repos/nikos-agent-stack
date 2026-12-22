@@ -53,7 +53,7 @@ then run `/advisor-install` again and restart the session.
 
 ### managed omp build
 
-the [reasoning patch](omp/independent-thinking.patch) lets the [reasoning locks](#reasoning-locks) extension opt individual profiles out of the parent's thinking ceiling. the [shared-lsp patch](omp/shared-lsp.patch) lets concurrent workers reuse the parent's language server for the same workspace and configuration, keeping formatting and diagnostics on write. installing the plugin alone cannot change the compiled host.
+the [reasoning patch](omp/independent-thinking.patch) lets the [reasoning locks](#reasoning-locks) extension opt individual profiles out of the parent's thinking ceiling. the [shared-lsp patch](omp/shared-lsp.patch) lets concurrent workers reuse the parent's language server for the same workspace and configuration, keeping formatting and diagnostics on write. the [managed-update patch](omp/managed-update.patch) makes `omp update` run this clone's updater. installing the plugin alone cannot change the compiled host.
 
 from a permanent clone on linux/wsl with git, bash, tar, npm and bun, follow the local development install above to link the plugin, then build:
 
@@ -71,15 +71,17 @@ mkdir "$bin/.omp-stock" &&
   ln -sfnT "$PWD/omp/bin/omp" "$bin/omp"
 ```
 
-restart sessions to use the new binary. `omp-stock` still runs the original. switch back with `ln -sfnT .omp-stock/omp "$HOME/.local/bin/omp"` before moving or removing this clone. the [manager marker](omp/manager.json) keeps the managed build from replacing itself with stock.
+restart sessions to use the new binary. `omp-stock` still runs the original. switch back with `ln -sfnT .omp-stock/omp "$HOME/.local/bin/omp"` before moving or removing this clone. the [manager marker](omp/manager.json) keeps the managed build from replacing itself with stock, and names the command that `omp update` runs instead.
 
-to update, run this from the clone:
+to update, from any directory:
 
 ```sh
-bun run omp:update
+omp update
 ```
 
-without a version, the build targets the latest release on npm. pass one, such as `bun run omp:update 19.8.6`, to pin or roll back. `omp-stock` stays at its own version; refresh that fallback with `PATH="$HOME/.local/bin/.omp-stock:$PATH" omp update`. unchanged installs report `Already up to date` without rebuilding. the first run after upgrading the updater builds once to record the installed patches. new builds show progress, reuse downloaded git objects under `omp/bin/`, and run focused checks in a disposable checkout before replacing the binary. a conflict or failed build leaves the previous binary in place. `OMP_SOURCE_REPO` selects a trusted git mirror with immutable release tags.
+`omp update --check` only reports whether a build is due. without a version, the build targets the latest release on npm. pass one, such as `omp update 19.8.8`, to pin or roll back. `--force`, `--canary` and `--stable` are refused. a managed build from before the managed-update patch needs one `bun run omp:update` from this clone first; that command always works, also when `omp` itself doesn't start.
+
+`omp-stock` stays at its own version; refresh that fallback with `PATH="$HOME/.local/bin/.omp-stock:$PATH" omp update`. unchanged installs report `Already up to date` without rebuilding. the first run after upgrading the updater builds once to record the installed patches. new builds show progress, reuse downloaded git objects under `omp/bin/`, and run focused checks in a disposable checkout before replacing the binary. a conflict or failed build leaves the previous binary in place. `OMP_SOURCE_REPO` selects a trusted git mirror with immutable release tags.
 
 ## remove
 

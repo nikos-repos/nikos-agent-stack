@@ -1,0 +1,97 @@
+diff --git a/packages/coding-agent/src/cli/managed-install.ts b/packages/coding-agent/src/cli/managed-install.ts
+index 030176aae8407cac4aea712308859179f7a3da2e..6dd295a80f65fd55e82a680a3b03c60199948ec7 100644
+--- a/packages/coding-agent/src/cli/managed-install.ts
++++ b/packages/coding-agent/src/cli/managed-install.ts
+@@ -3,7 +3,8 @@
+  * WebKit engine (Tern) puts `manager.json` (`{"manager": "tern", "name":
+  * "Tern"}`) in the root it installs them in, two folders above each one
+  * (`<root>/versions/<version>`, `<root>/bin/omp.exe`), and updates them
+- * itself. `omp update` and omp's engine install leave such installs alone.
++ * itself. `omp update` and omp's engine install leave such installs alone, but
++ * `omp update` runs the manifest's `update` command (an argv) when it has one.
+  */
+ import * as fs from "node:fs";
+ import * as path from "node:path";
+@@ -15,6 +16,19 @@ export function isSourceCheckout(): boolean {
+ 	return !isCompiledBinary() && !import.meta.dir.split(path.sep).includes("node_modules");
+ }
+ 
++/** The manifest two folders above the real path of `installPath`, and its folder. */
++async function readManager(
++	installPath: string,
++): Promise<{ root: string; manifest: Record<string, unknown> } | undefined> {
++	try {
++		const root = path.dirname(path.dirname(fs.realpathSync.native(installPath)));
++		const manifest: unknown = await Bun.file(path.join(root, "manager.json")).json();
++		return isRecord(manifest) ? { root, manifest } : undefined;
++	} catch {
++		return undefined;
++	}
++}
++
+ /**
+  * Name of the app that manages the executable or engine directory at
+  * `installPath`, judged from its real path: the manifest's `name`, else its
+@@ -22,19 +36,16 @@ export function isSourceCheckout(): boolean {
+  * unreadable or nameless manifest.
+  */
+ export async function managedInstallName(installPath: string): Promise<string | undefined> {
+-	let resolved: string;
+-	try {
+-		resolved = fs.realpathSync.native(installPath);
+-	} catch {
+-		return undefined;
+-	}
+-	let manifest: unknown;
+-	try {
+-		manifest = await Bun.file(path.join(path.dirname(path.dirname(resolved)), "manager.json")).json();
+-	} catch {
+-		return undefined;
+-	}
+-	if (!isRecord(manifest)) return undefined;
+-	const name = typeof manifest.name === "string" && manifest.name ? manifest.name : manifest.manager;
++	const manifest = (await readManager(installPath))?.manifest;
++	const name = typeof manifest?.name === "string" && manifest.name ? manifest.name : manifest?.manager;
+ 	return typeof name === "string" && name ? name : undefined;
+ }
++
++/** The manifest's `update` command for `installPath`, run from the manifest's folder. */
++export async function managedUpdate(installPath: string): Promise<{ cmd: string[]; cwd: string } | undefined> {
++	const manager = await readManager(installPath);
++	const cmd = manager?.manifest.update;
++	if (!manager || !Array.isArray(cmd) || cmd.length === 0 || !cmd.every(part => typeof part === "string"))
++		return undefined;
++	return { cmd, cwd: manager.root };
++}
+diff --git a/packages/coding-agent/src/commands/update.ts b/packages/coding-agent/src/commands/update.ts
+index 043fc87643e6e002afe6fea32eafbe21f8c38acf..aaa4da721384d6c4a17eba83a3eaea4bd4e49930 100644
+--- a/packages/coding-agent/src/commands/update.ts
++++ b/packages/coding-agent/src/commands/update.ts
+@@ -5,6 +5,7 @@
+ import chalk from "@oh-my-pi/pi-utils/chalk";
+ import { Command, Flags } from "@oh-my-pi/pi-utils/cli";
+ import { updateHelp as commandHelp } from "../cli/command-help";
++import { managedUpdate } from "../cli/managed-install";
+ import * as pluginCli from "../cli/plugin-cli";
+ import * as updateCli from "../cli/update-cli";
+ import { CliUsageError } from "../cli/usage-error";
+@@ -30,6 +31,19 @@ export default class Update extends Command {
+ 			await pluginCli.runPluginCommand({ action: "upgrade", args: [], flags: flags.check ? { dryRun: true } : {} });
+ 		} else {
+ 			try {
++				const managed = await managedUpdate(process.execPath);
++				if (managed) {
++					const { exited } = Bun.spawn({
++						cmd: [...managed.cmd, ...this.argv],
++						cwd: managed.cwd,
++						stdin: "inherit",
++						stdout: "inherit",
++						stderr: "inherit",
++					});
++					const code = await exited;
++					if (code !== 0) process.exit(code);
++					return;
++				}
+ 				await updateCli.runUpdateCommand({
+ 					force: flags.force,
+ 					check: flags.check,
