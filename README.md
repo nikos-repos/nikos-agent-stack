@@ -58,7 +58,7 @@ the [reasoning patch](omp/independent-thinking.patch) lets the [reasoning locks]
 from a permanent clone on linux/wsl with git, bash, tar, npm and bun, follow the local development install above to link the plugin, then build:
 
 ```sh
-bun run omp:update 19.8.6
+bun run omp:update
 ```
 
 run `./omp/bin/omp` to try it. building doesn't change your shell. to make it the default in every repository, **only for a standalone stock binary at `~/.local/bin/omp`**, preserve stock first and point the command at this clone:
@@ -73,13 +73,13 @@ mkdir "$bin/.omp-stock" &&
 
 restart sessions to use the new binary. `omp-stock` still runs the original. switch back with `ln -sfnT .omp-stock/omp "$HOME/.local/bin/omp"` before moving or removing this clone. the [manager marker](omp/manager.json) keeps the managed build from replacing itself with stock.
 
-to update, put stock first on PATH for its updater, then rebuild from this clone:
+to update, run this from the clone:
 
 ```sh
-PATH="$HOME/.local/bin/.omp-stock:$PATH" omp update && bun run omp:update
+bun run omp:update
 ```
 
-without a version, the build follows `omp-stock --version` or, before activation, stock `omp` on PATH. unchanged installs report `Already up to date` without rebuilding. the first run after upgrading the updater builds once to record the installed patches. new builds show progress, reuse downloaded git objects under `omp/bin/`, and run focused checks in a disposable checkout before replacing the binary. a conflict or failed build leaves the previous binary in place. `OMP_SOURCE_REPO` selects a trusted git mirror with immutable release tags.
+without a version, the build targets the latest release on npm. pass one, such as `bun run omp:update 19.8.6`, to pin or roll back. `omp-stock` stays at its own version; refresh that fallback with `PATH="$HOME/.local/bin/.omp-stock:$PATH" omp update`. unchanged installs report `Already up to date` without rebuilding. the first run after upgrading the updater builds once to record the installed patches. new builds show progress, reuse downloaded git objects under `omp/bin/`, and run focused checks in a disposable checkout before replacing the binary. a conflict or failed build leaves the previous binary in place. `OMP_SOURCE_REPO` selects a trusted git mirror with immutable release tags.
 
 ## remove
 

@@ -127,7 +127,7 @@
     "README.md"
   ],
   "scripts": {
-    "omp:update": "npm exec --prefer-offline --yes --package=bun@1.4.5 -- bash omp/update.sh",
+    "omp:update": "npm exec --yes --package=bun@1.4.5 -- bash omp/update.sh",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "node landmines.mjs",
     "format": "oxfmt",

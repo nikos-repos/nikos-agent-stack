@@ -4,15 +4,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")" && pwd)
 echo "Checking managed OMP..."
 version=${1:-}
-if [[ -z $version ]]; then
-  # npm and bun prepend project dev dependencies (including a different omp).
-  while IFS= read -r exe; do
-    [[ $exe == */node_modules/.bin/omp || $exe -ef "$root/bin/omp" ]] && continue
-    version=$("$exe" --version)
-    version=${version#omp/}
-    break
-  done < <(type -ap omp-stock omp)
-fi
+[[ -n $version ]] || version=$(npm view @oh-my-pi/pi-coding-agent version)
 if [[ $# -gt 1 || ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   echo 'usage: bun run omp:update [version]' >&2
   exit 2
@@ -68,13 +60,16 @@ done
 # Use the release's native addon, not the machine's currently installed OMP addon.
 target=$(bun -e 'console.log(process.platform + "-" + process.arch)')
 echo "[3/6] Getting native addon for $target..."
-archive=$(npm pack --prefer-offline --loglevel=http --ignore-scripts --pack-destination "$stage" "@oh-my-pi/pi-natives-$target@$version")
+# A cached package index would not list a release published since the last update.
+archive=$(npm pack --prefer-online --loglevel=http --ignore-scripts --pack-destination "$stage" "@oh-my-pi/pi-natives-$target@$version")
 tar -xzf "$stage/$archive" -C packages/natives/native --strip-components=1 "package/pi_natives.$target.node"
 echo "[4/6] Installing dependencies..."
 bun install --frozen-lockfile
 echo "[5/6] Testing both patches..."
-bun test ./packages/coding-agent/test/{thread/lsp-mode,tools/file-write-fallback,lsp-writethrough-gate,tools/lsp-batching}.test.ts
-bun test ./packages/coding-agent/test/task/{structured-subagent,parent-effort-cap,effort-hint-revive-ceiling}.test.ts
+# These tests load plugins from the home directory, so give them an empty one.
+mkdir "$stage/home"
+HOME="$stage/home" bun test ./packages/coding-agent/test/{thread/lsp-mode,tools/file-write-fallback,lsp-writethrough-gate,tools/lsp-batching}.test.ts
+HOME="$stage/home" bun test ./packages/coding-agent/test/task/{structured-subagent,parent-effort-cap,effort-hint-revive-ceiling}.test.ts
 echo "[6/6] Building and verifying OMP..."
 bun --cwd=packages/coding-agent run build
 candidate=packages/coding-agent/dist/omp

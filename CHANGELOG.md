@@ -20,6 +20,7 @@
 
 ### fixed
 
+- managed omp: `bun run omp:update` without a version now builds the latest release on npm. it used to follow the `omp-stock` version, which nothing moved, so it reported `Already up to date` on an old release. it also no longer reads npm's offline cache, which could hide a new release or fail the native addon download with `ETARGET`, and your installed plugins no longer load into the patch tests, where one could fail the build.
 - gates: `edit` calls are watched again. omp names an edit's files only in its patch and reports numbered diffs, and the gate read neither, so an edit got no inline marker notice, and an edited file outside the repository was never judged. both now work, for each file of a multi-file edit. expect findings and verify runs for edits outside the repository that used to pass silently.
 - gates: findings and claims name a file outside the repository by its absolute path, so it no longer hides a file of the same name inside it.
 - gates: a passed verify run is no longer reused after a file outside the repository that the request edited has changed, whatever that file's size.
