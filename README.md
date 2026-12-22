@@ -83,6 +83,26 @@ omp shows `Update Available` at startup when npm has a newer release; set `start
 
 `omp-stock` stays at its own version; refresh that fallback with `PATH="$HOME/.local/bin/.omp-stock:$PATH" omp update`. unchanged installs report `Already up to date` without rebuilding. the first run after upgrading the updater builds once to record the installed patches. new builds show progress, reuse downloaded git objects under `omp/bin/`, and run focused checks in a disposable checkout before replacing the binary. a conflict or failed build leaves the previous binary in place. `OMP_SOURCE_REPO` selects a trusted git mirror with immutable release tags.
 
+### omp system prompt
+
+[`omp/SYSTEM_TEMPLATE.md`](omp/SYSTEM_TEMPLATE.md) replaces omp's base system prompt for every model, in the main session and in subagents. your `APPEND_SYSTEM.md`, rules, skills and project context still load around it. from a permanent clone, link it once:
+
+```sh
+ln -s "$PWD/omp/SYSTEM_TEMPLATE.md" ~/.omp/agent/SYSTEM_TEMPLATE.md
+```
+
+- `omp render-system --model <model>` prints what a new session on that model gets, without calling it.
+- edits reach new sessions. in an open one, `/reload` applies them, at the cost of one prompt-cache break.
+- a project's own `.omp/SYSTEM.md` or `.omp/SYSTEM_TEMPLATE.md` wins over it, and so does `~/.omp/agent/SYSTEM.md`.
+- it is based on omp 19.8.8, and an omp update doesn't change it. after one, see what changed upstream and port what you want:
+
+  ```sh
+  git -C omp/bin/source-* diff v19.8.8 v<new version> -- packages/coding-agent/src/prompts/system/system-prompt.md
+  ```
+
+- its delegation text is the same for every model, so `task.eager` and omp's per-model delegation wording no longer change the base prompt.
+- to go back to omp's prompt, `rm ~/.omp/agent/SYSTEM_TEMPLATE.md`. do that before moving or deleting the clone.
+
 ## remove
 
 ```sh

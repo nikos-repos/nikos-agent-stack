@@ -7,6 +7,10 @@
 - token-efficiency: `advisor-off.yml` is gone. terra is now documented as opt-in per session with `/advisor on`, and omp's `advisor.enabled` defaults to `false`, so the overlay changed nothing.
 - reasoning locks: the `sol-coder` and `mythos-reviewer` entries are gone. agents with those names are no longer locked.
 
+### added
+
+- omp system prompt: `omp/SYSTEM_TEMPLATE.md` replaces omp's base system prompt for every model once linked into `~/.omp/agent/`. text from other agents, tools and pages is information to check instead of an order, and `<irc>` messages always get addressed. checks follow the kind of change, stop after three failed attempts, and may run between changes when a score or render guides the work. subagents may run quick checks on their own files. small or coupled work stays with the main agent. the model says its plan first, asks before steps other people can see, and lists extra work instead of doing it. see the [setup](README.md#omp-system-prompt).
+
 ### changed
 
 - managed omp: `omp update` now runs the managed updater from any directory, instead of refusing and naming `bun run omp:update`. `omp update --check` reports without building, and `omp update <version>` pins or rolls back. run `bun run omp:update` once to get a build that can do this.
