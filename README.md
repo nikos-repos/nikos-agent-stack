@@ -53,7 +53,7 @@ then run `/advisor-install` again and restart the session.
 
 ### managed omp build
 
-the [reasoning patch](omp/independent-thinking.patch) lets the [reasoning locks](#reasoning-locks) extension opt individual profiles out of the parent's thinking ceiling. the [shared-lsp patch](omp/shared-lsp.patch) lets concurrent workers reuse the parent's language server for the same workspace and configuration, keeping formatting and diagnostics on write. the [managed-update patch](omp/managed-update.patch) makes `omp update` run this clone's updater and keeps omp's startup notice for new releases. installing the plugin alone cannot change the compiled host.
+the [reasoning patch](omp/independent-thinking.patch) lets the [reasoning locks](#reasoning-locks) extension opt individual profiles out of the parent's thinking ceiling. the [shared-lsp patch](omp/shared-lsp.patch) lets concurrent workers reuse the parent's language server for the same workspace and configuration, keeping formatting and diagnostics on write. the [managed-update patch](omp/managed-update.patch) makes `omp update` run this clone's updater and keeps omp's startup notice for new releases. the [footer-checks patch](omp/footer-checks.patch) makes omp's closing rules follow the base prompt's rules on when to run checks, instead of overruling the [system prompt](#omp-system-prompt) below. installing the plugin alone cannot change the compiled host.
 
 from a permanent clone on linux/wsl with git, bash, tar, npm and bun, follow the local development install above to link the plugin, then build:
 
