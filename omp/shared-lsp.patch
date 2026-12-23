@@ -1,5 +1,5 @@
 diff --git a/packages/coding-agent/src/lsp/client.ts b/packages/coding-agent/src/lsp/client.ts
-index 4ec5a84127ad421eb528c41e55abc234eb664357..224d8e8f32e783412a8865c01ec3e6425b17473a 100644
+index e623e963f0f6092531544b027f79ae3d6bc3ba72..ef0bbaefde639004310356763296d667dfdc4b28 100644
 --- a/packages/coding-agent/src/lsp/client.ts
 +++ b/packages/coding-agent/src/lsp/client.ts
 @@ -38,6 +38,8 @@ import {
@@ -36,7 +36,7 @@ index 4ec5a84127ad421eb528c41e55abc234eb664357..224d8e8f32e783412a8865c01ec3e642
  /** Hold the shared-LSP mode at `enabled` until released; `set` follows later setting changes. */
  export function holdSharedLsp(enabled: boolean): { set(enabled: boolean): void; release(): void } {
  	const hold: SharedLspHold = { enabled };
-@@ -2473,6 +2493,8 @@ export async function notifyWorkspaceWatchedFiles(
+@@ -2503,6 +2523,8 @@ export async function notifyWorkspaceWatchedFiles(
  ): Promise<void> {
  	throwIfAborted(signal);
  	if (changes.length === 0) return;
@@ -46,7 +46,7 @@ index 4ec5a84127ad421eb528c41e55abc234eb664357..224d8e8f32e783412a8865c01ec3e642
  	const workspace = path.resolve(cwd);
  	const activeClients = Array.from(clients.values()).filter(
 diff --git a/packages/coding-agent/src/lsp/tool.ts b/packages/coding-agent/src/lsp/tool.ts
-index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7389192d0 100644
+index d252cfb80895de2fa1302b30f652f5946c0f8f50..641b4588d25c541ae83fcb9f419476ac64f06744 100644
 --- a/packages/coding-agent/src/lsp/tool.ts
 +++ b/packages/coding-agent/src/lsp/tool.ts
 @@ -19,7 +19,7 @@ import { replaceTabs } from "../utils/text-width";
@@ -66,7 +66,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  	isRustAnalyzerClient,
  	type LspServerStatus,
  	openEditedDocuments,
-@@ -48,7 +49,7 @@ import {
+@@ -49,7 +50,7 @@ import {
  } from "./client";
  import { getLinterClient } from "./clients";
  import { locationsNotMentioning, missingOccurrencesNote } from "./completeness";
@@ -75,7 +75,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  import {
  	formatLocationWithContext,
  	hasRustWorkspaceAncestor,
-@@ -417,7 +418,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -425,7 +426,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  		// Diagnostics, hovers and renames see the files as the batch's earlier calls left them.
  		const earlier = earlierCalls(context, signal, OBSERVED_BY.read);
  		if (earlier) await earlier;
@@ -84,7 +84,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  		if (this.session.lspReadOnly && !LSP_READONLY_ACTIONS.has(action)) {
  			throw new ToolError(`LSP action ${action} is disabled in this read-only session`);
  		}
-@@ -426,6 +427,27 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -434,6 +435,27 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			cfgLspRequestTimeout.get(this.session.settings),
  			cfgToolsMaxTimeout.get(this.session.settings),
  		);
@@ -111,8 +111,8 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
 +		const { action, file, line, symbol, query, new_name, apply } = params;
  		const timeoutSec = budget.call;
  		const waitMs = budget.wait * 1000;
- 		const timeoutSignal = AbortSignal.timeout(timeoutSec * 1000);
-@@ -449,8 +471,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+ 		const callDeadline = Date.now() + timeoutSec * 1000;
+@@ -458,8 +480,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			throw new ToolAbortError();
  		};
  
@@ -122,7 +122,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  
  		// Status action doesn't need a file
  		if (action === "status") {
-@@ -515,7 +536,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -524,7 +545,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  		// Diagnostics can be batch or single-file - queries all applicable servers
  		if (action === "diagnostics") {
  			if (file === "*") {
@@ -131,7 +131,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  					return {
  						content: [
  							{
-@@ -527,7 +548,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -536,7 +557,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  					};
  				}
  				// `*` => run workspace diagnostics across all configured servers
@@ -140,7 +140,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  					rethrowAbort(err);
  					throw err;
  				});
-@@ -555,7 +576,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -564,7 +585,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			}
  
  			let truncatedGlobTargets = false;
@@ -149,7 +149,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  			const targets = resolvedTargets.matches;
  			truncatedGlobTargets = resolvedTargets.truncated;
  
-@@ -585,16 +606,16 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -594,16 +615,16 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  					break;
  				}
  				throwIfAborted(signal);
@@ -169,7 +169,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  				const allDiagnostics: Diagnostic[] = [];
  				const failedServers: string[] = [];
  				const reportedServers: string[] = [];
-@@ -611,14 +632,14 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -620,14 +641,14 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  					try {
  						throwIfAborted(signal);
  						if (serverConfig.createClient) {
@@ -186,7 +186,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  						// Sync open dependencies, then make the server compute the target's
  						// diagnostics against current disk state. A report cached from an earlier
  						// call cannot be trusted: a dependency OMP never opened may have changed.
-@@ -774,11 +795,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -783,11 +804,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  				};
  			}
  
@@ -200,7 +200,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  
  			if (source === dest) {
  				return {
-@@ -794,7 +813,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -803,7 +822,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  				// Only ENOENT means "missing". Reporting EACCES/ELOOP/EIO as a
  				// missing path sends the caller hunting the wrong problem — and
  				// silently invites them to recreate a file that is already there.
@@ -209,7 +209,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  				return {
  					content: [
  						{
-@@ -814,7 +833,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -823,7 +842,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  					content: [
  						{
  							type: "text",
@@ -218,7 +218,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  						},
  					],
  					details: { action, success: false, request: params },
-@@ -828,7 +847,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -837,7 +856,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  						content: [
  							{
  								type: "text",
@@ -227,7 +227,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  							},
  						],
  						details: { action, success: false, request: params },
-@@ -848,7 +867,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -857,7 +876,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  				{ source, dest },
  				{ source: renameSource, dest: renameDest },
  				sourceStat.isDirectory(),
@@ -236,7 +236,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  			);
  			if (enumerated.exceeded) {
  				return {
-@@ -908,7 +927,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -917,7 +936,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  				// A server that never received the rename's checkouts answers without them.
  				let folderError: unknown;
  				try {
@@ -245,7 +245,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  					// Per renamed file, both sides, not per directory: a rename can span checkouts.
  					// One file per directory is enough, and one notification adds them all.
  					try {
-@@ -966,8 +985,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -975,8 +994,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  				}
  			}
  
@@ -256,7 +256,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  			const fileCountLabel = sourceStat.isDirectory()
  				? `${pairs.length} file${pairs.length !== 1 ? "s" : ""} under ${sourceLabel}`
  				: sourceLabel;
-@@ -990,7 +1009,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -999,7 +1018,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  					lines.push("  No LSP edits would be applied");
  				} else {
  					for (const { serverName, edit } of perServerEdits) {
@@ -265,7 +265,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  						if (edits.length === 0) continue;
  						lines.push(`  ${serverName}:`);
  						for (const e of edits) {
-@@ -1107,7 +1126,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1116,7 +1135,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			for (const [uri, bucket] of acceptedByUri) {
  				const filePath = uriToFile(uri);
  				referenceEdits.push({ filePath, edits: bucket.edits });
@@ -274,7 +274,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  				summary.push(`  ${bucket.primaryServer}: applied ${bucket.edits.length} edit(s) to ${rel}`);
  				if (bucket.discarded > 0) {
  					const others = Array.from(bucket.conflictServers).join(", ");
-@@ -1128,7 +1147,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1137,7 +1156,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  
  			for (const [serverName, serverConfig] of servers) {
  				try {
@@ -283,7 +283,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  					for (const { oldUri } of pairs) {
  						if (client.openFiles.has(oldUri)) {
  							await sendNotification(client, "textDocument/didClose", { textDocument: { uri: oldUri } }, signal);
-@@ -1165,7 +1184,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1174,7 +1193,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  		if (action === "capabilities") {
  			let serverList: Array<[string, ServerConfig]>;
  			if (file && file !== "*") {
@@ -292,7 +292,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  				serverList = getLspServersForFile(config, resolved);
  				if (serverList.length === 0) {
  					return {
-@@ -1189,7 +1208,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1198,7 +1217,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			for (const [serverName, serverConfig] of serverList) {
  				throwIfAborted(signal);
  				try {
@@ -301,7 +301,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  					respondingServers.add(serverName);
  					const caps = client.serverCapabilities ?? {};
  					sections.push(`${serverName}:`);
-@@ -1231,7 +1250,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1240,7 +1259,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			let chosenServer: [string, ServerConfig] | null = null;
  			let resolvedTarget: string | null = null;
  			if (file && file !== "*") {
@@ -310,7 +310,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  				chosenServer = getLspServerForFile(config, resolvedTarget);
  				if (!chosenServer) {
  					return {
-@@ -1251,7 +1270,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1260,7 +1279,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			}
  
  			const [chosenName, chosenConfig] = chosenServer;
@@ -319,7 +319,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  			let requestParams: unknown;
  			if (params.payload !== undefined) {
  				try {
-@@ -1277,8 +1296,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1286,8 +1305,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  
  			try {
  				const client = resolvedTarget
@@ -330,7 +330,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  				if (documentPath) {
  					await reconcileFileFromDisk(client, documentPath, signal);
  				}
-@@ -1328,7 +1347,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1337,7 +1356,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			};
  		}
  
@@ -339,7 +339,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  		if (action === "symbols" && (isWorkspace || !resolvedFile)) {
  			const normalizedQuery = query?.trim();
  			if (!normalizedQuery) {
-@@ -1352,12 +1371,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1361,12 +1380,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			for (const [workspaceServerName, workspaceServerConfig] of servers) {
  				throwIfAborted(signal);
  				try {
@@ -353,7 +353,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  					if (!clientServes(workspaceClient, workspaceSymbolProvider)) {
  						nonProviders.push(workspaceServerName);
  						continue;
-@@ -1417,7 +1431,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1426,7 +1440,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  				};
  			}
  			const limitedSymbols = dedupedSymbols.slice(0, WORKSPACE_SYMBOL_LIMIT);
@@ -362,7 +362,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  			const truncationLine =
  				dedupedSymbols.length > WORKSPACE_SYMBOL_LIMIT
  					? `\n[…${dedupedSymbols.length - WORKSPACE_SYMBOL_LIMIT} symbols elided…]`
-@@ -1452,8 +1466,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1461,8 +1475,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			// and plugin configs added after the first LSP call become visible —
  			// otherwise `getConfig` returns the first observation for the rest of
  			// the process lifetime (#3546).
@@ -373,7 +373,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  			reconcileIdleChecker();
  			const servers = getLspServers(refreshedConfig);
  			// Identity-aware client keys make a changed server resolve to a fresh
-@@ -1461,7 +1475,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1470,7 +1484,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			// would stay registered and running otherwise (#8384). This also
  			// clears every old client when the refreshed config removes all servers.
  			const stopped = await shutdownStaleClients(
@@ -382,7 +382,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  				servers.map(([, serverConfig]) => serverConfig),
  				signal,
  			);
-@@ -1477,14 +1491,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1486,14 +1500,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			}
  			for (const [workspaceServerName, workspaceServerConfig] of servers) {
  				throwIfAborted(signal);
@@ -399,7 +399,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  					outputs.push(await reloadServer(workspaceClient, workspaceServerName, signal));
  				} catch (err) {
  					if (err instanceof ToolAbortError || signal?.aborted) {
-@@ -1519,10 +1528,10 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1528,10 +1537,10 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  		// Candidates passed over for not advertising the action; reported if the one used lacks it too.
  		let unsupportedNotes: string[] = [];
  
@@ -412,7 +412,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  			if ("unsupported" in selected) {
  				const ext = path.extname(resolvedFile!) || path.basename(resolvedFile!);
  				const notes = selected.unsupported.map(note => `  ${note}`).join("\n");
-@@ -1632,11 +1641,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1641,11 +1650,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  						useless = true;
  					} else {
  						answer = locations;
@@ -426,7 +426,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  					}
  					break;
  				}
-@@ -1659,9 +1666,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1668,9 +1675,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  						useless = true;
  					} else {
  						answer = locations;
@@ -437,7 +437,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  						output = `Found ${locations.length} type definition(s):\n${lines.join("\n")}`;
  					}
  					break;
-@@ -1685,9 +1690,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1694,9 +1699,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  						useless = true;
  					} else {
  						answer = locations;
@@ -448,7 +448,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  						output = `Found ${locations.length} implementation(s):\n${lines.join("\n")}`;
  					}
  					break;
-@@ -1722,7 +1725,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1731,7 +1734,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  					if (!result || result.length === 0) {
  						output = "No references found";
  						const missing = symbolName
@@ -457,7 +457,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  							: undefined;
  						if (missing) output += `\n${missing}`;
  						else useless = true;
-@@ -1731,9 +1734,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1740,9 +1743,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  						const contextualReferences = result.slice(0, REFERENCE_CONTEXT_LIMIT);
  						const plainReferences = result.slice(REFERENCE_CONTEXT_LIMIT);
  						const contextualLines = await Promise.all(
@@ -469,7 +469,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  						const lines = plainLines.length
  							? [
  									...contextualLines,
-@@ -1742,9 +1745,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1751,9 +1754,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  								]
  							: contextualLines;
  						output = `Found ${result.length} reference(s):\n${lines.join("\n")}`;
@@ -481,7 +481,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  							: undefined;
  						if (missing) output += `\n${missing}`;
  					}
-@@ -1858,7 +1861,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1887,7 +1890,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  								(await sendRequest(client, "codeAction/resolve", actionItem, signal)) as CodeAction,
  							applyWorkspaceEdit: edit => {
  								answer = edit;
@@ -490,7 +490,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  							},
  							executeCommand: async commandItem => {
  								await sendRequest(
-@@ -1916,7 +1919,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -1945,7 +1948,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  						output = "No symbols found";
  						useless = true;
  					} else {
@@ -499,7 +499,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  						const needle = query?.trim().toLowerCase();
  						let lines: string[];
  						if ("selectionRange" in result[0]) {
-@@ -1974,17 +1977,17 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -2009,17 +2012,17 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  						answer = result;
  						const shouldApply = apply !== false;
  						if (shouldApply) {
@@ -521,7 +521,7 @@ index 4d0eaf42d3aa952e4926588704247466b4d8426f..6507b6008b32e2dfa2b698d9370056d7
  						}
  					}
 diff --git a/packages/coding-agent/src/lsp/writethrough.ts b/packages/coding-agent/src/lsp/writethrough.ts
-index 64f09ff3a819c15196e02fd1746d3869a42318dd..6390ec8fcef621176e5dd321bc3f6f304def395e 100644
+index 14d097e90fc25a8a7d0060fba308f74f54fdd0fe..57d14acbb0d2083831db9407c9b6d45433da5a85 100644
 --- a/packages/coding-agent/src/lsp/writethrough.ts
 +++ b/packages/coding-agent/src/lsp/writethrough.ts
 @@ -1,7 +1,9 @@
@@ -543,7 +543,7 @@ index 64f09ff3a819c15196e02fd1746d3869a42318dd..6390ec8fcef621176e5dd321bc3f6f30
  	workspaceDocumentPath,
  } from "./client";
  import { DEFAULT_LSP_SOURCE_POLICY, getConfig, getServersForFile, type LspSourcePolicy } from "./config";
-@@ -407,14 +410,32 @@ async function fetchDiagnosticsWithDeferral(args: {
+@@ -418,14 +421,32 @@ async function fetchDiagnosticsWithDeferral(args: {
  	return undefined;
  }
  
@@ -579,7 +579,7 @@ index 64f09ff3a819c15196e02fd1746d3869a42318dd..6390ec8fcef621176e5dd321bc3f6f30
  	deferred?: {
  		onDeferredDiagnostics: (diagnostics: FileDiagnosticsResult) => void;
  		signal: AbortSignal;
-@@ -430,7 +451,7 @@ async function runLspWritethrough(
+@@ -441,7 +462,7 @@ async function runLspWritethrough(
  	// there (the caller already wrote `content` when `contentAlreadyWritten`).
  	let diskContent = contentAlreadyWritten ? content : undefined;
  	const writeContent = async (value: string) => {
@@ -588,7 +588,7 @@ index 64f09ff3a819c15196e02fd1746d3869a42318dd..6390ec8fcef621176e5dd321bc3f6f30
  		diskContent = value;
  	};
  	/** Commit {@link finalContent} unless those exact bytes are already on disk. */
-@@ -704,7 +725,7 @@ async function flushWritethroughBatch(
+@@ -715,7 +736,7 @@ async function flushWritethroughBatch(
  			options,
  			entry.changeType,
  			signal,
@@ -597,7 +597,7 @@ index 64f09ff3a819c15196e02fd1746d3869a42318dd..6390ec8fcef621176e5dd321bc3f6f30
  			deferredInner,
  			// Earlier entries ran their own calls' hooks when those calls wrote them.
  			{ contentAlreadyWritten: true, onCommitted: entry.dst === requestedDst ? onCommitted : undefined },
-@@ -760,7 +781,7 @@ export function createLspWritethrough(cwd: string, options?: WritethroughOptions
+@@ -773,7 +794,7 @@ export function createLspWritethrough(cwd: string, options?: WritethroughOptions
  				resolvedOptions,
  				changeType,
  				signal,

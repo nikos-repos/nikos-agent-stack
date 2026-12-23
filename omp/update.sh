@@ -59,8 +59,9 @@ cd "$stage/source"
 # We use the published native addon, not Rust sources or tokenizer training data.
 git sparse-checkout set --no-cone '/*' '!/crates/' '!/assets/' '!/MODULE.bazel.lock'
 git checkout --progress --detach "$tag"
+# Merge from each patch's recorded base blobs, so upstream edits near a hunk do not block it.
 for patch in "$root"/*.patch; do
-  if ! git apply "$patch"; then
+  if ! git apply --3way "$patch"; then
     echo "$(basename "$patch") conflicts with OMP $version. Rebase the patch before updating." >&2
     exit 1
   fi
@@ -75,6 +76,8 @@ tar -xzf "$stage/$archive" -C packages/natives/native --strip-components=1 "pack
 echo "[4/6] Installing dependencies..."
 bun install --frozen-lockfile
 echo "[5/6] Testing all patches..."
+# A clean text merge can still break the code, and the build does not check types.
+bun run --cwd=packages/coding-agent check:types
 # These tests load plugins from the home directory, so give them an empty one.
 mkdir "$stage/home"
 HOME="$stage/home" bun test ./packages/coding-agent/test/{thread/lsp-mode,tools/file-write-fallback,lsp-writethrough-gate,tools/lsp-batching,managed-install}.test.ts
