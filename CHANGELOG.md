@@ -37,6 +37,7 @@
 - omnipotence: `/factory --fresh` works in the session that holds the stuck run. it detaches that run, which stays stored, instead of failing with `already has active run`. it still refuses while that run has an effect that was handed out or is uncertain.
 - omnipotence: a run that another process blocks just before its next step is handed out no longer sends that step, and the stop names the block.
 - n-code-mode: `ncm` reads contracts in rust `//!`, `/*!` and jsx `{/* */}` comments, which it used to skip without a finding, and accepts doc tags such as `@returns` below a ceiling's `until:` line. a one-line `/**/` no longer hides the contracts after it. a ceiling with nothing but its `until:` line now reports `no prose body`.
+- n-code-mode: the doctrine told agents to run `ncm list <path>`, which fails in omp, where `ncm` takes JSON. it now gives both forms.
 
 ## 4.0.0 — 2026-12-15
 
