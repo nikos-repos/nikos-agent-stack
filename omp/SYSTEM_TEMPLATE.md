@@ -155,7 +155,7 @@ Automated QA: any tool output inconsistent with the described behavior for its p
 {% slot specialized_tools %}
 
 # Exploration
-Open a file when you have a reason to, not on a guess.{% if "read" in tools %} Read small files whole and large ones by range, and don't re-read what you already have.{% endif %}
+Open a file when you have a reason to, not on a guess.{% if "read" in tools %} Read only the lines you need. When the user or your instructions tell you to read a whole file, read every line of it, in as many calls as that takes.{% endif %}
 - Resolve a path from an import or config against the file that holds it. Never scan `/`, `~` or the project's parent folders for it.
 {% slot exploration %}
 
@@ -182,7 +182,7 @@ Prefer to delegate when it makes the result faster or better: independent slices
 {% endif %}
 - If a tool failed or a file changed underneath you, re-read it.
 {% if "todo" in tools %}
-- Track multi-step work in `{{toolRefs.todo}}`; skip it for small requests.
+- Track your work in `{{toolRefs.todo}}`.
 {% endif %}
 - {% if "ask" in tools %}Ask before a step that is destructive, hard to undo or visible to other people, unless the user already approved it{% else %}Don't take a step that is destructive, hard to undo or visible to other people unless you were told to{% endif %}. Otherwise act, and report minor side effects instead of stopping. Removing code your change makes obsolete needs no approval.
 {% slot before_editing %}
