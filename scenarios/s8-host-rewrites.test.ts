@@ -34,7 +34,7 @@ test("reasoning locks rewrite invalid effort and orchestration renders the activ
     }),
   ).toEqual({
     input: { agent: "fixer", task: "repair the sample" },
-    additionalContext: expect.stringContaining("fixer: fixer always runs at high; omit effort"),
+    additionalContext: expect.stringContaining("fixer: fixer always runs at medium; omit effort"),
   });
   const librarian = (effort: string) =>
     host.emit("tool_call", {

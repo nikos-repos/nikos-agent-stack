@@ -18,7 +18,8 @@
 - managed omp: `omp update` now runs the managed updater from any directory, instead of refusing and naming `bun run omp:update`. `omp update --check` reports without building, and `omp update <version>` pins or rolls back. run `bun run omp:update` once to get a build that can do this.
 - managed omp: the managed build shows omp's `Update Available` notice at startup again when npm has a newer release. omp hides it for installs another tool manages.
 - managed omp: the updater shows download and build progress, reuses source downloads and skips unchanged builds.
-- reasoning locks: `luna-fixer` is now `fixer`, locked to high instead of max. use `anthropic/claude-sonnet-5-6:high` for `task.agentModelOverrides.fixer`.
+- reasoning locks: `luna-fixer` is now `fixer`, locked to medium instead of max. use `anthropic/claude-sonnet-5-6:medium` for `task.agentModelOverrides.fixer`.
+- reasoning locks: `coder` is locked to medium instead of xhigh. use `anthropic/claude-opus-5-6:medium` for `task.agentModelOverrides.coder`.
 - reasoning locks (breaking): the lock for `opus-coder` is now `coder`, and the one for `astra-reviewer` is now `reviewer`. rename the agent files and their `task.agentModelOverrides` keys to match. an agent file named `reviewer` also replaces omp's bundled one, which `/review` uses.
 - reasoning locks: a profile with one allowed level (`fixer`, `coder`, `reviewer`) now drops every `effort` and runs at its pin. before, `med` passed for the high-only profiles, which on a model with a `minimal` level, such as sonnet 5.6, would have run them at medium.
 - reasoning locks: `task` and `librarian` are checked against the levels their pinned model really has, instead of an assumed `low` to `max`. on sonnet 5.6, `med` runs `librarian` at medium. a profile with no `task.agentModelOverrides` pin in the global config.yml, or pinned to a model omp doesn't list, loses every `effort`.
