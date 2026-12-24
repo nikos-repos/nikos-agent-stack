@@ -1,8 +1,8 @@
 diff --git a/packages/coding-agent/src/lsp/client.ts b/packages/coding-agent/src/lsp/client.ts
-index e623e963f0f6092531544b027f79ae3d6bc3ba72..ef0bbaefde639004310356763296d667dfdc4b28 100644
+index dacdd8e50383a14654f48311c0774bb5a6bdee1b..eedb28c2cced1e151b5922672b9f3e45d3d13680 100644
 --- a/packages/coding-agent/src/lsp/client.ts
 +++ b/packages/coding-agent/src/lsp/client.ts
-@@ -38,6 +38,8 @@ import {
+@@ -43,6 +43,8 @@ import {
  	type MuxServerExit,
  	parseMuxServerExit,
  } from "./mux/protocol";
@@ -11,7 +11,7 @@ index e623e963f0f6092531544b027f79ae3d6bc3ba72..ef0bbaefde639004310356763296d667
  import {
  	type DocumentBuildStatus,
  	FileChangeType,
-@@ -136,6 +138,24 @@ export function isSharedLspEnabled(): boolean {
+@@ -144,6 +146,24 @@ export function isSharedLspEnabled(): boolean {
  	return sharedLspHolds.at(-1)?.enabled ?? false;
  }
  
@@ -36,7 +36,7 @@ index e623e963f0f6092531544b027f79ae3d6bc3ba72..ef0bbaefde639004310356763296d667
  /** Hold the shared-LSP mode at `enabled` until released; `set` follows later setting changes. */
  export function holdSharedLsp(enabled: boolean): { set(enabled: boolean): void; release(): void } {
  	const hold: SharedLspHold = { enabled };
-@@ -2503,6 +2523,8 @@ export async function notifyWorkspaceWatchedFiles(
+@@ -2549,6 +2569,8 @@ export async function notifyWorkspaceWatchedFiles(
  ): Promise<void> {
  	throwIfAborted(signal);
  	if (changes.length === 0) return;
@@ -46,7 +46,7 @@ index e623e963f0f6092531544b027f79ae3d6bc3ba72..ef0bbaefde639004310356763296d667
  	const workspace = path.resolve(cwd);
  	const activeClients = Array.from(clients.values()).filter(
 diff --git a/packages/coding-agent/src/lsp/tool.ts b/packages/coding-agent/src/lsp/tool.ts
-index d252cfb80895de2fa1302b30f652f5946c0f8f50..641b4588d25c541ae83fcb9f419476ac64f06744 100644
+index 8c319b7a064a76110fd8819fa6261bd110a7c262..4050cb1bff0404cb2022e11f24c6a2fc0a2a7d49 100644
 --- a/packages/coding-agent/src/lsp/tool.ts
 +++ b/packages/coding-agent/src/lsp/tool.ts
 @@ -19,7 +19,7 @@ import { replaceTabs } from "../utils/text-width";
@@ -58,7 +58,7 @@ index d252cfb80895de2fa1302b30f652f5946c0f8f50..641b4588d25c541ae83fcb9f419476ac
  import {
  	applyWorkspaceEditWithLsp,
  	clearInitializationFailure,
-@@ -28,6 +28,7 @@ import {
+@@ -29,6 +29,7 @@ import {
  	getActiveClients,
  	getClientForFile,
  	getOrCreateClient,
@@ -66,16 +66,49 @@ index d252cfb80895de2fa1302b30f652f5946c0f8f50..641b4588d25c541ae83fcb9f419476ac
  	isRustAnalyzerClient,
  	type LspServerStatus,
  	openEditedDocuments,
-@@ -49,7 +50,7 @@ import {
+@@ -50,7 +51,14 @@ import {
  } from "./client";
  import { getLinterClient } from "./clients";
  import { locationsNotMentioning, missingOccurrencesNote } from "./completeness";
--import { configCache, describeMissingServers, getConfig, getServersForFile } from "./config";
-+import { configCache, describeMissingServers, getConfig, getServersForFile, type LspSourcePolicy } from "./config";
+-import { describeMissingServers, getConfig, getServersForFile, refreshConfig, resolvedServerConfigs } from "./config";
++import {
++	describeMissingServers,
++	getConfig,
++	getServersForFile,
++	type LspSourcePolicy,
++	refreshConfig,
++	resolvedServerConfigs,
++} from "./config";
  import {
  	formatLocationWithContext,
  	hasRustWorkspaceAncestor,
-@@ -425,7 +426,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -69,6 +77,7 @@ import {
+ import {
+ 	applyEditsThenRename,
+ 	flattenWorkspaceTextEdits,
++	type RecordFileChange,
+ 	type RenameReferenceEdit,
+ 	rangesOverlap,
+ 	sortAndValidateTextEdits,
+@@ -379,6 +388,17 @@ async function probeRustupProxy(command: string, signal: AbortSignal | undefined
+ 	}
+ }
+ 
++/**
++ * The parts of the calling session an operation uses, with its settings already resolved.
++ * Plain data plus one callback, so a worker's call can run on the main thread.
++ */
++export interface LspCaller {
++	readonly cwd: string;
++	readonly sourcePolicy: LspSourcePolicy;
++	readonly workspaceDiagnostics: boolean;
++	readonly recordFileChange?: RecordFileChange;
++}
++
+ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Theme> {
+ 	readonly name = "lsp";
+ 	readonly approval = (args: unknown): ToolApprovalDecision => {
+@@ -426,7 +446,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  		// Diagnostics, hovers and renames see the files as the batch's earlier calls left them.
  		const earlier = earlierCalls(context, signal, OBSERVED_BY.read);
  		if (earlier) await earlier;
@@ -84,442 +117,58 @@ index d252cfb80895de2fa1302b30f652f5946c0f8f50..641b4588d25c541ae83fcb9f419476ac
  		if (this.session.lspReadOnly && !LSP_READONLY_ACTIONS.has(action)) {
  			throw new ToolError(`LSP action ${action} is disabled in this read-only session`);
  		}
-@@ -434,6 +435,27 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -435,6 +455,33 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			cfgLspRequestTimeout.get(this.session.settings),
  			cfgToolsMaxTimeout.get(this.session.settings),
  		);
-+		const execute = sharedLspHost()?.execute ?? LspTool.run;
-+		return execute(
-+			this.session.cwd,
++		const run = sharedLspHost()?.execute ?? LspTool.run;
++		return run(
++			{
++				cwd: this.session.cwd,
++				sourcePolicy: cfgOperatorLspSources.get(this.session.settings),
++				workspaceDiagnostics: cfgOperatorLspWorkspaceDiagnostics.get(this.session.settings),
++				recordFileChange: this.session.recordFileChange,
++			},
 +			params,
 +			budget,
-+			cfgOperatorLspSources.get(this.session.settings),
-+			cfgOperatorLspWorkspaceDiagnostics.get(this.session.settings),
 +			signal,
 +		);
 +	}
 +
-+	/** Run with the caller's resolved policy, not the host session's settings. */
-+	static async run(
-+		cwd: string,
++	/** Run beside the client cache, on behalf of `session`. */
++	static run(session: LspCaller, params: LspParams, budget: LspTimeouts, signal?: AbortSignal) {
++		return LspTool.prototype.runFor.call({ session }, params, budget, signal);
++	}
++
++	/** `this` is the caller, not the tool, so upstream's `this.session` lines need no edits. */
++	private async runFor(
++		this: { readonly session: LspCaller },
 +		params: LspParams,
 +		budget: LspTimeouts,
-+		sourcePolicy: LspSourcePolicy,
-+		workspaceDiagnostics: boolean,
 +		signal?: AbortSignal,
 +	): Promise<AgentToolResult<LspToolDetails>> {
 +		const { action, file, line, symbol, query, new_name, apply } = params;
  		const timeoutSec = budget.call;
  		const waitMs = budget.wait * 1000;
  		const callDeadline = Date.now() + timeoutSec * 1000;
-@@ -458,8 +480,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -459,7 +506,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			throw new ToolAbortError();
  		};
  
 -		const sourcePolicy = cfgOperatorLspSources.get(this.session.settings);
--		const config = getConfig(this.session.cwd, sourcePolicy);
-+		const config = getConfig(cwd, sourcePolicy);
- 
- 		// Status action doesn't need a file
- 		if (action === "status") {
-@@ -524,7 +545,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
++		const { sourcePolicy } = this.session;
+ 		const config =
+ 			action === "reload"
+ 				? refreshConfig(this.session.cwd, sourcePolicy)
+@@ -528,7 +575,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  		// Diagnostics can be batch or single-file - queries all applicable servers
  		if (action === "diagnostics") {
  			if (file === "*") {
 -				if (!cfgOperatorLspWorkspaceDiagnostics.get(this.session.settings)) {
-+				if (!workspaceDiagnostics) {
++				if (!this.session.workspaceDiagnostics) {
  					return {
  						content: [
  							{
-@@ -536,7 +557,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 					};
- 				}
- 				// `*` => run workspace diagnostics across all configured servers
--				const result = await runWorkspaceDiagnostics(this.session.cwd, signal).catch(err => {
-+				const result = await runWorkspaceDiagnostics(cwd, signal).catch(err => {
- 					rethrowAbort(err);
- 					throw err;
- 				});
-@@ -564,7 +585,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 			}
- 
- 			let truncatedGlobTargets = false;
--			const resolvedTargets = await resolveDiagnosticTargets(file, this.session.cwd, MAX_GLOB_DIAGNOSTIC_TARGETS);
-+			const resolvedTargets = await resolveDiagnosticTargets(file, cwd, MAX_GLOB_DIAGNOSTIC_TARGETS);
- 			const targets = resolvedTargets.matches;
- 			truncatedGlobTargets = resolvedTargets.truncated;
- 
-@@ -594,16 +615,16 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 					break;
- 				}
- 				throwIfAborted(signal);
--				const resolved = resolveToCwd(target, this.session.cwd);
-+				const resolved = resolveToCwd(target, cwd);
- 				const servers = getServersForFile(config, resolved);
- 				if (servers.length === 0) {
- 					results.push(`${statusSymbol("error")} ${target}: ${describeMissingServers(config, resolved)}`);
- 					continue;
- 				}
- 
--				const documentPath = await workspaceDocumentPath(this.session.cwd, resolved);
-+				const documentPath = await workspaceDocumentPath(cwd, resolved);
- 				const uri = fileToUri(documentPath);
--				const relPath = formatPathRelativeToCwd(resolved, this.session.cwd);
-+				const relPath = formatPathRelativeToCwd(resolved, cwd);
- 				const allDiagnostics: Diagnostic[] = [];
- 				const failedServers: string[] = [];
- 				const reportedServers: string[] = [];
-@@ -620,14 +641,14 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 					try {
- 						throwIfAborted(signal);
- 						if (serverConfig.createClient) {
--							const linterClient = getLinterClient(serverName, serverConfig, this.session.cwd);
-+							const linterClient = getLinterClient(serverName, serverConfig, cwd);
- 							const diagnostics = await linterClient.lint(documentPath, signal);
- 							allDiagnostics.push(...diagnostics);
- 							succeededServers++;
- 							reportedServers.push(serverName);
- 							continue;
- 						}
--						const client = await getClientForFile(serverConfig, this.session.cwd, resolved, signal);
-+						const client = await getClientForFile(serverConfig, cwd, resolved, signal);
- 						// Sync open dependencies, then make the server compute the target's
- 						// diagnostics against current disk state. A report cached from an earlier
- 						// call cannot be trusted: a dependency OMP never opened may have changed.
-@@ -783,11 +804,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 				};
- 			}
- 
--			const source = resolveToCwd(file, this.session.cwd);
-+			const source = resolveToCwd(file, cwd);
- 			// A bare name renames in place: it stays next to the source.
--			const dest = /[\\/]/.test(new_name)
--				? resolveToCwd(new_name, this.session.cwd)
--				: path.join(path.dirname(source), new_name);
-+			const dest = /[\\/]/.test(new_name) ? resolveToCwd(new_name, cwd) : path.join(path.dirname(source), new_name);
- 
- 			if (source === dest) {
- 				return {
-@@ -803,7 +822,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 				// Only ENOENT means "missing". Reporting EACCES/ELOOP/EIO as a
- 				// missing path sends the caller hunting the wrong problem — and
- 				// silently invites them to recreate a file that is already there.
--				const relSource = formatRenameStatPath(source, this.session.cwd);
-+				const relSource = formatRenameStatPath(source, cwd);
- 				return {
- 					content: [
- 						{
-@@ -823,7 +842,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 					content: [
- 						{
- 							type: "text",
--							text: `Error: destination already exists: ${formatRenameStatPath(dest, this.session.cwd)}`,
-+							text: `Error: destination already exists: ${formatRenameStatPath(dest, cwd)}`,
- 						},
- 					],
- 					details: { action, success: false, request: params },
-@@ -837,7 +856,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 						content: [
- 							{
- 								type: "text",
--								text: `Error: cannot read destination path ${formatRenameStatPath(dest, this.session.cwd)}: ${formatRenameStatError(err)}`,
-+								text: `Error: cannot read destination path ${formatRenameStatPath(dest, cwd)}: ${formatRenameStatError(err)}`,
- 							},
- 						],
- 						details: { action, success: false, request: params },
-@@ -857,7 +876,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 				{ source, dest },
- 				{ source: renameSource, dest: renameDest },
- 				sourceStat.isDirectory(),
--				this.session.cwd,
-+				cwd,
- 			);
- 			if (enumerated.exceeded) {
- 				return {
-@@ -917,7 +936,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 				// A server that never received the rename's checkouts answers without them.
- 				let folderError: unknown;
- 				try {
--					client = await getOrCreateClient(serverConfig, this.session.cwd, undefined, signal);
-+					client = await getOrCreateClient(serverConfig, cwd, undefined, signal);
- 					// Per renamed file, both sides, not per directory: a rename can span checkouts.
- 					// One file per directory is enough, and one notification adds them all.
- 					try {
-@@ -975,8 +994,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 				}
- 			}
- 
--			const sourceLabel = formatPathRelativeToCwd(source, this.session.cwd);
--			const destLabel = formatPathRelativeToCwd(dest, this.session.cwd);
-+			const sourceLabel = formatPathRelativeToCwd(source, cwd);
-+			const destLabel = formatPathRelativeToCwd(dest, cwd);
- 			const fileCountLabel = sourceStat.isDirectory()
- 				? `${pairs.length} file${pairs.length !== 1 ? "s" : ""} under ${sourceLabel}`
- 				: sourceLabel;
-@@ -999,7 +1018,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 					lines.push("  No LSP edits would be applied");
- 				} else {
- 					for (const { serverName, edit } of perServerEdits) {
--						const edits = formatWorkspaceEdit(edit, this.session.cwd);
-+						const edits = formatWorkspaceEdit(edit, cwd);
- 						if (edits.length === 0) continue;
- 						lines.push(`  ${serverName}:`);
- 						for (const e of edits) {
-@@ -1116,7 +1135,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 			for (const [uri, bucket] of acceptedByUri) {
- 				const filePath = uriToFile(uri);
- 				referenceEdits.push({ filePath, edits: bucket.edits });
--				const rel = formatPathRelativeToCwd(filePath, this.session.cwd);
-+				const rel = formatPathRelativeToCwd(filePath, cwd);
- 				summary.push(`  ${bucket.primaryServer}: applied ${bucket.edits.length} edit(s) to ${rel}`);
- 				if (bucket.discarded > 0) {
- 					const others = Array.from(bucket.conflictServers).join(", ");
-@@ -1137,7 +1156,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 
- 			for (const [serverName, serverConfig] of servers) {
- 				try {
--					const client = await getOrCreateClient(serverConfig, this.session.cwd, undefined, signal);
-+					const client = await getOrCreateClient(serverConfig, cwd, undefined, signal);
- 					for (const { oldUri } of pairs) {
- 						if (client.openFiles.has(oldUri)) {
- 							await sendNotification(client, "textDocument/didClose", { textDocument: { uri: oldUri } }, signal);
-@@ -1174,7 +1193,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 		if (action === "capabilities") {
- 			let serverList: Array<[string, ServerConfig]>;
- 			if (file && file !== "*") {
--				const resolved = resolveToCwd(file, this.session.cwd);
-+				const resolved = resolveToCwd(file, cwd);
- 				serverList = getLspServersForFile(config, resolved);
- 				if (serverList.length === 0) {
- 					return {
-@@ -1198,7 +1217,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 			for (const [serverName, serverConfig] of serverList) {
- 				throwIfAborted(signal);
- 				try {
--					const client = await getOrCreateClient(serverConfig, this.session.cwd, undefined, signal);
-+					const client = await getOrCreateClient(serverConfig, cwd, undefined, signal);
- 					respondingServers.add(serverName);
- 					const caps = client.serverCapabilities ?? {};
- 					sections.push(`${serverName}:`);
-@@ -1240,7 +1259,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 			let chosenServer: [string, ServerConfig] | null = null;
- 			let resolvedTarget: string | null = null;
- 			if (file && file !== "*") {
--				resolvedTarget = resolveToCwd(file, this.session.cwd);
-+				resolvedTarget = resolveToCwd(file, cwd);
- 				chosenServer = getLspServerForFile(config, resolvedTarget);
- 				if (!chosenServer) {
- 					return {
-@@ -1260,7 +1279,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 			}
- 
- 			const [chosenName, chosenConfig] = chosenServer;
--			const documentPath = resolvedTarget ? await workspaceDocumentPath(this.session.cwd, resolvedTarget) : null;
-+			const documentPath = resolvedTarget ? await workspaceDocumentPath(cwd, resolvedTarget) : null;
- 			let requestParams: unknown;
- 			if (params.payload !== undefined) {
- 				try {
-@@ -1286,8 +1305,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 
- 			try {
- 				const client = resolvedTarget
--					? await getClientForFile(chosenConfig, this.session.cwd, resolvedTarget, signal)
--					: await getOrCreateClient(chosenConfig, this.session.cwd, undefined, signal);
-+					? await getClientForFile(chosenConfig, cwd, resolvedTarget, signal)
-+					: await getOrCreateClient(chosenConfig, cwd, undefined, signal);
- 				if (documentPath) {
- 					await reconcileFileFromDisk(client, documentPath, signal);
- 				}
-@@ -1337,7 +1356,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 			};
- 		}
- 
--		const resolvedFile = file && !isWorkspace ? resolveToCwd(file, this.session.cwd) : null;
-+		const resolvedFile = file && !isWorkspace ? resolveToCwd(file, cwd) : null;
- 		if (action === "symbols" && (isWorkspace || !resolvedFile)) {
- 			const normalizedQuery = query?.trim();
- 			if (!normalizedQuery) {
-@@ -1361,12 +1380,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 			for (const [workspaceServerName, workspaceServerConfig] of servers) {
- 				throwIfAborted(signal);
- 				try {
--					const workspaceClient = await getOrCreateClient(
--						workspaceServerConfig,
--						this.session.cwd,
--						undefined,
--						signal,
--					);
-+					const workspaceClient = await getOrCreateClient(workspaceServerConfig, cwd, undefined, signal);
- 					if (!clientServes(workspaceClient, workspaceSymbolProvider)) {
- 						nonProviders.push(workspaceServerName);
- 						continue;
-@@ -1426,7 +1440,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 				};
- 			}
- 			const limitedSymbols = dedupedSymbols.slice(0, WORKSPACE_SYMBOL_LIMIT);
--			const lines = limitedSymbols.map(s => formatSymbolInformation(s, this.session.cwd));
-+			const lines = limitedSymbols.map(s => formatSymbolInformation(s, cwd));
- 			const truncationLine =
- 				dedupedSymbols.length > WORKSPACE_SYMBOL_LIMIT
- 					? `\n[…${dedupedSymbols.length - WORKSPACE_SYMBOL_LIMIT} symbols elided…]`
-@@ -1461,8 +1475,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 			// and plugin configs added after the first LSP call become visible —
- 			// otherwise `getConfig` returns the first observation for the rest of
- 			// the process lifetime (#3546).
--			configCache.delete(this.session.cwd);
--			const refreshedConfig = getConfig(this.session.cwd, sourcePolicy);
-+			configCache.delete(cwd);
-+			const refreshedConfig = getConfig(cwd, sourcePolicy);
- 			reconcileIdleChecker();
- 			const servers = getLspServers(refreshedConfig);
- 			// Identity-aware client keys make a changed server resolve to a fresh
-@@ -1470,7 +1484,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 			// would stay registered and running otherwise (#8384). This also
- 			// clears every old client when the refreshed config removes all servers.
- 			const stopped = await shutdownStaleClients(
--				this.session.cwd,
-+				cwd,
- 				servers.map(([, serverConfig]) => serverConfig),
- 				signal,
- 			);
-@@ -1486,14 +1500,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 			}
- 			for (const [workspaceServerName, workspaceServerConfig] of servers) {
- 				throwIfAborted(signal);
--				clearInitializationFailure(workspaceServerConfig, this.session.cwd);
-+				clearInitializationFailure(workspaceServerConfig, cwd);
- 				try {
--					const workspaceClient = await getOrCreateClient(
--						workspaceServerConfig,
--						this.session.cwd,
--						undefined,
--						signal,
--					);
-+					const workspaceClient = await getOrCreateClient(workspaceServerConfig, cwd, undefined, signal);
- 					outputs.push(await reloadServer(workspaceClient, workspaceServerName, signal));
- 				} catch (err) {
- 					if (err instanceof ToolAbortError || signal?.aborted) {
-@@ -1528,10 +1537,10 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 		// Candidates passed over for not advertising the action; reported if the one used lacks it too.
- 		let unsupportedNotes: string[] = [];
- 
--		if (action === "reload") clearInitializationFailure(serverConfig, this.session.cwd);
-+		if (action === "reload") clearInitializationFailure(serverConfig, cwd);
- 
- 		try {
--			const selected = await selectClientForAction(candidates, action, this.session.cwd, resolvedFile!, signal);
-+			const selected = await selectClientForAction(candidates, action, cwd, resolvedFile!, signal);
- 			if ("unsupported" in selected) {
- 				const ext = path.extname(resolvedFile!) || path.basename(resolvedFile!);
- 				const notes = selected.unsupported.map(note => `  ${note}`).join("\n");
-@@ -1641,11 +1650,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 						useless = true;
- 					} else {
- 						answer = locations;
--						const lines = await Promise.all(
--							locations.map(location => formatLocationWithContext(location, this.session.cwd)),
--						);
-+						const lines = await Promise.all(locations.map(location => formatLocationWithContext(location, cwd)));
- 						output = `Found ${locations.length} definition(s):\n${lines.join("\n")}`;
--						output += await offTargetNote(locations, symbolName, serverName, this.session.cwd);
-+						output += await offTargetNote(locations, symbolName, serverName, cwd);
- 					}
- 					break;
- 				}
-@@ -1668,9 +1675,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 						useless = true;
- 					} else {
- 						answer = locations;
--						const lines = await Promise.all(
--							locations.map(location => formatLocationWithContext(location, this.session.cwd)),
--						);
-+						const lines = await Promise.all(locations.map(location => formatLocationWithContext(location, cwd)));
- 						output = `Found ${locations.length} type definition(s):\n${lines.join("\n")}`;
- 					}
- 					break;
-@@ -1694,9 +1699,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 						useless = true;
- 					} else {
- 						answer = locations;
--						const lines = await Promise.all(
--							locations.map(location => formatLocationWithContext(location, this.session.cwd)),
--						);
-+						const lines = await Promise.all(locations.map(location => formatLocationWithContext(location, cwd)));
- 						output = `Found ${locations.length} implementation(s):\n${lines.join("\n")}`;
- 					}
- 					break;
-@@ -1731,7 +1734,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 					if (!result || result.length === 0) {
- 						output = "No references found";
- 						const missing = symbolName
--							? await missingOccurrencesNote(symbolName, client, targetFile!, [], this.session.cwd, signal)
-+							? await missingOccurrencesNote(symbolName, client, targetFile!, [], cwd, signal)
- 							: undefined;
- 						if (missing) output += `\n${missing}`;
- 						else useless = true;
-@@ -1740,9 +1743,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 						const contextualReferences = result.slice(0, REFERENCE_CONTEXT_LIMIT);
- 						const plainReferences = result.slice(REFERENCE_CONTEXT_LIMIT);
- 						const contextualLines = await Promise.all(
--							contextualReferences.map(location => formatLocationWithContext(location, this.session.cwd)),
-+							contextualReferences.map(location => formatLocationWithContext(location, cwd)),
- 						);
--						const plainLines = plainReferences.map(location => `  ${formatLocation(location, this.session.cwd)}`);
-+						const plainLines = plainReferences.map(location => `  ${formatLocation(location, cwd)}`);
- 						const lines = plainLines.length
- 							? [
- 									...contextualLines,
-@@ -1751,9 +1754,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 								]
- 							: contextualLines;
- 						output = `Found ${result.length} reference(s):\n${lines.join("\n")}`;
--						output += await offTargetNote(result, symbolName, serverName, this.session.cwd);
-+						output += await offTargetNote(result, symbolName, serverName, cwd);
- 						const missing = symbolName
--							? await missingOccurrencesNote(symbolName, client, targetFile!, result, this.session.cwd, signal)
-+							? await missingOccurrencesNote(symbolName, client, targetFile!, result, cwd, signal)
- 							: undefined;
- 						if (missing) output += `\n${missing}`;
- 					}
-@@ -1887,7 +1890,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 								(await sendRequest(client, "codeAction/resolve", actionItem, signal)) as CodeAction,
- 							applyWorkspaceEdit: edit => {
- 								answer = edit;
--								return applyWorkspaceEditWithLsp(edit, this.session.cwd, signal);
-+								return applyWorkspaceEditWithLsp(edit, cwd, signal);
- 							},
- 							executeCommand: async commandItem => {
- 								await sendRequest(
-@@ -1945,7 +1948,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 						output = "No symbols found";
- 						useless = true;
- 					} else {
--						const relPath = formatPathRelativeToCwd(targetFile, this.session.cwd);
-+						const relPath = formatPathRelativeToCwd(targetFile, cwd);
- 						const needle = query?.trim().toLowerCase();
- 						let lines: string[];
- 						if ("selectionRange" in result[0]) {
-@@ -2009,17 +2012,17 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 						answer = result;
- 						const shouldApply = apply !== false;
- 						if (shouldApply) {
--							const applied = await applyWorkspaceEditWithLsp(result, this.session.cwd, signal);
-+							const applied = await applyWorkspaceEditWithLsp(result, cwd, signal);
- 							output = `Applied rename:\n${applied.map(a => `  ${a}`).join("\n")}`;
- 							// Whatever still names the old symbol was not renamed.
- 							const leftover = symbolName
--								? await missingOccurrencesNote(symbolName, client, targetFile!, [], this.session.cwd, signal, {
-+								? await missingOccurrencesNote(symbolName, client, targetFile!, [], cwd, signal, {
- 										where: "remain after the rename",
- 									})
- 								: undefined;
- 							if (leftover) output += `\n${leftover}`;
- 						} else {
--							const preview = formatWorkspaceEdit(result, this.session.cwd);
-+							const preview = formatWorkspaceEdit(result, cwd);
- 							output = `Rename preview:\n${preview.map(p => `  ${p}`).join("\n")}`;
- 						}
- 					}
 diff --git a/packages/coding-agent/src/lsp/writethrough.ts b/packages/coding-agent/src/lsp/writethrough.ts
 index 14d097e90fc25a8a7d0060fba308f74f54fdd0fe..57d14acbb0d2083831db9407c9b6d45433da5a85 100644
 --- a/packages/coding-agent/src/lsp/writethrough.ts
@@ -607,10 +256,10 @@ index 14d097e90fc25a8a7d0060fba308f74f54fdd0fe..57d14acbb0d2083831db9407c9b6d454
  				{ onCommitted },
  			);
 diff --git a/packages/coding-agent/src/thread/services/lsp.ts b/packages/coding-agent/src/thread/services/lsp.ts
-index aa43e0c4c65c6a4ce1b940c99bff26ab7944e5db..27c6936eeea7588bc95c6ed487164448fde5ca86 100644
+index aa43e0c4c65c6a4ce1b940c99bff26ab7944e5db..24dd6a0eba2984eaabc212628fa07811501d0437 100644
 --- a/packages/coding-agent/src/thread/services/lsp.ts
 +++ b/packages/coding-agent/src/thread/services/lsp.ts
-@@ -1,20 +1,31 @@
+@@ -1,20 +1,32 @@
  /**
 - * Shared-LSP mode bridge between the main thread and subagent workers.
 - *
@@ -637,6 +286,7 @@ index aa43e0c4c65c6a4ce1b940c99bff26ab7944e5db..27c6936eeea7588bc95c6ed487164448
 +import { LspTool } from "../../lsp/tool";
 +import { runLspWritethrough } from "../../lsp/writethrough";
 +import type { FileDiagnosticsResult } from "../../tools/details/lsp";
++import type { FileChangeReport } from "../../tools/registry";
 +import { ToolAbortError, ToolError } from "../../tools/tool-errors";
  import type { MainThreadLink } from "../protocol";
 +import { registerRpcError } from "../rpc";
@@ -652,11 +302,16 @@ index aa43e0c4c65c6a4ce1b940c99bff26ab7944e5db..27c6936eeea7588bc95c6ed487164448
  	/**
  	 * Subscribe `listener` to main's effective shared-LSP mode and answer the
  	 * mode at subscription; the subscription lasts until the worker exits.
-@@ -57,6 +68,17 @@ export const lspThreadService: ThreadService = {
+@@ -57,6 +69,22 @@ export const lspThreadService: ThreadService = {
  	globals(peer: WorkerPeer): LspServiceGlobals {
  		const subscriptions = peerSubscriptions(peer.link);
  		return {
-+			execute: LspTool.run,
++			execute: (session, params, budget, signal) => {
++				// The originating worker can exit before a slow edit lands.
++				const record = session.recordFileChange;
++				const recordFileChange = record && ((change: FileChangeReport) => ignoreSettle(record(change)));
++				return LspTool.run({ ...session, recordFileChange }, params, budget, signal);
++			},
 +			notify: notifyWorkspaceWatchedFiles,
 +			write: (dst, content, cwd, options, change, signal, write, deferred, hooks) => {
 +				// A late diagnostic can arrive after the originating worker has exited.
@@ -670,7 +325,7 @@ index aa43e0c4c65c6a4ce1b940c99bff26ab7944e5db..27c6936eeea7588bc95c6ed487164448
  			watchSharedLsp: listener => {
  				subscriptions.add(
  					onSharedLspChange(enabled => {
-@@ -77,6 +99,7 @@ export const lspThreadService: ThreadService = {
+@@ -77,6 +105,7 @@ export const lspThreadService: ThreadService = {
  
  	async boot(globals: unknown): Promise<void> {
  		if (!isLspGlobals(globals)) throw new Error("lsp service: boot globals lack the shared-LSP watch");
