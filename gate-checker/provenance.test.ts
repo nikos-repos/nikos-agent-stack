@@ -91,6 +91,6 @@ test("preserves the child system prompt instructions byte for byte", () => {
       "<changed-files>\npath/to/file.ts\n</changed-files>\n" +
       "if your output is JSON, put the same list in a changed/changedFiles/changed_files/manifest field instead.\n" +
       "if you changed no files, leave the block or the array empty; that is the valid answer for a read-only task.\n\n" +
-      "optional: when the task or environment gets in your way (confusing docs, dead ends, awkward tool output, a tool that fails without an error), report it with the `record_frustration` tool. papercuts count even when nothing failed.\n",
+      "optional: when the task or environment gets in your way (confusing docs, dead ends, awkward tool output, a tool that fails without an error), report it with `record_frustration`: a tool, or a `bash` command when your tool list lacks it. papercuts count even when nothing failed.\n",
   );
 });

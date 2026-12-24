@@ -33,6 +33,7 @@
 - gates: `edit` calls are watched again. omp names an edit's files only in its patch and reports numbered diffs, and the gate read neither, so an edit got no inline marker notice, and an edited file outside the repository was never judged. both now work, for each file of a multi-file edit. expect findings and verify runs for edits outside the repository that used to pass silently.
 - gates: findings and claims name a file outside the repository by its absolute path, so it no longer hides a file of the same name inside it.
 - gates: a passed verify run is no longer reused after a file outside the repository that the request edited has changed, whatever that file's size.
+- gates: the friction line in subagent system prompts called `record_frustration` a tool, though omp often exposes it as a `bash` command. it now covers both.
 - omnipotence: `/factory --fresh` works in the session that holds the stuck run. it detaches that run, which stays stored, instead of failing with `already has active run`. it still refuses while that run has an effect that was handed out or is uncertain.
 - omnipotence: a run that another process blocks just before its next step is handed out no longer sends that step, and the stop names the block.
 - n-code-mode: `ncm` reads contracts in rust `//!`, `/*!` and jsx `{/* */}` comments, which it used to skip without a finding, and accepts doc tags such as `@returns` below a ceiling's `until:` line. a one-line `/**/` no longer hides the contracts after it. a ceiling with nothing but its `until:` line now reports `no prose body`.

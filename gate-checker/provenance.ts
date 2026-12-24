@@ -24,7 +24,7 @@ const childInstructions = [
   `if your output is JSON, put the same list in a ${manifestJsonKeys.join("/")} field instead.`,
   "if you changed no files, leave the block or the array empty; that is the valid answer for a read-only task.",
   "",
-  "optional: when the task or environment gets in your way (confusing docs, dead ends, awkward tool output, a tool that fails without an error), report it with the `record_frustration` tool. papercuts count even when nothing failed.",
+  "optional: when the task or environment gets in your way (confusing docs, dead ends, awkward tool output, a tool that fails without an error), report it with `record_frustration`: a tool, or a `bash` command when your tool list lacks it. papercuts count even when nothing failed.",
   "",
 ].join("\n");
 
