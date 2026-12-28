@@ -1,5 +1,5 @@
 diff --git a/packages/coding-agent/src/lsp/client.ts b/packages/coding-agent/src/lsp/client.ts
-index dacdd8e50383a14654f48311c0774bb5a6bdee1b..eedb28c2cced1e151b5922672b9f3e45d3d13680 100644
+index b53eee73efe92bc6b02fd7eef3c356f549a5c5c6..1bf7f8a420c6edd3d169b900a6ff932abf8338a4 100644
 --- a/packages/coding-agent/src/lsp/client.ts
 +++ b/packages/coding-agent/src/lsp/client.ts
 @@ -43,6 +43,8 @@ import {
@@ -36,7 +36,7 @@ index dacdd8e50383a14654f48311c0774bb5a6bdee1b..eedb28c2cced1e151b5922672b9f3e45
  /** Hold the shared-LSP mode at `enabled` until released; `set` follows later setting changes. */
  export function holdSharedLsp(enabled: boolean): { set(enabled: boolean): void; release(): void } {
  	const hold: SharedLspHold = { enabled };
-@@ -2549,6 +2569,8 @@ export async function notifyWorkspaceWatchedFiles(
+@@ -2584,6 +2604,8 @@ export async function notifyWorkspaceWatchedFiles(
  ): Promise<void> {
  	throwIfAborted(signal);
  	if (changes.length === 0) return;
@@ -46,7 +46,7 @@ index dacdd8e50383a14654f48311c0774bb5a6bdee1b..eedb28c2cced1e151b5922672b9f3e45
  	const workspace = path.resolve(cwd);
  	const activeClients = Array.from(clients.values()).filter(
 diff --git a/packages/coding-agent/src/lsp/tool.ts b/packages/coding-agent/src/lsp/tool.ts
-index 8c319b7a064a76110fd8819fa6261bd110a7c262..4050cb1bff0404cb2022e11f24c6a2fc0a2a7d49 100644
+index 7334828dd91f129adec3f83a50a7b9008c4ae9de..2975ba48cc216b2ccc8b028666ebf72a3564f05a 100644
 --- a/packages/coding-agent/src/lsp/tool.ts
 +++ b/packages/coding-agent/src/lsp/tool.ts
 @@ -19,7 +19,7 @@ import { replaceTabs } from "../utils/text-width";
@@ -64,9 +64,9 @@ index 8c319b7a064a76110fd8819fa6261bd110a7c262..4050cb1bff0404cb2022e11f24c6a2fc
  	getOrCreateClient,
 +	sharedLspHost,
  	isRustAnalyzerClient,
+ 	lacksRustCrate,
  	type LspServerStatus,
- 	openEditedDocuments,
-@@ -50,7 +51,14 @@ import {
+@@ -51,7 +52,14 @@ import {
  } from "./client";
  import { getLinterClient } from "./clients";
  import { locationsNotMentioning, missingOccurrencesNote } from "./completeness";
@@ -82,7 +82,7 @@ index 8c319b7a064a76110fd8819fa6261bd110a7c262..4050cb1bff0404cb2022e11f24c6a2fc
  import {
  	formatLocationWithContext,
  	hasRustWorkspaceAncestor,
-@@ -69,6 +77,7 @@ import {
+@@ -70,6 +78,7 @@ import {
  import {
  	applyEditsThenRename,
  	flattenWorkspaceTextEdits,
@@ -90,7 +90,7 @@ index 8c319b7a064a76110fd8819fa6261bd110a7c262..4050cb1bff0404cb2022e11f24c6a2fc
  	type RenameReferenceEdit,
  	rangesOverlap,
  	sortAndValidateTextEdits,
-@@ -379,6 +388,17 @@ async function probeRustupProxy(command: string, signal: AbortSignal | undefined
+@@ -380,6 +389,17 @@ async function probeRustupProxy(command: string, signal: AbortSignal | undefined
  	}
  }
  
@@ -108,16 +108,16 @@ index 8c319b7a064a76110fd8819fa6261bd110a7c262..4050cb1bff0404cb2022e11f24c6a2fc
  export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Theme> {
  	readonly name = "lsp";
  	readonly approval = (args: unknown): ToolApprovalDecision => {
-@@ -426,7 +446,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 		// Diagnostics, hovers and renames see the files as the batch's earlier calls left them.
- 		const earlier = earlierCalls(context, signal, OBSERVED_BY.read);
- 		if (earlier) await earlier;
+@@ -433,7 +453,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+ 	}
+ 
+ 	async #run(params: LspParams, signal?: AbortSignal): Promise<AgentToolResult<LspToolDetails>> {
 -		const { action, file, line, symbol, query, new_name, apply, timeout } = params;
 +		const { action, timeout } = params;
  		if (this.session.lspReadOnly && !LSP_READONLY_ACTIONS.has(action)) {
  			throw new ToolError(`LSP action ${action} is disabled in this read-only session`);
  		}
-@@ -435,6 +455,33 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -442,6 +462,33 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			cfgLspRequestTimeout.get(this.session.settings),
  			cfgToolsMaxTimeout.get(this.session.settings),
  		);
@@ -151,7 +151,7 @@ index 8c319b7a064a76110fd8819fa6261bd110a7c262..4050cb1bff0404cb2022e11f24c6a2fc
  		const timeoutSec = budget.call;
  		const waitMs = budget.wait * 1000;
  		const callDeadline = Date.now() + timeoutSec * 1000;
-@@ -459,7 +506,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -466,7 +513,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			throw new ToolAbortError();
  		};
  
@@ -160,7 +160,7 @@ index 8c319b7a064a76110fd8819fa6261bd110a7c262..4050cb1bff0404cb2022e11f24c6a2fc
  		const config =
  			action === "reload"
  				? refreshConfig(this.session.cwd, sourcePolicy)
-@@ -528,7 +575,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -535,7 +582,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  		// Diagnostics can be batch or single-file - queries all applicable servers
  		if (action === "diagnostics") {
  			if (file === "*") {
