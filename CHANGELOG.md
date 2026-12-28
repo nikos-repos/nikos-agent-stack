@@ -27,6 +27,7 @@
 - model pins: a pin now always moves to the newest release that has its `:level`, even when that release changes what a task `effort` resolves to. a newer release without the level is named in a warning; before, held-back releases were skipped silently.
 - reasoning locks: with the managed omp build, listed profiles now use their own reasoning settings even when the parent thinks less or turns thinking off. unlisted agents retain omp's parent ceiling. see the [build and rollback instructions](README.md#managed-omp-build).
 - terra advisor: the README and user guide say terra is off in each new session until `/advisor on`, and warn that setting `advisor.enabled: true` runs it, and bills its model, in every session.
+- gates: a `bash` cleanup that begins with `cd` to an existing folder outside the checkout, such as `cd /tmp/build && rm -rf out`, no longer takes the checkout's lease, so it no longer blocks edits there. when the command may still reach the checkout, the lease is taken as before. restart open sessions or run `/reload` in them to pick this up.
 
 ### fixed
 - managed omp: with `lsp.formatOnWrite` on, a file no longer ends up corrupted or unformatted when another agent writes the same file, or creates any file, while it is being formatted. the fix is the new `lsp-overlapping-writes` patch.
