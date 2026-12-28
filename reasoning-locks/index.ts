@@ -21,6 +21,7 @@ const allowedLevels: Record<string, readonly Level[]> = {
   coder: ["medium"],
   fixer: ["medium"],
   librarian: ["medium", "high", "xhigh"],
+  optimizer: ["high"],
 };
 
 /**

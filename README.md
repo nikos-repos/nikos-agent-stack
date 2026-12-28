@@ -270,6 +270,7 @@ on the [managed build](#managed-omp-build), listed profiles start at their own `
 | `coder` | medium |
 | `fixer` | medium |
 | `librarian` | medium, high, xhigh |
+| `optimizer` | high |
 
 unlisted agents and the main session are untouched. the sets live in [`reasoning-locks/index.ts`](reasoning-locks/index.ts); keep each pinned level inside its set.
 
