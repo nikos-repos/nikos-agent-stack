@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { workspace } from "../test-workspace.ts";
 import type { Env, ToolCall } from "./contract.ts";
@@ -89,6 +89,45 @@ test("a multi-file edit takes the lease for its path inside the repository even 
     status: "held",
     record: { tool_call_id: "edit-1", target: "src/a.txt" },
   });
+});
+
+// <A> is the session's checkout, <B> a folder outside it, <link> a link outside it that leads into it.
+test.each<["free" | "held", string]>([
+  ["free", "cd <B> && rm -rf y"],
+  ["free", "cd '<B>'; rm -rf y"],
+  ["free", 'cd "<B>"\nrm -rf y'],
+  ["free", "cd ../outside && rm -rf y"],
+  ["held", "rm -rf y"],
+  ["held", "cd <B> && rm -rf <A>/y"],
+  ["held", "cd <B>/missing && ls; rm -rf y"],
+  ["held", "cd <B>/file; rm -rf y"],
+  ["held", "cd <A>/src && rm -rf y"],
+  ["held", "cd <link> && rm -rf y"],
+  ["held", "cd <B>/.. && rm -rf repo/y"],
+  ["held", "cd $B && rm -rf y"],
+  ["held", "cd ~ && rm -rf y"],
+  ["held", "cd <B> & rm -rf y"],
+  ["held", "cd <B> || rm -rf y"],
+  ["held", "cd <B> && rm -rf ~/y"],
+  ["held", 'cd <B> && rm -rf "$HOME/y"'],
+  ["held", "cd <B> && rm -rf ../repo/y"],
+  ["held", "cd <B> && cd - && rm -rf y"],
+  ["held", "cd <B> && git -C repo rm y"],
+])("the session's checkout is %s after bash `%s`", async (status, template) => {
+  const outside = join(workspace, "outside");
+  const link = join(workspace, "link");
+  mkdirSync(outside);
+  writeFileSync(join(outside, "file"), "");
+  symlinkSync(join(repo, "src"), link);
+  const command = template
+    .replaceAll("<A>", repo)
+    .replaceAll("<B>", outside)
+    .replaceAll("<link>", link);
+  const gate = session("main");
+  expect(
+    await gate.call({ toolName: "bash", toolCallId: "bash-1", input: { command } }),
+  ).toBeNull();
+  expect(worktreeLease.inspect(repo).status).toBe(status);
 });
 
 test("a lease that arrives after its tool call ended is released at once", async () => {

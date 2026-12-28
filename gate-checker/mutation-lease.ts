@@ -4,7 +4,7 @@
  */
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { randomUUID } from "node:crypto";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type {
   CreateMutationLease,
@@ -80,6 +80,33 @@ function isInternalUri(value: string): boolean {
  * until: omp reports which paths a bash call touched.
  */
 const destructiveBash = /(?:^|[\s;&|(`'"\\/])(?:rm|rmdir|unlink|mv)(?=[\s;&|)`'"]|$)/;
+/** a leading `cd` to one literal path, quoted or bare, and what follows its `&&`, `;` or newline. */
+const leadingCd =
+  /^\s*cd[ \t]+(?:'([^']+)'|"([^"$`\\]+)"|([^\s;&|<>()$`\\'"*?[\]{}~#]+))[ \t]*(?:&&|;|\n)([\s\S]*)$/;
+/** ways the rest of a command can lead back to the checkout without spelling its path. */
+const mayReturn = /~|\bHOME\b|\bOLDPWD\b|\.\.|\b(?:cd|pushd)\b|\s-C/;
+/** the folder a leading `cd` enters, links resolved, and the rest of the command; null when that `cd` would fail. */
+function enteredFolder(command: string, cwd: string): { folder: string; rest: string } | null {
+  const match = leadingCd.exec(command);
+  if (!match) return null;
+  const folder = resolve(cwd, match[1] ?? match[2] ?? match[3]);
+  try {
+    // the `/.` makes this fail for a file as well as for a folder the shell may not enter.
+    accessSync(`${folder}/.`, constants.X_OK);
+    return { folder: realpathSync(folder), rest: match[4] };
+  } catch {
+    return null;
+  }
+}
+/**
+ * @cc [label:ceiling] leading-cd-scope
+ * a bash call that begins with `cd` to a literal, existing folder counts as started there. it still leases the
+ * session's checkout when that folder lies in or above the checkout, or when the rest of the command contains the
+ * checkout's path, `~`, `HOME`, `OLDPWD`, `..`, another `cd` or `pushd`, or a `-C` option; some of these lease
+ * needlessly. unseen, so unleased: a rest that reaches the checkout through a link, another variable, a glob, a
+ * folder above it, or a script it runs. a `cd` anywhere but first, or in any other form, changes nothing.
+ * until: omp reports which paths a bash call touched.
+ */
 function leaseScope(
   call: ToolCall,
   context: ExtensionContext,
@@ -121,8 +148,18 @@ function leaseScope(
     declaredCwd.startsWith("\\\\")
   )
     return null;
-  const cwd = canonicalPath(absolutePathPreserving(contextCwd, declaredCwd));
-  return cwd && isInside(root, cwd) ? { cwd, target: null } : null;
+  const startCwd = absolutePathPreserving(contextCwd, declaredCwd);
+  const cwd = canonicalPath(startCwd);
+  const declared = cwd && isInside(root, cwd) ? { cwd, target: null } : null;
+  const entered = enteredFolder(input.command ?? "", startCwd);
+  if (!entered) return declared;
+  const { folder, rest } = entered;
+  if (isInside(root, folder)) return declared ?? { cwd: root, target: null };
+  const mayReachCheckout =
+    isInside(folder, root) ||
+    mayReturn.test(rest) ||
+    [root, repoRoot, contextCwd].some((path) => rest.includes(path));
+  return mayReachCheckout ? declared : null;
 }
 function operationAgentId(sessionFile: string, sessionId: string): string | null {
   if (!existsSync(sessionFile)) return null;
