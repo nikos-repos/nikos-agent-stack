@@ -1,52 +1,123 @@
 diff --git a/packages/coding-agent/src/lsp/client.ts b/packages/coding-agent/src/lsp/client.ts
-index b53eee73efe92bc6b02fd7eef3c356f549a5c5c6..1bf7f8a420c6edd3d169b900a6ff932abf8338a4 100644
+index 39dc90b2bbf959ff1c0db7255c5ea2ffb0f9558f..438a265d7d5f39bc7bc35679e5c3fbc792c73037 100644
 --- a/packages/coding-agent/src/lsp/client.ts
 +++ b/packages/coding-agent/src/lsp/client.ts
-@@ -43,6 +43,8 @@ import {
- 	type MuxServerExit,
- 	parseMuxServerExit,
- } from "./mux/protocol";
-+import type { LspTool } from "./tool";
-+import type { runLspWritethrough } from "./writethrough";
- import {
- 	type DocumentBuildStatus,
- 	FileChangeType,
-@@ -144,6 +146,24 @@ export function isSharedLspEnabled(): boolean {
- 	return sharedLspHolds.at(-1)?.enabled ?? false;
+@@ -24,6 +24,7 @@ import {
+ 	flattenWorkspaceTextEdits,
+ 	type RecordFileChange,
+ } from "./edits";
++import { lspHost } from "./host";
+ import { getLspmuxCommand, isLspmuxSupported } from "./lspmux";
+ import { daemonClient } from "../daemon/client";
+ import type { DaemonTunnel } from "../daemon/protocol";
+@@ -136,7 +137,6 @@ interface SharedLspHold {
+ 	enabled: boolean;
  }
+ const sharedLspHolds: SharedLspHold[] = [];
+-const sharedLspListeners = new Set<(enabled: boolean) => void>();
  
-+/** A worker delegates operations, never the mutable client or its open-document state. */
-+export interface LspHost {
-+	readonly execute: typeof LspTool.run;
-+	readonly write: typeof runLspWritethrough;
-+	readonly notify: typeof notifyWorkspaceWatchedFiles;
-+}
-+
-+let mainLsp: LspHost | undefined;
-+
-+/** Installed once at subagent worker boot. Main itself always uses its local clients. */
-+export function installMainLsp(host: LspHost): void {
-+	mainLsp = host;
-+}
-+
-+export function sharedLspHost(): LspHost | undefined {
-+	return mainLsp && isSharedLspEnabled() ? mainLsp : undefined;
-+}
-+
+ /** Whether a client cold start attaches to a daemon-shared language server. */
+ export function isSharedLspEnabled(): boolean {
+@@ -146,52 +146,18 @@ export function isSharedLspEnabled(): boolean {
  /** Hold the shared-LSP mode at `enabled` until released; `set` follows later setting changes. */
  export function holdSharedLsp(enabled: boolean): { set(enabled: boolean): void; release(): void } {
  	const hold: SharedLspHold = { enabled };
-@@ -2584,6 +2604,8 @@ export async function notifyWorkspaceWatchedFiles(
+-	updateSharedLspHolds(() => sharedLspHolds.push(hold));
++	sharedLspHolds.push(hold);
+ 	return {
+ 		set(next) {
+-			updateSharedLspHolds(() => {
+-				hold.enabled = next;
+-			});
++			hold.enabled = next;
+ 		},
+ 		release() {
+-			updateSharedLspHolds(() => {
+-				const index = sharedLspHolds.indexOf(hold);
+-				if (index !== -1) sharedLspHolds.splice(index, 1);
+-			});
++			const index = sharedLspHolds.indexOf(hold);
++			if (index !== -1) sharedLspHolds.splice(index, 1);
+ 		},
+ 	};
+ }
+ 
+-/**
+- * Call `listener` with the new value whenever {@link isSharedLspEnabled} changes
+- * (subagent worker threads follow the main thread's mode); returns the unsubscribe.
+- */
+-export function onSharedLspChange(listener: (enabled: boolean) => void): () => void {
+-	sharedLspListeners.add(listener);
+-	return () => {
+-		sharedLspListeners.delete(listener);
+-	};
+-}
+-
+-/** Apply `mutate` to the hold stack and notify change listeners when the effective mode flipped. */
+-function updateSharedLspHolds(mutate: () => void): void {
+-	if (sharedLspListeners.size === 0) {
+-		mutate();
+-		return;
+-	}
+-	const before = isSharedLspEnabled();
+-	mutate();
+-	const after = isSharedLspEnabled();
+-	if (before === after) return;
+-	for (const listener of sharedLspListeners) {
+-		try {
+-			listener(after);
+-		} catch (error) {
+-			logger.warn("Shared LSP mode listener threw", { error });
+-		}
+-	}
+-}
+-
+ /** Final tunnel bytes kept to find the daemon's server-exit frame; well above its size. */
+ const EXIT_TAIL_BYTES = 4 * MUX_SERVER_EXIT_STDERR_BYTES;
+ 
+@@ -2579,6 +2545,8 @@ export async function notifyWorkspaceWatchedFiles(
  ): Promise<void> {
  	throwIfAborted(signal);
  	if (changes.length === 0) return;
-+	const host = sharedLspHost();
++	const host = lspHost();
 +	if (host) return host.notify(cwd, changes, signal);
  
  	const workspace = path.resolve(cwd);
  	const activeClients = Array.from(clients.values()).filter(
+diff --git a/packages/coding-agent/src/lsp/host.ts b/packages/coding-agent/src/lsp/host.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4c2850662c7a989926d2d0212e9601c14e772a4a
+--- /dev/null
++++ b/packages/coding-agent/src/lsp/host.ts
+@@ -0,0 +1,26 @@
++/**
++ * Where LSP work runs. The main thread owns every language server client, with its open documents
++ * and versions; a subagent worker sends each operation there instead of starting servers of its own.
++ */
++import type { notifyWorkspaceWatchedFiles } from "./client";
++import type { runLspCall } from "./tool";
++import type { writeDocument } from "./writethrough";
++
++/** The operations that touch a client. */
++export interface LspHost {
++	readonly call: typeof runLspCall;
++	readonly write: typeof writeDocument;
++	readonly notify: typeof notifyWorkspaceWatchedFiles;
++}
++
++let mainHost: LspHost | undefined;
++
++/** The main thread's operations on a subagent worker; `undefined` on the main thread, which runs its own. */
++export function lspHost(): LspHost | undefined {
++	return mainHost;
++}
++
++/** Worker boot: run every LSP operation of this thread through `host`. */
++export function installLspHost(host: LspHost): void {
++	mainHost = host;
++}
 diff --git a/packages/coding-agent/src/lsp/tool.ts b/packages/coding-agent/src/lsp/tool.ts
-index 7334828dd91f129adec3f83a50a7b9008c4ae9de..2975ba48cc216b2ccc8b028666ebf72a3564f05a 100644
+index 7334828dd91f129adec3f83a50a7b9008c4ae9de..e2822042335553e53f836e9d4598ad3c4ba6035e 100644
 --- a/packages/coding-agent/src/lsp/tool.ts
 +++ b/packages/coding-agent/src/lsp/tool.ts
 @@ -19,7 +19,7 @@ import { replaceTabs } from "../utils/text-width";
@@ -58,15 +129,7 @@ index 7334828dd91f129adec3f83a50a7b9008c4ae9de..2975ba48cc216b2ccc8b028666ebf72a
  import {
  	applyWorkspaceEditWithLsp,
  	clearInitializationFailure,
-@@ -29,6 +29,7 @@ import {
- 	getActiveClients,
- 	getClientForFile,
- 	getOrCreateClient,
-+	sharedLspHost,
- 	isRustAnalyzerClient,
- 	lacksRustCrate,
- 	type LspServerStatus,
-@@ -51,7 +52,14 @@ import {
+@@ -51,7 +51,14 @@ import {
  } from "./client";
  import { getLinterClient } from "./clients";
  import { locationsNotMentioning, missingOccurrencesNote } from "./completeness";
@@ -82,7 +145,7 @@ index 7334828dd91f129adec3f83a50a7b9008c4ae9de..2975ba48cc216b2ccc8b028666ebf72a
  import {
  	formatLocationWithContext,
  	hasRustWorkspaceAncestor,
-@@ -70,6 +78,7 @@ import {
+@@ -70,10 +77,12 @@ import {
  import {
  	applyEditsThenRename,
  	flattenWorkspaceTextEdits,
@@ -90,14 +153,47 @@ index 7334828dd91f129adec3f83a50a7b9008c4ae9de..2975ba48cc216b2ccc8b028666ebf72a
  	type RenameReferenceEdit,
  	rangesOverlap,
  	sortAndValidateTextEdits,
-@@ -380,6 +389,17 @@ async function probeRustupProxy(command: string, signal: AbortSignal | undefined
+ } from "./edits";
++import { lspHost } from "./host";
+ import { detectLspmux } from "./lspmux";
+ import {
+ 	getLspServerForFile,
+@@ -427,21 +436,53 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+ 		// Diagnostics, hovers and renames see the files as the batch's earlier calls left them.
+ 		const earlier = earlierCalls(context, signal, OBSERVED_BY.read);
+ 		if (earlier) await earlier;
+-		const result = await this.#run(params, signal);
++		const { settings, cwd, recordFileChange, lspReadOnly } = this.session;
++		if (lspReadOnly && !LSP_READONLY_ACTIONS.has(params.action)) {
++			throw new ToolError(`LSP action ${params.action} is disabled in this read-only session`);
++		}
++		const result = await (lspHost()?.call ?? runLspCall)(
++			{
++				cwd,
++				sourcePolicy: cfgOperatorLspSources.get(settings),
++				workspaceDiagnostics: cfgOperatorLspWorkspaceDiagnostics.get(settings),
++				recordFileChange,
++			},
++			params,
++			resolveLspTimeouts(params.timeout, cfgLspRequestTimeout.get(settings), cfgToolsMaxTimeout.get(settings)),
++			signal,
++		);
+ 		if (result.details?.success === false) result.isError = true;
+ 		return result;
  	}
- }
++}
  
-+/**
-+ * The parts of the calling session an operation uses, with its settings already resolved.
-+ * Plain data plus one callback, so a worker's call can run on the main thread.
-+ */
+-	async #run(params: LspParams, signal?: AbortSignal): Promise<AgentToolResult<LspToolDetails>> {
+-		const { action, file, line, symbol, query, new_name, apply, timeout } = params;
+-		if (this.session.lspReadOnly && !LSP_READONLY_ACTIONS.has(action)) {
+-			throw new ToolError(`LSP action ${action} is disabled in this read-only session`);
+-		}
+-		const budget = resolveLspTimeouts(
+-			timeout,
+-			cfgLspRequestTimeout.get(this.session.settings),
+-			cfgToolsMaxTimeout.get(this.session.settings),
+-		);
++/** What a call needs from its session, settings resolved, so a worker's call can run on the main thread. */
 +export interface LspCaller {
 +	readonly cwd: string;
 +	readonly sourcePolicy: LspSourcePolicy;
@@ -105,53 +201,29 @@ index 7334828dd91f129adec3f83a50a7b9008c4ae9de..2975ba48cc216b2ccc8b028666ebf72a
 +	readonly recordFileChange?: RecordFileChange;
 +}
 +
- export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Theme> {
- 	readonly name = "lsp";
- 	readonly approval = (args: unknown): ToolApprovalDecision => {
-@@ -433,7 +453,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 	}
- 
- 	async #run(params: LspParams, signal?: AbortSignal): Promise<AgentToolResult<LspToolDetails>> {
--		const { action, file, line, symbol, query, new_name, apply, timeout } = params;
-+		const { action, timeout } = params;
- 		if (this.session.lspReadOnly && !LSP_READONLY_ACTIONS.has(action)) {
- 			throw new ToolError(`LSP action ${action} is disabled in this read-only session`);
- 		}
-@@ -442,6 +462,33 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
- 			cfgLspRequestTimeout.get(this.session.settings),
- 			cfgToolsMaxTimeout.get(this.session.settings),
- 		);
-+		const run = sharedLspHost()?.execute ?? LspTool.run;
-+		return run(
-+			{
-+				cwd: this.session.cwd,
-+				sourcePolicy: cfgOperatorLspSources.get(this.session.settings),
-+				workspaceDiagnostics: cfgOperatorLspWorkspaceDiagnostics.get(this.session.settings),
-+				recordFileChange: this.session.recordFileChange,
-+			},
-+			params,
-+			budget,
-+			signal,
-+		);
-+	}
++/** Run one `lsp` call for `caller` on this thread's clients. */
++export function runLspCall(
++	caller: LspCaller,
++	params: LspParams,
++	budget: LspTimeouts,
++	signal?: AbortSignal,
++): Promise<AgentToolResult<LspToolDetails>> {
++	return new LspCall(caller).run(params, budget, signal);
++}
 +
-+	/** Run beside the client cache, on behalf of `session`. */
-+	static run(session: LspCaller, params: LspParams, budget: LspTimeouts, signal?: AbortSignal) {
-+		return LspTool.prototype.runFor.call({ session }, params, budget, signal);
-+	}
++class LspCall {
++	constructor(private readonly session: LspCaller) {}
 +
-+	/** `this` is the caller, not the tool, so upstream's `this.session` lines need no edits. */
-+	private async runFor(
-+		this: { readonly session: LspCaller },
++	async run(
 +		params: LspParams,
 +		budget: LspTimeouts,
-+		signal?: AbortSignal,
++		signal: AbortSignal | undefined,
 +	): Promise<AgentToolResult<LspToolDetails>> {
 +		const { action, file, line, symbol, query, new_name, apply } = params;
  		const timeoutSec = budget.call;
  		const waitMs = budget.wait * 1000;
  		const callDeadline = Date.now() + timeoutSec * 1000;
-@@ -466,7 +513,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -466,7 +507,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  			throw new ToolAbortError();
  		};
  
@@ -160,7 +232,7 @@ index 7334828dd91f129adec3f83a50a7b9008c4ae9de..2975ba48cc216b2ccc8b028666ebf72a
  		const config =
  			action === "reload"
  				? refreshConfig(this.session.cwd, sourcePolicy)
-@@ -535,7 +582,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
+@@ -535,7 +576,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
  		// Diagnostics can be batch or single-file - queries all applicable servers
  		if (action === "diagnostics") {
  			if (file === "*") {
@@ -170,65 +242,54 @@ index 7334828dd91f129adec3f83a50a7b9008c4ae9de..2975ba48cc216b2ccc8b028666ebf72a
  						content: [
  							{
 diff --git a/packages/coding-agent/src/lsp/writethrough.ts b/packages/coding-agent/src/lsp/writethrough.ts
-index 14d097e90fc25a8a7d0060fba308f74f54fdd0fe..57d14acbb0d2083831db9407c9b6d45433da5a85 100644
+index 8e02de3b0a4d1c9b2e930096d43377a19cf154d7..a287ec0a5acc849798b8b693cd7b26b1d69c8978 100644
 --- a/packages/coding-agent/src/lsp/writethrough.ts
 +++ b/packages/coding-agent/src/lsp/writethrough.ts
-@@ -1,7 +1,9 @@
+@@ -1,3 +1,4 @@
 +import { AsyncLocalStorage } from "node:async_hooks";
  import * as fs from "node:fs";
  import { isEnoent, isRecord, logger, untilAborted } from "@oh-my-pi/pi-utils";
  import type { BunFile } from "bun";
--import { isPermissionDeniedError, writeFileWithFallback } from "../tools/file-write-fallback";
-+import { createFileMutationQueue } from "../tools/file-mutation-queue";
-+import { hasFileWriteFallback, isPermissionDeniedError, writeFileWithFallback } from "../tools/file-write-fallback";
- import {
- 	beginPendingDiskWrite,
- 	endPendingDiskWrite,
-@@ -10,6 +12,7 @@ import {
- 	notifyWorkspaceWatchedFiles,
- 	reconcileOpenFilesFromDisk,
- 	sendRequest,
-+	sharedLspHost,
- 	workspaceDocumentPath,
- } from "./client";
- import { DEFAULT_LSP_SOURCE_POLICY, getConfig, getServersForFile, type LspSourcePolicy } from "./config";
-@@ -418,14 +421,32 @@ async function fetchDiagnosticsWithDeferral(args: {
- 	return undefined;
- }
- 
--async function runLspWritethrough(
-+const queueDocument = createFileMutationQueue();
-+
-+/** An RPC callback runs outside the tool call that owns a denied write. */
-+function fileWriter(dst: string, file?: BunFile) {
+@@ -26,6 +27,7 @@ import {
+ 	unreportedSummary,
+ } from "./diagnostics";
+ import { type FileDiagnosticsResult, FileFormatResult } from "../tools/details/lsp";
++import { lspHost } from "./host";
+ import { notifyFileSaved, splitServers, syncFileContent } from "./servers";
+ import { FileChangeType, type LspClient, type ServerConfig } from "./types";
+ import { summarizeDiagnosticMessages } from "./utils";
+@@ -432,6 +434,30 @@ async function runLspWritethrough(
+ 		signal: AbortSignal;
+ 	},
+ 	runOptions?: RunLspWritethroughOptions,
++): Promise<WritethroughResult> {
 +	const write = (value: string) => writeFileWithFallback(dst, value, file);
-+	return hasFileWriteFallback() && sharedLspHost() ? AsyncLocalStorage.bind(write) : write;
++	// With nothing to ask a server, the write stays on this thread; its notification still reaches them.
++	const host = options.enableFormat || options.enableDiagnostics ? lspHost() : undefined;
++	if (!host) return writeDocument(dst, content, cwd, options, changeType, signal, write, deferred, runOptions);
++	// Main calls `write` back outside this tool call's async context, which tells a write fallback the session.
++	const boundWrite = AsyncLocalStorage.bind(write);
++	return host.write(dst, content, cwd, options, changeType, signal, boundWrite, deferred, runOptions);
 +}
 +
-+/** Keep sync, format and commit together: formatting edits refer to the server's current overlay. */
-+export function runLspWritethrough(...args: Parameters<typeof writeDocument>): Promise<WritethroughResult> {
-+	const [dst, , , options] = args;
-+	if (!options.enableFormat && !options.enableDiagnostics) return writeDocument(...args);
-+	const host = sharedLspHost();
-+	if (host) return host.write(...args);
-+	return queueDocument(dst, () => writeDocument(...args));
-+}
-+
-+/** Run beside the client cache. The caller owns the BunFile, write fallback and commit hook. */
-+async function writeDocument(
- 	dst: string,
- 	content: string,
- 	cwd: string,
- 	options: ResolvedWritethroughOptions,
- 	changeType: FileChangeType,
--	signal?: AbortSignal,
--	file?: BunFile,
++/** Sync, format, commit through `write` and diagnose one document on this thread's clients. */
++export async function writeDocument(
++	dst: string,
++	content: string,
++	cwd: string,
++	options: ResolvedWritethroughOptions,
++	changeType: FileChangeType,
 +	signal: AbortSignal | undefined,
 +	write: (content: string) => Promise<void>,
- 	deferred?: {
- 		onDeferredDiagnostics: (diagnostics: FileDiagnosticsResult) => void;
- 		signal: AbortSignal;
-@@ -441,7 +462,7 @@ async function runLspWritethrough(
++	deferred?: {
++		onDeferredDiagnostics: (diagnostics: FileDiagnosticsResult) => void;
++		signal: AbortSignal;
++	},
++	runOptions?: RunLspWritethroughOptions,
+ ): Promise<WritethroughResult> {
+ 	const { enableFormat, enableDiagnostics } = options;
+ 	const contentAlreadyWritten = runOptions?.contentAlreadyWritten ?? false;
+@@ -442,7 +468,7 @@ async function runLspWritethrough(
  	// there (the caller already wrote `content` when `contentAlreadyWritten`).
  	let diskContent = contentAlreadyWritten ? content : undefined;
  	const writeContent = async (value: string) => {
@@ -237,29 +298,11 @@ index 14d097e90fc25a8a7d0060fba308f74f54fdd0fe..57d14acbb0d2083831db9407c9b6d454
  		diskContent = value;
  	};
  	/** Commit {@link finalContent} unless those exact bytes are already on disk. */
-@@ -715,7 +736,7 @@ async function flushWritethroughBatch(
- 			options,
- 			entry.changeType,
- 			signal,
--			entry.file,
-+			fileWriter(entry.dst, entry.file),
- 			deferredInner,
- 			// Earlier entries ran their own calls' hooks when those calls wrote them.
- 			{ contentAlreadyWritten: true, onCommitted: entry.dst === requestedDst ? onCommitted : undefined },
-@@ -773,7 +794,7 @@ export function createLspWritethrough(cwd: string, options?: WritethroughOptions
- 				resolvedOptions,
- 				changeType,
- 				signal,
--				file,
-+				fileWriter(dst, file),
- 				deferredInner,
- 				{ onCommitted },
- 			);
 diff --git a/packages/coding-agent/src/thread/services/lsp.ts b/packages/coding-agent/src/thread/services/lsp.ts
-index aa43e0c4c65c6a4ce1b940c99bff26ab7944e5db..24dd6a0eba2984eaabc212628fa07811501d0437 100644
+index aa43e0c4c65c6a4ce1b940c99bff26ab7944e5db..1182d0339fa4f7ac5b2060c1d34405770712399b 100644
 --- a/packages/coding-agent/src/thread/services/lsp.ts
 +++ b/packages/coding-agent/src/thread/services/lsp.ts
-@@ -1,20 +1,32 @@
+@@ -1,89 +1,59 @@
  /**
 - * Shared-LSP mode bridge between the main thread and subagent workers.
 - *
@@ -269,122 +312,399 @@ index aa43e0c4c65c6a4ce1b940c99bff26ab7944e5db..24dd6a0eba2984eaabc212628fa07811
 - * empty, so its subagents would spawn private servers; instead the worker
 - * holds main's current mode at the bottom of its own stack and follows every
 - * change main pushes until it exits.
-+ * Shared workers use main's existing LSP clients, startup locks and document versions.
-+ * Separate daemon tunnels are intentionally exclusive to isolate independent editors.
-+ * Workers follow main's live shared-mode setting and run locally when it is off.
++ * Runs subagent workers' LSP operations on the main thread, against the language servers its own
++ * agents use. The worker keeps the callbacks: its writes, commit hooks, journal and late diagnostics.
   */
- import { logger } from "@oh-my-pi/pi-utils";
+-import { logger } from "@oh-my-pi/pi-utils";
 -import { holdSharedLsp, isSharedLspEnabled, onSharedLspChange } from "../../lsp/client";
-+import {
-+	holdSharedLsp,
-+	installMainLsp,
-+	isSharedLspEnabled,
-+	type LspHost,
-+	notifyWorkspaceWatchedFiles,
-+	onSharedLspChange,
-+} from "../../lsp/client";
-+import { LspTool } from "../../lsp/tool";
-+import { runLspWritethrough } from "../../lsp/writethrough";
-+import type { FileDiagnosticsResult } from "../../tools/details/lsp";
-+import type { FileChangeReport } from "../../tools/registry";
+-import type { MainThreadLink } from "../protocol";
+-import type { ThreadService, WorkerPeer } from "../services";
+-
+-/** Boot globals of {@link lspThreadService}. */
+-export interface LspServiceGlobals {
+-	/**
+-	 * Subscribe `listener` to main's effective shared-LSP mode and answer the
+-	 * mode at subscription; the subscription lasts until the worker exits.
+-	 */
+-	readonly watchSharedLsp: (listener: (enabled: boolean) => unknown) => boolean | Promise<boolean>;
+-}
+-
+-/** Main-side shared-LSP subscriptions of one worker, released when it exits. */
+-class PeerLspSubscriptions {
+-	readonly #unsubscribes: Array<() => void> = [];
+-
+-	add(unsubscribe: () => void): void {
+-		this.#unsubscribes.push(unsubscribe);
+-	}
+-
+-	release(): void {
+-		for (const unsubscribe of this.#unsubscribes.splice(0)) unsubscribe();
+-	}
++import { notifyWorkspaceWatchedFiles } from "../../lsp/client";
++import { installLspHost, type LspHost } from "../../lsp/host";
++import { runLspCall } from "../../lsp/tool";
++import { writeDocument } from "../../lsp/writethrough";
 +import { ToolAbortError, ToolError } from "../../tools/tool-errors";
- import type { MainThreadLink } from "../protocol";
 +import { registerRpcError } from "../rpc";
- import type { ThreadService, WorkerPeer } from "../services";
++import type { ThreadService } from "../services";
 +import { ignoreSettle } from "./support";
 +
 +registerRpcError("ToolError", message => new ToolError(message));
 +registerRpcError("ToolAbortError", message => new ToolAbortError(message));
- 
- /** Boot globals of {@link lspThreadService}. */
--export interface LspServiceGlobals {
-+export interface LspServiceGlobals extends LspHost {
- 	/**
- 	 * Subscribe `listener` to main's effective shared-LSP mode and answer the
- 	 * mode at subscription; the subscription lasts until the worker exits.
-@@ -57,6 +69,22 @@ export const lspThreadService: ThreadService = {
- 	globals(peer: WorkerPeer): LspServiceGlobals {
- 		const subscriptions = peerSubscriptions(peer.link);
- 		return {
-+			execute: (session, params, budget, signal) => {
-+				// The originating worker can exit before a slow edit lands.
-+				const record = session.recordFileChange;
-+				const recordFileChange = record && ((change: FileChangeReport) => ignoreSettle(record(change)));
-+				return LspTool.run({ ...session, recordFileChange }, params, budget, signal);
-+			},
-+			notify: notifyWorkspaceWatchedFiles,
-+			write: (dst, content, cwd, options, change, signal, write, deferred, hooks) => {
-+				// A late diagnostic can arrive after the originating worker has exited.
-+				const sink = deferred && {
-+					signal: deferred.signal,
-+					onDeferredDiagnostics: (result: FileDiagnosticsResult) =>
-+						ignoreSettle(deferred.onDeferredDiagnostics(result)),
-+				};
-+				return runLspWritethrough(dst, content, cwd, options, change, signal, write, sink, hooks);
-+			},
- 			watchSharedLsp: listener => {
- 				subscriptions.add(
- 					onSharedLspChange(enabled => {
-@@ -77,6 +105,7 @@ export const lspThreadService: ThreadService = {
- 
- 	async boot(globals: unknown): Promise<void> {
- 		if (!isLspGlobals(globals)) throw new Error("lsp service: boot globals lack the shared-LSP watch");
-+		installMainLsp(globals);
- 		const hold = holdSharedLsp(false);
- 		let pushed = false;
- 		const current = await globals.watchSharedLsp(enabled => {
-diff --git a/packages/coding-agent/src/tools/file-mutation-queue.ts b/packages/coding-agent/src/tools/file-mutation-queue.ts
-index fc8e77af1a3bcd0fb50c7184fd94525bd9c26c1c..9ec9d80c93b3878e505ad26e70f1a654b8bd0c1e 100644
---- a/packages/coding-agent/src/tools/file-mutation-queue.ts
-+++ b/packages/coding-agent/src/tools/file-mutation-queue.ts
-@@ -1,8 +1,6 @@
- import * as fs from "node:fs";
- import * as path from "node:path";
- 
--const fileMutationQueues = new Map<string, Promise<void>>();
--
- /** The path with its nearest existing ancestor's symlinks resolved, so aliases of one file share a queue. */
- function getMutationQueueKey(filePath: string): string {
- 	const resolvedPath = path.resolve(filePath);
-@@ -14,22 +12,23 @@ function getMutationQueueKey(filePath: string): string {
- 	return resolvedPath;
- }
- 
--/**
-- * Serialize file mutation operations targeting the same file across extensions; different files still run in
-- * parallel. Built-in `edit` and `write` do not take this queue: it serializes custom tools and extensions.
-- */
--export async function withFileMutationQueue<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
--	const key = getMutationQueueKey(filePath);
--	const previous = fileMutationQueues.get(key);
--	const { promise: released, resolve: release } = Promise.withResolvers<void>();
--	// Every queued link resolves (never rejects), so a failed mutation does not block later ones.
--	const chained = previous ? previous.then(() => released) : released;
--	fileMutationQueues.set(key, chained);
--	await previous;
--	try {
--		return await fn();
--	} finally {
--		release();
--		if (fileMutationQueues.get(key) === chained) fileMutationQueues.delete(key);
--	}
-+/** Serialize mutations of one file, including aliases. Unrelated files stay parallel. */
-+export function createFileMutationQueue() {
-+	const queues = new Map<string, Promise<void>>();
-+	return async function enqueue<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
-+		const key = getMutationQueueKey(filePath);
-+		const previous = queues.get(key);
-+		const { promise, resolve } = Promise.withResolvers<void>();
-+		queues.set(key, promise);
-+		await previous;
-+		try {
-+			return await fn();
-+		} finally {
-+			resolve();
-+			if (queues.get(key) === promise) queues.delete(key);
-+		}
-+	};
- }
 +
-+/** Extensions may call built-in tools while holding this queue, so LSP uses its own. */
-+export const withFileMutationQueue = createFileMutationQueue();
++/** `callback` of a worker that may exit before main calls it. */
++function lateCallback<A extends unknown[]>(callback: (...args: A) => unknown): (...args: A) => void {
++	return (...args) => ignoreSettle(callback(...args));
+ }
+ 
+-const kPeerLsp = Symbol("thread.lsp.subscriptions");
+-
+-/** This worker link's shared-LSP subscriptions, created on first use. */
+-function peerSubscriptions(link: MainThreadLink): PeerLspSubscriptions {
+-	const existing: unknown = Reflect.get(link, kPeerLsp);
+-	if (existing instanceof PeerLspSubscriptions) return existing;
+-	const subscriptions = new PeerLspSubscriptions();
+-	Reflect.set(link, kPeerLsp, subscriptions);
+-	return subscriptions;
+-}
++const host: LspHost = {
++	call: ({ recordFileChange, ...caller }, params, budget, signal) =>
++		runLspCall(
++			{ ...caller, recordFileChange: recordFileChange && lateCallback(recordFileChange) },
++			params,
++			budget,
++			signal,
++		),
++	write: (dst, content, cwd, options, changeType, signal, write, deferred, runOptions) =>
++		writeDocument(
++			dst,
++			content,
++			cwd,
++			options,
++			changeType,
++			signal,
++			write,
++			deferred && { ...deferred, onDeferredDiagnostics: lateCallback(deferred.onDeferredDiagnostics) },
++			runOptions,
++		),
++	notify: notifyWorkspaceWatchedFiles,
++};
+ 
+-function isLspGlobals(value: unknown): value is LspServiceGlobals {
+-	return typeof value === "object" && value !== null && typeof Reflect.get(value, "watchSharedLsp") === "function";
++function isLspHost(value: unknown): value is LspHost {
++	return typeof value === "object" && value !== null && typeof Reflect.get(value, "call") === "function";
+ }
+ 
+-/** Keeps each worker's shared-LSP mode equal to the main thread's. */
++/** Gives each worker the main thread's language servers. */
+ export const lspThreadService: ThreadService = {
+ 	name: "lsp",
+ 
+-	globals(peer: WorkerPeer): LspServiceGlobals {
+-		const subscriptions = peerSubscriptions(peer.link);
+-		return {
+-			watchSharedLsp: listener => {
+-				subscriptions.add(
+-					onSharedLspChange(enabled => {
+-						// The worker may be exiting; its link rejects the push.
+-						Promise.resolve(listener(enabled)).catch((error: unknown) =>
+-							logger.debug("Worker shared-LSP listener failed", { error: String(error) }),
+-						);
+-					}),
+-				);
+-				return isSharedLspEnabled();
+-			},
+-		};
+-	},
+-
+-	onWorkerExit(peer: WorkerPeer): void {
+-		peerSubscriptions(peer.link).release();
+-	},
++	globals: () => host,
+ 
+-	async boot(globals: unknown): Promise<void> {
+-		if (!isLspGlobals(globals)) throw new Error("lsp service: boot globals lack the shared-LSP watch");
+-		const hold = holdSharedLsp(false);
+-		let pushed = false;
+-		const current = await globals.watchSharedLsp(enabled => {
+-			pushed = true;
+-			hold.set(enabled);
+-		});
+-		// A change pushed before the answer was handled is newer than the answer.
+-		if (!pushed) hold.set(current);
++	boot(globals: unknown): void {
++		if (!isLspHost(globals)) throw new Error("lsp service: boot globals lack the main thread's LSP operations");
++		installLspHost(globals);
+ 	},
+ };
+diff --git a/packages/coding-agent/test/fixtures/lsp-mode-worker.ts b/packages/coding-agent/test/fixtures/lsp-mode-worker.ts
+deleted file mode 100644
+index b468b464e134bb794690af8e84bfba308caf1c60..0000000000000000000000000000000000000000
+--- a/packages/coding-agent/test/fixtures/lsp-mode-worker.ts
++++ /dev/null
+@@ -1,45 +0,0 @@
+-import { type MessagePort, parentPort } from "node:worker_threads";
+-import { isSharedLspEnabled } from "../../src/lsp/client";
+-import { setCurrentThreadId } from "../../src/thread/identity";
+-import type { WorkerThreadLink } from "../../src/thread/protocol";
+-import { type RpcFrame, RpcLink } from "../../src/thread/rpc";
+-import { lspThreadService } from "../../src/thread/services/lsp";
+-
+-/** Worker-side operations the test drives; each crosses to main as an async function. */
+-export interface LspModeProbe {
+-	/** The worker's `isSharedLspEnabled()`. */
+-	mode(): Promise<boolean>;
+-}
+-
+-function isTestGlobals(value: unknown): value is { ready(probe: LspModeProbe): void } {
+-	return typeof value === "object" && value !== null && typeof Reflect.get(value, "ready") === "function";
+-}
+-
+-const probe: LspModeProbe = { mode: async () => isSharedLspEnabled() };
+-
+-const port = parentPort;
+-if (!port) throw new Error("fixture must run in a worker");
+-
+-port.once("message", (init: { sync: MessagePort; counter: SharedArrayBuffer }) => {
+-	setCurrentThreadId("w1");
+-	const link: WorkerThreadLink = new RpcLink(
+-		{
+-			send: frame => port.postMessage(frame),
+-			listen: handler => {
+-				const listener = (frame: RpcFrame): void => handler(frame);
+-				port.on("message", listener);
+-				return () => port.off("message", listener);
+-			},
+-		},
+-		{ name: "lsp-fixture", sync: { port: init.sync, counter: new Int32Array(init.counter) } },
+-	);
+-	lspThreadService.installWorker?.(link);
+-	link.handle("ping", nonce => nonce);
+-	link.handle("boot", async globals => {
+-		await lspThreadService.boot?.(globals[lspThreadService.name], link);
+-		const test = globals.test;
+-		if (!isTestGlobals(test)) throw new Error("lsp fixture: missing test globals");
+-		await test.ready(probe);
+-	});
+-	port.postMessage({ ready: true });
+-});
+diff --git a/packages/coding-agent/test/fixtures/lsp-worker.ts b/packages/coding-agent/test/fixtures/lsp-worker.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f5bc684f471fc15eb452d489750a4fcb26a6591e
+--- /dev/null
++++ b/packages/coding-agent/test/fixtures/lsp-worker.ts
+@@ -0,0 +1,83 @@
++import { type MessagePort, parentPort } from "node:worker_threads";
++import { Settings } from "../../src/config/settings";
++import { createLspWritethrough } from "../../src/lsp/writethrough";
++import { getActiveClients } from "../../src/lsp/client";
++import { LspTool } from "../../src/lsp/tool";
++import { setCurrentThreadId } from "../../src/thread/identity";
++import type { WorkerThreadLink } from "../../src/thread/protocol";
++import { type RpcFrame, RpcLink } from "../../src/thread/rpc";
++import { lspThreadService } from "../../src/thread/services/lsp";
++import { ToolError } from "../../src/tools/tool-errors";
++import type { LspParams } from "../../src/tools/details/lsp";
++import type { ToolSession } from "../../src/tools";
++
++/** Worker-side operations the test drives; each crosses to main as an async function. */
++export interface LspProbe {
++	/** Text of one `lsp` call made by a session of this worker. */
++	lsp(cwd: string, params: LspParams): Promise<string>;
++	/** Whether a failing `lsp` call rejects with this thread's `ToolError`. */
++	failsAsToolError(cwd: string, params: LspParams): Promise<boolean>;
++	/** Format and write `content`; returns the final bytes and the thread each commit hook ran on. */
++	write(cwd: string, file: string, content: string): Promise<{ finalContent: string; committed: string[] }>;
++	/** Language server clients this worker owns. */
++	ownClients(): Promise<number>;
++}
++
++function isTestGlobals(value: unknown): value is { ready(probe: LspProbe): void } {
++	return typeof value === "object" && value !== null && typeof Reflect.get(value, "ready") === "function";
++}
++
++function lspTool(cwd: string): LspTool {
++	return new LspTool({ cwd, settings: Settings.isolated({}) } as unknown as ToolSession);
++}
++
++const probe: LspProbe = {
++	lsp: async (cwd, params) => {
++		const { content } = await lspTool(cwd).execute("call", params);
++		return content.map(part => (part.type === "text" ? part.text : "")).join("\n");
++	},
++	failsAsToolError: async (cwd, params) => {
++		try {
++			await lspTool(cwd).execute("call", params);
++			return false;
++		} catch (error) {
++			return error instanceof ToolError;
++		}
++	},
++	write: async (cwd, file, content) => {
++		const committed: string[] = [];
++		const write = createLspWritethrough(cwd, { enableFormat: true });
++		const { finalContent } = await write(file, content, undefined, undefined, undefined, undefined, async bytes => {
++			committed.push(bytes);
++		});
++		return { finalContent, committed };
++	},
++	ownClients: async () => getActiveClients().length,
++};
++
++const port = parentPort;
++if (!port) throw new Error("fixture must run in a worker");
++
++port.once("message", (init: { sync: MessagePort; counter: SharedArrayBuffer }) => {
++	setCurrentThreadId("w1");
++	const link: WorkerThreadLink = new RpcLink(
++		{
++			send: frame => port.postMessage(frame),
++			listen: handler => {
++				const listener = (frame: RpcFrame): void => handler(frame);
++				port.on("message", listener);
++				return () => port.off("message", listener);
++			},
++		},
++		{ name: "lsp-fixture", sync: { port: init.sync, counter: new Int32Array(init.counter) } },
++	);
++	lspThreadService.installWorker?.(link);
++	link.handle("ping", nonce => nonce);
++	link.handle("boot", async globals => {
++		await lspThreadService.boot?.(globals[lspThreadService.name], link);
++		const test = globals.test;
++		if (!isTestGlobals(test)) throw new Error("lsp fixture: missing test globals");
++		await test.ready(probe);
++	});
++	port.postMessage({ ready: true });
++});
+diff --git a/packages/coding-agent/test/thread/lsp-host.test.ts b/packages/coding-agent/test/thread/lsp-host.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5f38730dbddf478640aadc634138c1485188964a
+--- /dev/null
++++ b/packages/coding-agent/test/thread/lsp-host.test.ts
+@@ -0,0 +1,64 @@
++import { afterEach, beforeEach, expect, it } from "bun:test";
++import * as path from "node:path";
++import { TempDir } from "@oh-my-pi/pi-utils";
++import { getActiveClients, shutdownAll } from "../../src/lsp/client";
++import { configCache } from "../../src/lsp/config";
++import { createLspWritethrough } from "../../src/lsp/writethrough";
++import { lspThreadService } from "../../src/thread/services/lsp";
++import type { LspProbe } from "../fixtures/lsp-worker";
++import { type ServiceWorker, startServiceWorker } from "../helpers/service-worker";
++
++const WORKER = new URL("../fixtures/lsp-worker.ts", import.meta.url);
++const SERVER = path.join(import.meta.dir, "..", "fixtures", "fake-lsp-server.ts");
++
++let dir: TempDir;
++let file: string;
++let fixture: ServiceWorker<LspProbe>;
++
++beforeEach(async () => {
++	dir = TempDir.createSync("pi-lsp-host-");
++	file = path.join(dir.path(), "a.zz");
++	await Bun.write(file, "text\n");
++	const start = { line: 0, character: 0 };
++	const server = {
++		command: process.execPath,
++		args: ["run", SERVER],
++		fileTypes: [".zz"],
++		rootMarkers: ["lsp.json"],
++		initOptions: {
++			capabilities: { textDocumentSync: 1, hoverProvider: true, documentFormattingProvider: true },
++			responses: {
++				"textDocument/hover": { contents: "from the server" },
++				"textDocument/formatting": [{ range: { start, end: start }, newText: "formatted " }],
++			},
++		},
++	};
++	await Bun.write(path.join(dir.path(), "lsp.json"), JSON.stringify({ servers: { fake: server } }));
++	fixture = await startServiceWorker<LspProbe>(WORKER, [lspThreadService]);
++});
++
++afterEach(async () => {
++	await fixture.stop();
++	await shutdownAll();
++	configCache.delete(dir.path());
++	await dir.remove();
++});
++
++it("runs a worker's calls and writes on the main thread's server", async () => {
++	const cwd = dir.path();
++	await createLspWritethrough(cwd, { enableFormat: true })(file, "main\n");
++
++	expect(await fixture.probe.lsp(cwd, { action: "hover", file, line: 1 })).toContain("from the server");
++	expect(await fixture.probe.write(cwd, file, "worker\n")).toEqual({
++		finalContent: "formatted worker\n",
++		committed: ["formatted worker\n"],
++	});
++
++	expect(await Bun.file(file).text()).toBe("formatted worker\n");
++	expect(await fixture.probe.ownClients()).toBe(0);
++	expect(getActiveClients()).toHaveLength(1);
++});
++
++it("rejects a worker's call with the worker's own ToolError", async () => {
++	expect(await fixture.probe.failsAsToolError(dir.path(), { action: "definition", file, line: 1 })).toBe(true);
++});
+diff --git a/packages/coding-agent/test/thread/lsp-mode.test.ts b/packages/coding-agent/test/thread/lsp-mode.test.ts
+deleted file mode 100644
+index 066ecd9608000d3fe674015ec6813810dbfc97b8..0000000000000000000000000000000000000000
+--- a/packages/coding-agent/test/thread/lsp-mode.test.ts
++++ /dev/null
+@@ -1,54 +0,0 @@
+-import { afterEach, describe, expect, it } from "bun:test";
+-import { holdSharedLsp, isSharedLspEnabled, onSharedLspChange } from "../../src/lsp/client";
+-import { lspThreadService } from "../../src/thread/services/lsp";
+-import type { LspModeProbe } from "../fixtures/lsp-mode-worker";
+-import { type ServiceWorker, startServiceWorker } from "../helpers/service-worker";
+-
+-const FIXTURE = new URL("../fixtures/lsp-mode-worker.ts", import.meta.url);
+-
+-describe("lsp thread service", () => {
+-	const releases: Array<() => void> = [];
+-	let fixture: ServiceWorker<LspModeProbe> | undefined;
+-
+-	afterEach(async () => {
+-		await fixture?.stop();
+-		fixture = undefined;
+-		for (const release of releases.splice(0).reverse()) release();
+-	});
+-
+-	function hold(enabled: boolean): { set(enabled: boolean): void } {
+-		const held = holdSharedLsp(enabled);
+-		releases.push(held.release);
+-		return held;
+-	}
+-
+-	it.each([false, true])("starts with main's mode and follows holds and releases (initial=%s)", async initial => {
+-		const setting = initial ? hold(true) : undefined;
+-		fixture = await startServiceWorker<LspModeProbe>(FIXTURE, [lspThreadService]);
+-		expect(await fixture.probe.mode()).toBe(initial);
+-		setting?.set(false);
+-		expect(await fixture.probe.mode()).toBe(false);
+-		const newer = holdSharedLsp(true);
+-		releases.push(newer.release);
+-		expect(await fixture.probe.mode()).toBe(true);
+-		newer.release();
+-		expect(await fixture.probe.mode()).toBe(false);
+-		expect(isSharedLspEnabled()).toBe(false);
+-	});
+-
+-	it("notifies change listeners only when the effective mode flips", () => {
+-		const seen: boolean[] = [];
+-		const off = onSharedLspChange(enabled => seen.push(enabled));
+-		try {
+-			const outer = hold(false);
+-			const inner = holdSharedLsp(true);
+-			outer.set(true); // shadowed by the newer hold
+-			inner.set(true); // unchanged
+-			inner.release(); // outer is now true: unchanged
+-			outer.set(false);
+-			expect(seen).toEqual([true, false]);
+-		} finally {
+-			off();
+-		}
+-	});
+-});

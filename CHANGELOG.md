@@ -28,6 +28,8 @@
 - terra advisor: the README and user guide say terra is off in each new session until `/advisor on`, and warn that setting `advisor.enabled: true` runs it, and bills its model, in every session.
 
 ### fixed
+- managed omp: with `lsp.formatOnWrite` on, a file no longer ends up corrupted or unformatted when another agent writes the same file, or creates any file, while it is being formatted. the fix is the new `lsp-overlapping-writes` patch.
+- managed omp: `omp update` works for 19.8.15. subagents on worker threads now use the main session's language servers even with `lsp.shared` off.
 
 - managed omp: `omp update` works for 19.8.12, and an upstream change near a patched line no longer stops an update with `patch does not apply`. the updater merges patches three-way, typechecks the result before building, and builds with bun 1.5.0, the version omp pins.
 - managed omp: `bun run omp:update` without a version now builds the latest release on npm. it used to follow the `omp-stock` version, which nothing moved, so it reported `Already up to date` on an old release. it also no longer reads npm's offline cache, which could hide a new release or fail the native addon download with `ETARGET`, and your installed plugins no longer load into the patch tests, where one could fail the build.
