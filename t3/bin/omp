@@ -1,0 +1,5 @@
+#!/usr/bin/env bun
+// T3 Code runs this as its agent command. Keep the name `omp`: T3 matches it to render omp's `ask` forms.
+import { run } from "../adapter.ts";
+
+await run(process.argv.slice(2));
