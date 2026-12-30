@@ -80,7 +80,7 @@ echo "[5/6] Testing all patches..."
 bun run --cwd=packages/coding-agent check:types
 # These tests load plugins from the home directory, so give them an empty one.
 mkdir "$stage/home"
-HOME="$stage/home" bun test ./packages/coding-agent/test/{thread/lsp-host,lsp/reconcile-open-files,tools/file-write-fallback,lsp-writethrough-gate,tools/lsp-batching,managed-install}.test.ts
+HOME="$stage/home" bun test ./packages/coding-agent/test/{agent-session-todo-reminder-loop,thread/lsp-host,lsp/reconcile-open-files,tools/file-write-fallback,lsp-writethrough-gate,tools/lsp-batching,managed-install}.test.ts
 HOME="$stage/home" bun test ./packages/coding-agent/test/task/{structured-subagent,parent-effort-cap,effort-hint-revive-ceiling}.test.ts
 echo "[6/6] Building and verifying OMP..."
 bun --cwd=packages/coding-agent run build

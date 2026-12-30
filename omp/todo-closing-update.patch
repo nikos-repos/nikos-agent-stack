@@ -1,0 +1,214 @@
+diff --git a/packages/coding-agent/src/extensibility/extensions/types.ts b/packages/coding-agent/src/extensibility/extensions/types.ts
+index df86600..341ee98 100644
+--- a/packages/coding-agent/src/extensibility/extensions/types.ts
++++ b/packages/coding-agent/src/extensibility/extensions/types.ts
+@@ -2148,7 +2148,7 @@ export interface RegisteredCommand {
+ 
+ /** What a `todo` tool call is about to change, as handed to {@link TodoBackendDefinition.apply}. */
+ export interface TodoBackendChange {
+-	op: Exclude<TodoOperation, "view">;
++	op: Exclude<TodoOperation, "view" | "hold">;
+ 	/** The list omp holds now. */
+ 	previous: TodoPhase[];
+ 	/** The list omp commits if the backend accepts. */
+diff --git a/packages/coding-agent/src/prompts/system/eager-todo.md b/packages/coding-agent/src/prompts/system/eager-todo.md
+index 72d9629..76cfb1d 100644
+--- a/packages/coding-agent/src/prompts/system/eager-todo.md
++++ b/packages/coding-agent/src/prompts/system/eager-todo.md
+@@ -2,14 +2,14 @@
+ {% if forced %}
+ Before substantive work, create a phased todo.
+ 
+-You MUST call `{{toolRefs.todo}}` first in this turn. This forced call is the one exception to `{{toolRefs.todo}}` never taking a turn of its own; later updates go beside real tool calls.
++You MUST call `{{toolRefs.todo}}` first in this turn. This forced call may stand alone; later updates go beside real tool calls, except the closing one before your final reply.
+ You MUST initialize the todo list with a single `init` op.
+ You MUST cover the entire request from investigation through implementation and verification — not just the next immediate step.
+ Task descriptions MUST be concise, specific 5-10 word labels.
+ The `init` op only accepts phase names and task-label strings; do not invent task metadata fields.
+ 
+ After `{{toolRefs.todo}}` succeeds, continue the request in the same turn.
+-NEVER call `{{toolRefs.todo}}` again unless task state has materially changed.
++Call `{{toolRefs.todo}}` again only when task state has changed. Finishing a task changes it, so settle the list before your final reply.
+ {% else %}
+ Consider calling `{{toolRefs.todo}}` first to lay out a phased plan with a single `init` op. A good list covers the whole request — investigation through implementation and verification — not just the next step, with specific task descriptions a future turn could execute without re-planning.
+ A useful list keeps each task to a concise, specific 5-10 word label; the `init` op only accepts phase names and task-label strings, so don't invent extra task metadata fields.
+diff --git a/packages/coding-agent/src/prompts/tools/todo.md b/packages/coding-agent/src/prompts/tools/todo.md
+index 0234b89..48b7ac8 100644
+--- a/packages/coding-agent/src/prompts/tools/todo.md
++++ b/packages/coding-agent/src/prompts/tools/todo.md
+@@ -1,8 +1,15 @@
+-`todo` NEVER takes a turn of its own: emit it in the same response as your next real tool call (parallel tool calls), `init` beside the first read or action, `done`/`start` beside the next action or check. A response whose only call is `todo` wastes a full model round trip.
++While you work, emit `todo` in the same response as your next real tool call (parallel tool calls): `init` beside the first read or action, `done`/`start` beside the next action or check. On its own it wastes a full model round trip.
++The closing update is the exception, and MAY be a response's only call. Before your final reply, compare every open task with what actually happened:
++- Finished, and checked where it needs a check: `done`.
++- Not finished, and you can do it: do it now, before you reply.
++- Blocked, or waiting on the user: `hold`. It stays open, and the reply says what it waits for. Work you can still do is NEVER held.
++- No longer wanted: `drop`. NEVER `done` or `drop` a task to tidy the list; clients may show a dropped task as completed.
++List already accurate? Reply without another call.
+ Params: `op` plus `list`, `items`, `task`, `phase` only (no `tasks` field). Examples:
+ - `{"op":"init","list":[{"phase":"Investigate","items":["Read config","Reproduce bug"]},{"phase":"Fix","items":["Patch parser"]}]}`
+ - `{"op":"init","items":["Read config","Patch parser"]}`
+ - `{"op":"done","task":"Read config"}`
++- `{"op":"hold","task":"Deploy"}`
+ `task` is a task's verbatim text string (or array of them), NEVER a list index (1) or generated ID (task-1). Unique, stable task/phase names; lost text: view, NEVER guess.
+ `append` requires `items`; omitted `phase` uses the in-progress task's phase, else the first pending task's phase, else the last phase, else a new `Tasks` phase. Supply `phase` to target another phase.
+ Before work, init for 3+ steps, requested task sets, or new instructions. MUST list EVERY user item separately (phased/numbered/bulleted/N); NEVER omit or remember leftovers.
+diff --git a/packages/coding-agent/src/session/agent-session.ts b/packages/coding-agent/src/session/agent-session.ts
+index 1f564d1..36e0b86 100644
+--- a/packages/coding-agent/src/session/agent-session.ts
++++ b/packages/coding-agent/src/session/agent-session.ts
+@@ -6303,7 +6303,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		// and only successful mutating tools tick — read-only exploration is
+ 		// not progress an agent could mark done.
+ 		if (event.type === "message_end" && event.message.role === "toolResult") {
+-			this.#todo.onToolResult(event.message.toolName, event.message.isError);
++			this.#todo.onToolResult(event.message.toolName, event.message.isError, event.message.details);
+ 		}
+ 		// Track the settled assistant turn synchronously as well: agent_end
+ 		// maintenance reads `#lastAssistantMessage`, and when a turn's events all
+diff --git a/packages/coding-agent/src/session/todo-tracker.ts b/packages/coding-agent/src/session/todo-tracker.ts
+index 4b69a46..b6cfa21 100644
+--- a/packages/coding-agent/src/session/todo-tracker.ts
++++ b/packages/coding-agent/src/session/todo-tracker.ts
+@@ -119,6 +119,8 @@ export class TodoTracker {
+ 	#mutationsSinceLastTouch = 0;
+ 	#midRunNudgeCount = 0;
+ 	#goalPaused = false;
++	/** Open tasks the agent said it cannot move now; the next prompt may change that, so it clears them. */
++	readonly #held = new Set<string>();
+ 
+ 	constructor(host: TodoTrackerHost) {
+ 		this.#host = host;
+@@ -156,6 +158,7 @@ export class TodoTracker {
+ 		this.#mutationsSinceLastTouch = 0;
+ 		this.#midRunNudgeCount = 0;
+ 		this.#goalPaused = false;
++		this.#held.clear();
+ 	}
+ 
+ 	/**
+@@ -168,9 +171,12 @@ export class TodoTracker {
+ 	}
+ 
+ 	/** Records a completed tool result before asynchronous event processing begins. */
+-	onToolResult(toolName: string, isError: boolean): void {
++	onToolResult(toolName: string, isError: boolean, details?: unknown): void {
+ 		if (toolName === "todo") {
+ 			this.#mutationsSinceLastTouch = 0;
++			if (!isError && isRecord(details) && Array.isArray(details.heldTasks)) {
++				for (const content of details.heldTasks) this.#held.add(content);
++			}
+ 		} else if (!isError && MUTATING_TOOLS[toolName]) {
+ 			this.#mutationsSinceLastTouch++;
+ 		}
+@@ -301,7 +307,7 @@ export class TodoTracker {
+ 				tasks: phase.tasks
+ 					.filter(
+ 						(task): task is TodoItem & { status: "pending" | "in_progress" } =>
+-							task.status === "pending" || task.status === "in_progress",
++							(task.status === "pending" || task.status === "in_progress") && !this.#held.has(task.content),
+ 					)
+ 					.map(task => ({ content: task.content, status: task.status })),
+ 			}))
+@@ -331,7 +337,9 @@ export class TodoTracker {
+ 		const reminder =
+ 			`<system-reminder>\n` +
+ 			`You stopped with ${incomplete.length} incomplete todo item(s):\n${todoList}\n\n` +
+-			`Please continue working on these tasks or mark them complete if finished.\n` +
++			`Check each one against what you actually did. Finished: mark it done. Not finished and you can do it: do it now. ` +
++			`Blocked or waiting on the user: \`hold\` it. NEVER mark unfinished work done or drop it to clear this list.\n` +
++			`The user already has your last reply, so do not repeat it: add only what is new, or why a task stays open if you have not said.\n` +
+ 			`(Reminder ${this.#reminderCount}/${remindersMax})\n` +
+ 			`</system-reminder>`;
+ 		logger.debug("Todo completion: sending reminder", {
+diff --git a/packages/coding-agent/src/tools/details/todo.ts b/packages/coding-agent/src/tools/details/todo.ts
+index 78df01a..27b5438 100644
+--- a/packages/coding-agent/src/tools/details/todo.ts
++++ b/packages/coding-agent/src/tools/details/todo.ts
+@@ -11,7 +11,7 @@ import { replaceTabs } from "../../utils/text-width";
+ export type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned";
+ 
+ /** Operation names accepted by the todo tool and echoed in successful result details. */
+-export type TodoOperation = "init" | "start" | "done" | "rm" | "drop" | "append" | "view";
++export type TodoOperation = "init" | "start" | "done" | "rm" | "drop" | "append" | "view" | "hold";
+ 
+ /** A task displayed within a todo phase. */
+ export interface TodoItem {
+@@ -40,6 +40,8 @@ export interface TodoToolDetails {
+ 	phases: TodoPhase[];
+ 	storage: "session" | "memory";
+ 	completedTasks?: TodoCompletionTransition[];
++	/** Open tasks this `hold` call said the agent cannot move now. */
++	heldTasks?: string[];
+ 	/** The todo backend kept a valid change from committing: the payload was fine, so the call gets no retry reminder. */
+ 	uncommitted?: "refused" | "stale";
+ }
+diff --git a/packages/coding-agent/src/tools/todo.ts b/packages/coding-agent/src/tools/todo.ts
+index 4f1ff74..5c599e2 100644
+--- a/packages/coding-agent/src/tools/todo.ts
++++ b/packages/coding-agent/src/tools/todo.ts
+@@ -51,7 +51,7 @@ export function committedTodoPhases(result: AgentToolResult): TodoPhase[] | unde
+ // Schema
+ // =============================================================================
+ 
+-const TodoOp = type('"init" | "start" | "done" | "rm" | "drop" | "append" | "view"');
++const TodoOp = type('"init" | "start" | "done" | "rm" | "drop" | "append" | "view" | "hold"');
+ 
+ const InitListEntry = type({
+ 	phase: type("string"),
+@@ -525,6 +525,9 @@ function applyEntry(phases: TodoPhase[], entry: TodoOpEntryValue, errors: string
+ 			return removeTasks(phases, entry, errors);
+ 		case "append":
+ 			return appendItems(phases, entry, errors);
++		case "hold":
++			getTaskTargets(phases, entry, errors);
++			return phases;
+ 		case "view":
+ 			return phases;
+ 	}
+@@ -856,13 +859,13 @@ export class TodoTool implements AgentTool<typeof todoSchema, TodoToolDetails>,
+ 		const entry = resolved;
+ 		const op = entry.op;
+ 		// Pure-view calls are reads: no normalization, no state write.
+-		const readOnly = op === "view";
+-		const { phases: updated, errors } = readOnly
++		const readOnly = op === "view" || op === "hold";
++		const { phases: updated, errors } = op === "view"
+ 			? { phases: previousPhases, errors: [] as string[] }
+ 			: applyParams(clonePhases(previousPhases), entry);
+ 		let current = previousPhases;
+ 		let uncommitted: TodoToolDetails["uncommitted"];
+-		if (op !== "view" && errors.length === 0) {
++		if (op !== "view" && op !== "hold" && errors.length === 0) {
+ 			const commit = () => this.session.setTodoPhases?.(updated);
+ 			const asked = this.session.applyTodoChange?.({ op, previous: previousPhases, next: updated }, commit, signal);
+ 			if (!asked) commit();
+@@ -884,6 +887,7 @@ export class TodoTool implements AgentTool<typeof todoSchema, TodoToolDetails>,
+ 		const completedTasks = readOnly || failed ? [] : getCompletionTransitions(previousPhases, updated);
+ 		const details: TodoToolDetails = { op, phases: effective, storage };
+ 		if (uncommitted) details.uncommitted = uncommitted;
++		if (op === "hold" && !failed) details.heldTasks = getTaskTargets(effective, entry, []).map(task => task.content);
+ 		if (completedTasks.length > 0) details.completedTasks = completedTasks;
+ 
+ 		return {
+diff --git a/packages/coding-agent/test/agent-session-todo-reminder-loop.test.ts b/packages/coding-agent/test/agent-session-todo-reminder-loop.test.ts
+index 8bd79ee..a7cab5e 100644
+--- a/packages/coding-agent/test/agent-session-todo-reminder-loop.test.ts
++++ b/packages/coding-agent/test/agent-session-todo-reminder-loop.test.ts
+@@ -198,11 +198,13 @@ describe("AgentSession todo reminder self-continuation suppression", () => {
+ 		expect(reminders).toEqual([1]);
+ 	});
+ 
+-	it("re-escalates after the agent makes tool-level progress between stops", async () => {
++	it("re-escalates after tool-level progress, until every open task is held", async () => {
+ 		let continues = 0;
+ 		vi.spyOn(session.agent, "continue").mockImplementation(async () => {
+-			// The first continuation does real work; later ones are bare acks that must not escalate.
+-			if (++continues === 1) emitToolRoundTrip(session, "todo", { details: { phases: session.getTodoPhases() } });
++			// The first continuation does real work; the second holds every open task, so none is unaccounted for.
++			const phases = session.getTodoPhases();
++			const held = { op: "hold", phases, heldTasks: ["Slice 81", "Slice 82"] };
++			emitToolRoundTrip(session, "todo", { details: ++continues === 1 ? { phases } : held });
+ 			emitTextStop(session);
+ 		});
+ 		await stop();
