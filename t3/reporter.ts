@@ -108,12 +108,20 @@ function workerEvent(event: HostEvent): WorkerEvent | undefined {
   }
 }
 
+const formatting = `## Formatting in T3 Code
+Replies here show in T3 Code's chat, not a terminal. This overrides any earlier formatting advice.
+- NEVER use \`$…$\` math, \\textcolor, \\colorbox or \\fcolorbox: they show as raw code. The theme colors headings, bold, inline code, lists and tables, so plain Markdown is enough.
+- Put a risk, a blocker or a decision the user must make in a callout: \`> [!WARNING]\` or \`> [!IMPORTANT]\` on its own line, then the text on \`> \` lines. Use at most two per reply, and none when nothing needs attention.
+- Show a short before and after of code or config in a \`\`\`diff block.`;
+
 /**
  * Tells the T3 adapter what an omp session and its direct workers do. The adapter starts omp with this
  * extension; without `OMP_T3_SOCKET` it does nothing.
  *
  * @cc [label:architecture] t3.reporter-only-reports
  * It never starts a turn or picks what the client sees: the adapter alone does, or turns would be doubled.
+ * Besides reporting, it only adds T3's formatting rules to the system prompt. It adds them here because
+ * omp's `--append-system-prompt` flag would replace the user's `APPEND_SYSTEM.md`.
  * omp loads it into every worker session too, and each session's bus carries only its direct children, so
  * each instance reports its own children and nesting is known, never guessed.
  *
@@ -146,6 +154,9 @@ export default function reporter(pi: ExtensionAPI): void {
     socket?.end();
   });
 
+  pi.on("before_agent_start", ({ systemPrompt }) => ({
+    systemPrompt: [...systemPrompt, formatting],
+  }));
   pi.on("agent_start", (_event, context) => {
     if (context.agent.kind === "main") report({ type: "turn-start" });
   });
