@@ -17,6 +17,7 @@ import { createServer, type Socket } from "node:net";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
+import { withOwnInstructions } from "./instructions.ts";
 import type { Report, WorkerEvent } from "./reporter.ts";
 
 type Fields = Record<string, unknown>;
@@ -284,7 +285,7 @@ class Bridge {
     this.#send({ id, result: { messageId } });
     // T3 recognises its own message by equality, so the content goes back untouched.
     this.#update(root.id, { sessionUpdate: "user_message", messageId, content: params?.prompt });
-    this.#startTurn(root, params);
+    this.#startTurn(root, { ...params, prompt: withOwnInstructions(params?.prompt ?? []) });
   }
 
   /**

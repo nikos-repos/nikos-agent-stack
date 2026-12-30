@@ -238,16 +238,20 @@ afterEach(() => t.stop());
 
 test("a prompt is accepted, echoed, run and settled once", async () => {
   await t.handshake();
-  t.prompt(2, "hello");
+  const request = "<user_request>\nhello\n</user_request>\n\n<t3_code_instructions>\n";
+  const sent = `${request}T3's own rules\n</t3_code_instructions>`;
+  t.prompt(2, sent);
   expect((await t.message()).result?.messageId).toBeString();
   const echo = await t.message();
   expect(echo.params?.update).toMatchObject({
     sessionUpdate: "user_message",
-    content: text("hello"),
+    content: text(sent),
   });
   await t.sees("main running");
   const open = await t.asked("session/prompt");
-  expect(open.params?.prompt).toEqual(text("hello"));
+  const asked = JSON.stringify(open.params?.prompt);
+  expect(asked).toContain(JSON.stringify(`${request}## T3 Code\n`).slice(1, -1));
+  expect(asked).not.toContain("T3's own rules");
   t.report({ type: "turn-start" });
   t.text("hi");
   t.answer(open);
