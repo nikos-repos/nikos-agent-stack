@@ -24,7 +24,7 @@ export type Report =
 /** The parts of a worker's session events its card shows. */
 export type WorkerEvent =
   | { type: "assignment"; text: string }
-  | { type: "message-start" }
+  | { type: "message-start" | "thought-end" }
   | { type: "text" | "thought"; text: string }
   | { type: "message-end"; text: string }
   | { type: "tool-start"; toolCallId: string; toolName: string; args?: unknown; intent?: string }
@@ -92,7 +92,8 @@ function workerEvent(event: HostEvent): WorkerEvent | undefined {
       return role === "assistant" ? { type: "message-start" } : undefined;
     case "message_update":
       if (delta && part === "text_delta") return { type: "text", text: delta };
-      return delta && part === "thinking_delta" ? { type: "thought", text: delta } : undefined;
+      if (delta && part === "thinking_delta") return { type: "thought", text: delta };
+      return part === "thinking_end" ? { type: "thought-end" } : undefined;
     case "message_end": {
       const text = plainText(content);
       if (role === "assistant") return { type: "message-end", text: text || errorMessage };

@@ -78,7 +78,10 @@ interface Worker {
   runs: number;
   /** this run's assignment: not seen yet, waiting for the model's name, or delivered. */
   assignment?: string | true;
+  /** numbers the pieces its card shows. A thought counts too, so text after it starts a new message. */
   messages: number;
+  /** a thinking card is open. */
+  thinking: boolean;
   /** the current message has streamed text, so its end adds none. */
   streamed: boolean;
 }
@@ -372,7 +375,10 @@ class Bridge {
   #closed(root: Root): void {
     for (const [key, worker] of this.#workers) {
       if (worker.root !== root) continue;
-      if (worker.running) this.#workerState(worker, { state: "idle", stopReason: "cancelled" });
+      if (worker.running) {
+        this.#endThought(worker);
+        this.#workerState(worker, { state: "idle", stopReason: "cancelled" });
+      }
       this.#workers.delete(key);
     }
     if (root.open !== undefined) this.#pending.delete(root.open);
@@ -535,6 +541,7 @@ class Bridge {
     if (status !== "started") {
       if (!worker) return;
       this.#deliverAssignment(worker, false);
+      this.#endThought(worker);
       worker.running = false;
       return this.#workerState(worker, { state: "idle", stopReason: stopReasons[status] });
     }
@@ -551,6 +558,7 @@ class Bridge {
         running: true,
         runs: 0,
         messages: 0,
+        thinking: false,
         streamed: false,
       };
       this.#workers.set(sessionId, worker);
@@ -601,17 +609,22 @@ class Bridge {
     }
     this.#deliverAssignment(worker, false);
     const { sessionId } = worker;
+    // A tool from an earlier message can end mid-thought; everything else proves the thought is over.
+    if (event.type !== "thought" && event.type !== "tool-end") this.#endThought(worker);
     switch (event.type) {
       case "message-start":
         worker.messages++;
         worker.streamed = false;
         return;
-      case "text":
       case "thought":
-        worker.streamed ||= event.type === "text";
-        return this.#workerText(worker, event.type, event.text);
+        return this.#workerThought(worker, event.text);
+      case "thought-end":
+        return;
+      case "text":
+        worker.streamed = true;
+        return this.#workerText(worker, event.text);
       case "message-end":
-        if (!worker.streamed && event.text) this.#workerText(worker, "text", event.text);
+        if (!worker.streamed && event.text) this.#workerText(worker, event.text);
         return;
       case "tool-start":
         return this.#update(sessionId, {
@@ -633,11 +646,47 @@ class Bridge {
     }
   }
 
-  #workerText({ sessionId, messages }: Worker, kind: "text" | "thought", text: string): void {
+  #workerText({ sessionId, messages }: Worker, text: string): void {
     this.#update(sessionId, {
-      sessionUpdate: kind === "text" ? "agent_message_chunk" : "agent_thought_chunk",
+      sessionUpdate: "agent_message_chunk",
       messageId: `${sessionId}:${messages}`,
       content: { type: "text", text },
+    });
+  }
+
+  /**
+   * @cc [label:ceiling] t3.thoughts-as-tools
+   * T3 ignores `agent_thought_chunk` on a subagent's session but stores its tool calls, so each thinking
+   * block of a worker is sent as one "Thinking" tool call, and never as both.
+   * until: T3 stores agent_thought_chunk for ACP subagent sessions
+   */
+  #workerThought(worker: Worker, text: string): void {
+    const { sessionId } = worker;
+    if (!worker.thinking) {
+      worker.thinking = true;
+      worker.messages++;
+      this.#update(sessionId, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: `thought:${worker.messages}`,
+        title: "Thinking",
+        kind: "think",
+        status: "in_progress",
+      });
+    }
+    this.#update(sessionId, {
+      sessionUpdate: "tool_call_content_chunk",
+      toolCallId: `thought:${worker.messages}`,
+      content: { type: "content", content: { type: "text", text } },
+    });
+  }
+
+  #endThought(worker: Worker): void {
+    if (!worker.thinking) return;
+    worker.thinking = false;
+    this.#update(worker.sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: `thought:${worker.messages}`,
+      status: "completed",
     });
   }
 
