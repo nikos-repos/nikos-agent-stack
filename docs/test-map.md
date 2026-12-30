@@ -75,6 +75,9 @@ Each source file and the test file that owns it. A module's guards live in its o
 |`scenarios/host.ts`|untested|
 |`slow-commands/index.ts`|untested|
 |`stop-slot.ts`|`gate-checker/index.test.ts`|
+|`t3/adapter.ts`|`t3/adapter.test.ts`|
+|`t3/instructions.ts`|`t3/adapter.test.ts`|
+|`t3/reporter.ts`|untested|
 |`task-effort.ts`|`scenarios/s8-host-rewrites.test.ts`|
 |`test-workspace.ts`|untested|
 |`token-efficiency/measure.ts`|untested|

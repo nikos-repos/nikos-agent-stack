@@ -1,6 +1,6 @@
 # nikos agent stack
 
-an omp plugin that adds delivery gates, a durable workflow engine, a questionnaire gate, per-agent reasoning locks, self-updating model pins, a slow-command reminder, a passive terra advisor and contract-driven coding rules to an omp installation. it loads nine omp extensions and ships four command-line tools.
+an omp plugin that adds delivery gates, a durable workflow engine, a questionnaire gate, per-agent reasoning locks, self-updating model pins, a slow-command reminder, a passive terra advisor and contract-driven coding rules to an omp installation. it loads nine omp extensions and ships four command-line tools. a clone also has an adapter that runs omp in t3 code.
 
 | feature | ships as | does |
 |---|---|---|
@@ -13,6 +13,7 @@ an omp plugin that adds delivery gates, a durable workflow engine, a questionnai
 | [slow commands](#slow-commands) | omp extension | reminds the model to speed up after a command it waited on for over 15 seconds |
 | [terra advisor](#terra-advisor) | native omp advisor + `nikos-advisor` cli | sends source-backed notes through omp's advisor system |
 | [n-code-mode](#n-code-mode) | omp extension + `ncm` cli + claude code plugin | injects the coding standards, plus the `@cc` contract rules where a repository uses them, and checks contracts |
+| [t3 code adapter](#t3-code-adapter) | command in a clone, not in the npm package | runs omp in t3 code with live subagent cards and its own instructions |
 
 ## requirements
 
@@ -56,7 +57,7 @@ then run `/advisor-install` again and restart the session.
 
 the [reasoning patch](omp/independent-thinking.patch) lets the [reasoning locks](#reasoning-locks) extension opt individual profiles out of the parent's thinking ceiling. the [shared-lsp patch](omp/shared-lsp.patch) makes subagents on worker threads, which omp uses from 9 concurrent subagents, use the main session's language servers instead of starting their own, whatever `lsp.shared` says. the [lsp-overlapping-writes patch](omp/lsp-overlapping-writes.patch) stops `lsp.formatOnWrite` from corrupting a file that another agent writes, or leaving it unformatted when any file is created, while it is being formatted. the [managed-update patch](omp/managed-update.patch) makes `omp update` run this clone's updater and keeps omp's startup notice for new releases. the [footer-checks patch](omp/footer-checks.patch) makes omp's closing rules follow the base prompt's rules on when to run checks, instead of overruling the [system prompt](#omp-system-prompt) below. the [todo-closing-update patch](omp/todo-closing-update.patch) has the agent settle its todo list before its final reply. a task it can't move stays open and is marked with `hold`, and omp's reminder skips held tasks but still chases any other open one. holds end with your next message. installing the plugin alone cannot change the compiled host.
 
-from a permanent clone on linux/wsl with git, bash, tar, npm and bun (omp 19.9.0 builds with bun 1.5.0, and fails its tests on 1.3.14), follow the local development install above to link the plugin, then build:
+from a permanent clone on linux/wsl with git, bash, tar, npm and bun, follow the local development install above to link the plugin, then build:
 
 ```sh
 bun run omp:update
@@ -316,6 +317,26 @@ n-code-mode makes agents write less code and state contracts for the code they k
 - the claude code plugin records the commit at turn start (`UserPromptSubmit`) and checks every changed file at `Stop`, exiting 2 on findings.
 - `/n-code-mode:review [path]` (claude code) reviews the task diff, or a path, for deletions and contract findings. it reports only.
 
+## t3 code adapter
+
+the t3 code adapter runs omp as an agent in t3 code, over acp v2. it works with stock omp and the managed build.
+
+from a permanent clone on linux/wsl with `omp` and bun on `PATH`, run `bun install`, then print the command's full path:
+
+```sh
+echo "$PWD/t3/bin/omp"
+```
+
+in t3 code's provider settings, choose `Add provider`, `Set up manually`, then `Run a local command`. paste the path as the command and add `acp` as its only argument.
+
+- each `task` subagent gets its own live card with its thinking, tool calls and replies. when a background subagent finishes, the main agent picks up its result without a new message from you.
+- [`t3/instructions.md`](t3/instructions.md) replaces the instructions t3 code adds to your messages, including its rules for delegation and pull requests. your own text, t3 code's runtime info and the descriptions of its tools stay as they are. edit it as plain text: a rich markdown editor can break its tags.
+- the agent tells you when t3 code changes its main instructions, so you can review yours. a change to the pull request rules, or to the tags around either block, isn't noticed.
+- the adapter also adds a few formatting rules for t3 code's chat to the system prompt. omp outside t3 code never gets them.
+- t3 code runs whatever the clone has checked out, so work on the adapter in a separate worktree. an edit reaches a thread when its omp process next starts.
+- changing the command in t3 code restarts omp and cuts off replies in progress. send a new message to continue.
+- `OMP_T3_BIN` selects another omp binary. a client that asks for acp v1 gets omp's own stream unchanged, without the cards or the replaced instructions.
+
 ## stop order
 
 gate checker owns the only `session_stop` handler. it decides first, then asks the questionnaire, then omnipotence; the first decision wins, and a failing owner is skipped.
@@ -341,6 +362,7 @@ gate checker owns the only `session_stop` handler. it decides first, then asks t
 | [`slow-commands/`](slow-commands/) | slow-command reminder extension |
 | [`advisor/`](advisor/) | terra's [`WATCHDOG.yml`](advisor/WATCHDOG.yml), `/advisor-install` and the `nikos-advisor` cli |
 | [`n-code-mode/`](n-code-mode/) | omp extension, `ncm` checker, [`doctrine.md`](n-code-mode/doctrine.md), claude code hooks and the review skill |
+| [`t3/`](t3/) | t3 code adapter ([`adapter.ts`](t3/adapter.ts)), the omp extension that reports to it ([`reporter.ts`](t3/reporter.ts)) and the instructions it sends ([`instructions.md`](t3/instructions.md)) |
 | [`stop-slot.ts`](stop-slot.ts) | shared per-session stop slots and their order |
 | [`task-effort.ts`](task-effort.ts) | the level a task `effort` runs a model at, shared by reasoning locks and model pins |
 | [`scenarios/`](scenarios/) | end-to-end scenarios s1–s10 |

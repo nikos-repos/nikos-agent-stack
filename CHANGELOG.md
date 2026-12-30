@@ -13,6 +13,7 @@
 - managed omp: the `footer-checks` patch stops omp's closing rules from banning the checks the new system prompt allows: quick ones by subagents, and ones between changes. run `omp update` to build it in.
 - managed omp: the `todo-closing-update` patch has the agent settle its todo list before its final reply, so finished work isn't left open by mistake and answered a second time after omp's reminder. blocked tasks stay open under a new `hold` operation, which the reminder skips. run `omp update` to build it in.
 - slow commands: a new extension reminds the model to split and parallelize slow work after a `bash` call it waited on for over 15 seconds, at most once a minute, on every model and in subagents. `token-efficiency/slow-commands.ts` measures the effect. see [slow commands](README.md#slow-commands).
+- t3 code adapter: `t3/bin/omp` runs omp in t3 code over acp v2, with a live card for each subagent. it replaces t3 code's own instructions with `t3/instructions.md`, so its delegation rules no longer compete with omp's subagents. it runs from a clone and isn't in the npm package. see the [setup](README.md#t3-code-adapter).
 - reasoning locks: a subagent profile named `optimizer` is locked to high, so it thinks at high even when the main session runs lower.
 
 ### changed
