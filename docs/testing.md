@@ -53,7 +53,9 @@ A test guards behavior a caller relies on. It changes only when that behavior ch
 
 ## Verify a change, cheapest first
 
-`bun run verify` runs these steps in order and stops at the first failure:
+Before running checks, `bun run verify` rejects missing OMP imports and imports resolved outside this checkout's `node_modules`. Run `bun install --frozen-lockfile` in each worktree; a parent directory's packages can otherwise mask a missing install. `--rows` only inspects Git history and needs no install.
+
+Verification then runs these steps in order and stops at the first failure:
 
 1. `bun run check`: typecheck, lint and the `oxfmt --check` format check on the whole repo, not on the changed files (`verify.ts`, contract `whole-repo-check`). `bun run format` rewrites files in the repo's one style (`.oxfmtrc.json`: two-space indent; Markdown and YAML stay as written).
 2. The test files that own the changed modules.
