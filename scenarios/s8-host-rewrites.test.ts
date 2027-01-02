@@ -73,4 +73,5 @@ test("reasoning locks rewrite invalid effort and orchestration renders the activ
       },
     ],
   });
+  expect(JSON.stringify(rendered)).not.toContain("{%");
 });

@@ -84,6 +84,7 @@ the extension handles a standalone, lowercase prose `orchestrate` request when t
 
 - `prompt.md` is reread for every model request, so edits apply on the next request.
 - active-tool conditionals use omp's Jinja-style syntax, e.g. `{% if "todo" in tools %}…{% endif %}`; Handlebars blocks (`{{#has …}}`) are rejected as a render error. ordinary markdown remains valid.
+- on the first orchestration request, the extension checks that the renderer selects the right branch with and without `task`. a rejected or incorrect probe stops the request and adds a diagnostic to the transcript, outside model context. older ACP hosts may only show it on replay. for a linked plugin, run `bun install --frozen-lockfile` in the linked checkout and restart omp.
 - a missing file uses the bundled template; an empty file or a read or render error aborts orchestration rather than silently falling back.
 
 for example, a plain markdown prompt can provide a brief useful system notice:
