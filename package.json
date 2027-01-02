@@ -134,7 +134,7 @@
     "lint": "node landmines.mjs",
     "format": "oxfmt",
     "check": "bun run typecheck && bun run lint && oxfmt --check",
-    "verify": "bun verify.ts"
+    "verify": "bun --no-install verify.ts"
   },
   "devDependencies": {
     "@interfere/landmines": "0.3.1",

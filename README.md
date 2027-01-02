@@ -252,7 +252,7 @@ orchestrate prompt replaces omp's orchestration notice with an editable template
 
 - omp raises the notice when it sees a lowercase `orchestrate` in prose; this extension only renders the replacement.
 - the template is `~/.omp/agent/extensions/orchestrate-prompt/prompt.md`, re-read on every request, with jinja-style `{% if "task" in tools %}` blocks.
-- a missing file falls back to the bundled template. an empty file or a render error stops the request.
+- a missing file falls back to the bundled template. an incompatible renderer, an empty file or a render error stops the request.
 - the bundled template has the model plan from the sources and, when it can edit, do small or tightly coupled work itself, dispatching a slice to a `task` subagent when its files are disjoint from every other slice's and the work is worth its brief; with only `task` active, every change goes to a subagent. independent slices launch together. it verifies once on the finished work with the repository's own check (the configured verify command, or the manifest's check and test scripts); when it can't run commands, it hands that check to a subagent or reports it as not run. a phase is checked early only when the next phase consumes its output.
 
 ## reasoning locks
@@ -345,7 +345,7 @@ gate checker owns the only `session_stop` handler. it decides first, then asks t
 
 - `bun run check` runs typecheck, landmines and `oxfmt --check`. `bun run format` formats with a two-space indent.
 - `bun test` runs the suite, including the end-to-end scenarios s1–s10 in [`scenarios/`](scenarios/). [`docs/testing.md`](docs/testing.md) explains it; [`docs/test-map.md`](docs/test-map.md) names each module's test.
-- `bun run verify` runs check and the tests owning changed sources; `--full` runs the whole suite.
+- `bun run verify` first checks that omp dependencies resolve inside this checkout's `node_modules`, then runs check and the tests owning changed sources; `--full` runs the whole suite. run `bun install --frozen-lockfile` in each new worktree.
 - `token-efficiency/measure.ts` measures per-task token use and cost, then scores the tasks by gate outcome: a task takes the last gate result recorded before the next user message. it prints count, share, and mean and median cost per outcome, the gate pass rate, the verify pass rate, and how many session files it couldn't read. it is dev only and not published.
 - `token-efficiency/slow-commands.ts` counts the commands over 15 seconds and their share of command time, per model, and the reminders sent. it is dev only and not published.
 

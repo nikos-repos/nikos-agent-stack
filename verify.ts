@@ -19,7 +19,8 @@
  * landmines.mjs reads an allow entry for a file outside its arguments as fallen to zero.
  * until: the check takes more than a few seconds, or landmines.mjs can check a subset of files.
  */
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { join, sep } from "node:path";
 
 const flags = new Set(process.argv.slice(2));
 const source = /\.([cm]?[jt]s|[jt]sx)$/;
@@ -78,6 +79,26 @@ if (flags.has("--rows")) {
     if (!touched.trim()) console.log(`stale: ${globs.join(" ")}: ${check}`);
   }
   process.exit(0);
+}
+
+// Bun can satisfy a missing dependency from an ancestor, even with --no-install.
+const localModules = join(import.meta.dir, "node_modules") + sep;
+for (const specifier of [
+  "@oh-my-pi/pi-utils/prompt",
+  "@oh-my-pi/pi-utils/dirs",
+  "@oh-my-pi/omptype/zod",
+  "@oh-my-pi/pi-ai",
+  "@oh-my-pi/pi-coding-agent",
+]) {
+  try {
+    const resolved = realpathSync(Bun.resolveSync(specifier, import.meta.dir));
+    if (resolved.startsWith(localModules)) continue;
+    console.error(`verify: ${specifier} resolved outside this checkout: ${resolved}`);
+  } catch (error) {
+    console.error(`verify: cannot resolve ${specifier}: ${String(error)}`);
+  }
+  console.error("Run `bun install --frozen-lockfile` in this checkout before verifying.");
+  process.exit(1);
 }
 
 const changed = [
