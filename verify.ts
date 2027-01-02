@@ -87,6 +87,7 @@ for (const specifier of [
   "@oh-my-pi/pi-utils/prompt",
   "@oh-my-pi/pi-utils/dirs",
   "@oh-my-pi/omptype/zod",
+  "@oh-my-pi/pi-ai",
   "@oh-my-pi/pi-coding-agent",
 ]) {
   try {
